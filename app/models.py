@@ -1,0 +1,186 @@
+"""Schéma de base de données (SQLAlchemy 2.0).
+
+Cycle de vie d'une offre :
+
+    SCRAPED ──(Agent 2)──> SCORED ──(Agent 3)──> DRAFT_READY ──(toi)──> APPROVED ──(Agent 4 + toi)──> APPLIED
+        └──────────────> REJECTED <──────────────────┘ (score < seuil, filtre dur, ou refus manuel)
+
+Chaque changement de statut est historisé dans `status_history`.
+"""
+from __future__ import annotations
+
+import enum
+import hashlib
+import re
+import unicodedata
+from datetime import datetime, timezone
+from typing import Any, Optional
+
+from sqlalchemy import (
+    JSON, DateTime, Enum, ForeignKey, Integer, String, Text, UniqueConstraint, func,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Base(DeclarativeBase):
+    type_annotation_map = {dict[str, Any]: JSON, list[Any]: JSON}
+
+
+class OfferStatus(str, enum.Enum):
+    SCRAPED = "SCRAPED"
+    SCORED = "SCORED"
+    REJECTED = "REJECTED"
+    DRAFT_READY = "DRAFT_READY"
+    APPROVED = "APPROVED"
+    APPLIED = "APPLIED"
+
+
+# Transitions autorisées : empêche par exemple de passer de SCRAPED à APPLIED par erreur
+ALLOWED_TRANSITIONS: dict[OfferStatus, set[OfferStatus]] = {
+    OfferStatus.SCRAPED: {OfferStatus.SCORED, OfferStatus.REJECTED},
+    OfferStatus.SCORED: {OfferStatus.DRAFT_READY, OfferStatus.REJECTED},
+    OfferStatus.DRAFT_READY: {OfferStatus.APPROVED, OfferStatus.REJECTED, OfferStatus.SCORED},
+    OfferStatus.APPROVED: {OfferStatus.APPLIED, OfferStatus.DRAFT_READY, OfferStatus.REJECTED},
+    OfferStatus.REJECTED: {OfferStatus.SCORED},  # repêchage manuel
+    OfferStatus.APPLIED: set(),
+}
+
+
+class Offer(Base):
+    __tablename__ = "offers"
+    __table_args__ = (UniqueConstraint("source", "external_id", name="uq_source_external"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source: Mapped[str] = mapped_column(String(50))            # greenhouse, lever, france_travail, manual…
+    external_id: Mapped[str] = mapped_column(String(255))
+    url: Mapped[str] = mapped_column(Text)
+    apply_url: Mapped[Optional[str]] = mapped_column(Text)
+    ats_type: Mapped[Optional[str]] = mapped_column(String(30))  # greenhouse, lever, workday, wttj, email, generic
+
+    title: Mapped[str] = mapped_column(String(300))
+    company: Mapped[str] = mapped_column(String(200))
+    location: Mapped[Optional[str]] = mapped_column(String(200))
+    remote_policy: Mapped[Optional[str]] = mapped_column(String(50))
+    contract_type: Mapped[Optional[str]] = mapped_column(String(50))
+    salary_min: Mapped[Optional[int]] = mapped_column(Integer)
+    salary_max: Mapped[Optional[int]] = mapped_column(Integer)
+    description: Mapped[str] = mapped_column(Text)
+    contact_email: Mapped[Optional[str]] = mapped_column(String(255))
+
+    # Déduplication inter-sources (même offre publiée sur 2 sites)
+    content_hash: Mapped[str] = mapped_column(String(64), index=True)
+
+    status: Mapped[OfferStatus] = mapped_column(
+        Enum(OfferStatus, native_enum=False, length=20), default=OfferStatus.SCRAPED, index=True
+    )
+    last_error: Mapped[Optional[str]] = mapped_column(Text)
+
+    scraped_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+    score: Mapped[Optional["Score"]] = relationship(
+        back_populates="offer", uselist=False, cascade="all, delete-orphan"
+    )
+    application: Mapped[Optional["Application"]] = relationship(
+        back_populates="offer", uselist=False, cascade="all, delete-orphan"
+    )
+    history: Mapped[list["StatusHistory"]] = relationship(
+        back_populates="offer", cascade="all, delete-orphan", order_by="StatusHistory.at"
+    )
+
+    def set_status(self, new: OfferStatus, note: str = "", force: bool = False) -> None:
+        if not force and new not in ALLOWED_TRANSITIONS[self.status]:
+            raise ValueError(f"Transition interdite : {self.status.value} -> {new.value}")
+        self.history.append(StatusHistory(from_status=self.status, to_status=new, note=note[:500]))
+        self.status = new
+
+    @staticmethod
+    def compute_hash(company: str, title: str, location: str | None) -> str:
+        def norm(s: str | None) -> str:
+            s = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode().lower()
+            s = re.sub(r"\(.*?\)|h/f|f/h|m/f|\bcdi\b", " ", s)
+            return re.sub(r"[^a-z0-9]+", " ", s).strip()
+
+        key = f"{norm(company)}|{norm(title)}|{norm(location)}"
+        return hashlib.sha256(key.encode()).hexdigest()
+
+
+class Score(Base):
+    __tablename__ = "scores"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    offer_id: Mapped[int] = mapped_column(ForeignKey("offers.id", ondelete="CASCADE"), unique=True)
+    total: Mapped[int] = mapped_column(Integer)                  # 0-100, calculé en Python
+    breakdown: Mapped[dict[str, Any]] = mapped_column(JSON)      # sous-notes 0-10 + justification
+    ats_keywords: Mapped[list[Any]] = mapped_column(JSON)        # [{"terme":…, "importance":…, "present_dans_profil":…}]
+    red_flags: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    hard_filter_reason: Mapped[Optional[str]] = mapped_column(Text)
+    summary: Mapped[Optional[str]] = mapped_column(Text)
+    model: Mapped[Optional[str]] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    offer: Mapped[Offer] = relationship(back_populates="score")
+
+
+class Application(Base):
+    __tablename__ = "applications"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    offer_id: Mapped[int] = mapped_column(ForeignKey("offers.id", ondelete="CASCADE"), unique=True)
+
+    cv_json: Mapped[dict[str, Any]] = mapped_column(JSON)        # CV adapté (structure validée)
+    # Chemins RELATIFS à DATA_DIR : valables dans Docker (/app/data) comme sur Windows (.\data)
+    cv_pdf_path: Mapped[Optional[str]] = mapped_column(Text)
+    letter_json: Mapped[dict[str, Any]] = mapped_column(JSON)
+    letter_pdf_path: Mapped[Optional[str]] = mapped_column(Text)
+    short_message: Mapped[Optional[str]] = mapped_column(Text)   # message court (email / LinkedIn / champ "motivation")
+    email_subject: Mapped[Optional[str]] = mapped_column(String(300))
+    guard_warnings: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    ats_report: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON)    # contrôle ATS du CV (app/ats.py)
+    model: Mapped[Optional[str]] = mapped_column(String(100))
+
+    approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    # Agent 4 : formulaire rempli, en attente de TA décision (dashboard / terminal / clic dans le navigateur)
+    filled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    fill_report: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    submit_decision: Mapped[Optional[str]] = mapped_column(String(20))   # None | "confirm" | "cancel"
+    submit_decision_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    # Pilote automatique
+    channel: Mapped[Optional[str]] = mapped_column(String(20))            # email | formulaire | None (manuel)
+    auto_send_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    send_log: Mapped[Optional[str]] = mapped_column(Text)
+    applied_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    submission_screenshot: Mapped[Optional[str]] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    offer: Mapped[Offer] = relationship(back_populates="application")
+
+
+class ProcessedEmail(Base):
+    """Emails d'alerte déjà lus : évite de relire 10 fois la même alerte."""
+    __tablename__ = "processed_emails"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    message_id: Mapped[str] = mapped_column(String(500), unique=True)
+    sender: Mapped[str] = mapped_column(String(300), default="")
+    offers_found: Mapped[int] = mapped_column(Integer, default=0)
+    processed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class StatusHistory(Base):
+    __tablename__ = "status_history"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    offer_id: Mapped[int] = mapped_column(ForeignKey("offers.id", ondelete="CASCADE"), index=True)
+    from_status: Mapped[OfferStatus] = mapped_column(Enum(OfferStatus, native_enum=False, length=20))
+    to_status: Mapped[OfferStatus] = mapped_column(Enum(OfferStatus, native_enum=False, length=20))
+    note: Mapped[str] = mapped_column(String(500), default="")
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now())
+
+    offer: Mapped[Offer] = relationship(back_populates="history")

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>Lettre {{ p.identite.prenom }} {{ p.identite.nom }} — {{ offer.company }}</title>
+  <link rel="stylesheet" href="base.css">
+</head>
+<body class="letter">
+  <div class="sender">
+    <strong>{{ p.identite.prenom }} {{ p.identite.nom }}</strong><br>
+    {% if p.identite.ville %}{{ p.identite.ville }}<br>{% endif %}
+    {{ p.identite.email }}{% if p.identite.telephone %} · {{ p.identite.telephone }}{% endif %}
+  </div>
+
+  <div class="recipient">
+    <strong>{{ offer.company }}</strong><br>
+    {% if offer.location %}{{ offer.location }}{% endif %}
+  </div>
+
+  <div class="meta">{{ p.identite.ville or "" }}{% if p.identite.ville %}, le {% endif %}{{ date_fr }}</div>
+  <div class="object">Objet : {{ l.objet }}</div>
+
+  <p>{{ l.salutation }}</p>
+  {% for para in l.paragraphes %}<p>{{ para }}</p>{% endfor %}
+  <p>{{ l.formule_fin }}</p>
+
+  <div class="signature">{{ p.identite.prenom }} {{ p.identite.nom }}</div>
+</body>
+</html>

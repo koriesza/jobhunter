@@ -1,0 +1,19 @@
+# Données personnelles : restent sur ton PC, jamais sur GitHub
+.env
+config/profil_maitre.json
+config/criteres.yaml
+data/*
+!data/.gitkeep
+!data/output/
+data/output/*
+!data/output/.gitkeep
+
+# Fichiers locaux
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+setup.log
+partage/
+*.zip
+*.tgz

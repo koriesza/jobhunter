@@ -1,0 +1,33 @@
+# Versions testées : FastAPI 0.165, SQLAlchemy 2.1, Celery 5.7, WeasyPrint 70, Playwright 1.63, Pydantic 2.13
+
+# --- API & dashboard ---
+fastapi>=0.115
+uvicorn[standard]>=0.32
+jinja2>=3.1
+python-multipart>=0.0.9
+
+# --- Données ---
+sqlalchemy>=2.0,<3
+psycopg[binary]>=3.2
+pydantic>=2.7,<3
+pydantic-settings>=2.4
+pyyaml>=6.0
+
+# --- Files d'attente ---
+celery>=5.4,<6
+redis>=5.0
+
+# --- LLM (appels HTTP directs, aucun SDK imposé) ---
+httpx>=0.27
+
+# --- PDF (dans Docker ; sur Windows, WeasyPrint exige GTK : inutile pour l'Agent 4) ---
+weasyprint>=63
+
+# --- Lecture des PDF (contrôle ATS) ---
+pypdf>=4.0
+
+# --- Navigateur ---
+playwright>=1.49
+
+# --- Tests ---
+pytest>=8

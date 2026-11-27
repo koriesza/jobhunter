@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>CV {{ p.identite.prenom }} {{ p.identite.nom }}</title>
+  <link rel="stylesheet" href="base.css">
+</head>
+<body>
+  <header>
+    <h1>{{ p.identite.prenom }} {{ p.identite.nom }}</h1>
+    <div class="headline">{{ cv.titre_cv }}</div>
+    <div class="contact">
+      {% if p.identite.ville %}<span>{{ p.identite.ville }}</span>{% endif %}
+      <span>{{ p.identite.email }}</span>
+      {% if p.identite.telephone %}<span>{{ p.identite.telephone }}</span>{% endif %}
+      {% if p.identite.linkedin %}<span>{{ p.identite.linkedin | replace("https://www.", "") | replace("https://", "") }}</span>{% endif %}
+      {% if p.identite.portfolio %}<span>{{ p.identite.portfolio | replace("https://", "") }}</span>{% endif %}
+    </div>
+    <p class="summary">{{ cv.accroche }}</p>
+  </header>
+
+  <h2>Expérience professionnelle</h2>
+  {% for item in experiences %}
+  <section class="exp">
+    <div class="exp-head">
+      <div><span class="exp-title">{{ item.exp.poste }}</span> <span class="exp-company">— {{ item.exp.entreprise }}{% if item.exp.lieu %}, {{ item.exp.lieu }}{% endif %}</span></div>
+      <div class="exp-dates">{{ item.exp.debut | mois }} – {{ item.exp.fin | mois }}</div>
+    </div>
+    {% if item.exp.contexte %}<div class="exp-context">{{ item.exp.contexte }}</div>{% endif %}
+    <ul>
+      {% for b in item.bullets %}<li>{{ b }}</li>{% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+
+  <h2>Compétences</h2>
+  <p class="skills">{% for s in cv.competences_mises_en_avant %}<span>{{ s }}</span>{% endfor %}</p>
+
+  {% if p.formations %}
+  <h2>Formation</h2>
+  {% for f in p.formations %}
+  <p class="line"><strong>{{ f.diplome }}</strong> — {{ f.etablissement }} <span class="muted">({{ f.annee }})</span></p>
+  {% endfor %}
+  {% endif %}
+
+  {% if p.langues or p.certifications %}
+  <h2>Langues & certifications</h2>
+  {% if p.langues %}<p class="line">{% for l in p.langues %}{{ l.langue }} : {{ l.niveau }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+  {% if p.certifications %}<p class="line">{{ p.certifications | join(" · ") }}</p>{% endif %}
+  {% endif %}
+</body>
+</html>

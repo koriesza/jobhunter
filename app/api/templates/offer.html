@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% block title %}{{ o.title }} — {{ o.company }}{% endblock %}
+{% block content %}
+{% set a = o.application %}
+<div class="card">
+  <div class="row" style="justify-content:space-between">
+    <div>
+      <h2 style="margin:0">{{ o.title }}</h2>
+      <div class="muted">{{ o.company }} · {{ o.location or 'lieu non précisé' }}{% if o.remote_policy %} · {{ o.remote_policy }}{% endif %}
+        {% if o.salary_min or o.salary_max %} · {{ o.salary_min or '?' }}–{{ o.salary_max or '?' }} €{% endif %}
+        · <a href="{{ o.url }}" target="_blank" rel="noopener">annonce</a></div>
+    </div>
+    <div style="text-align:right">
+      <span class="pill s-{{ o.status.value }}">{{ o.status.value }}</span>
+      {% if o.score %}<div class="score" style="font-size:28px">{{ o.score.total }}<span class="muted" style="font-size:14px">/100</span></div>{% endif %}
+    </div>
+  </div>
+</div>
+
+{% if a and a.auto_send_at and o.status == S.APPROVED %}
+<div class="card alert">
+  <strong>🤖 Envoi automatique programmé ({{ a.channel }})</strong> — départ vers {{ a.auto_send_at.strftime('%d/%m %H:%M') }} UTC
+  (dans la plage horaire et les jours définis dans criteres.yaml).
+  <form method="post" action="/offers/{{ o.id }}/cancel-auto" style="margin-top:8px"><button class="danger">Annuler l'envoi automatique</button></form>
+</div>
+{% endif %}
+{% if a and a.send_log %}<div class="card alert {{ '' if o.status == S.APPLIED else 'red' }}">{{ a.send_log }}</div>{% endif %}
+
+{% if a and a.filled_at and not a.submit_decision and o.status == S.APPROVED %}
+<div class="card alert red">
+  <strong>Formulaire pré-rempli, en attente de ta décision.</strong>
+  {% if a.fill_report.left_for_you %}<div>À compléter toi-même dans le navigateur : {{ a.fill_report.left_for_you | join(', ') }}</div>{% endif %}
+  <div class="row" style="margin-top:8px">
+    <form method="post" action="/offers/{{ o.id }}/confirm-submit"><button class="primary">Confirmer l'envoi</button></form>
+    <form method="post" action="/offers/{{ o.id }}/cancel-submit"><button class="danger">Annuler</button></form>
+  </div>
+</div>
+{% endif %}
+
+{% if o.score %}
+<div class="card">
+  <h3 style="margin-top:0">Analyse</h3>
+  {% if o.score.hard_filter_reason %}<div class="alert red">{{ o.score.hard_filter_reason }}</div>{% endif %}
+  {% if o.score.summary %}<p>{{ o.score.summary }}</p>{% endif %}
+  {% for flag in o.score.red_flags %}<div class="alert">🚩 {{ flag }}</div>{% endfor %}
+  {% if o.score.breakdown %}
+  <table>
+    {% for dim, v in o.score.breakdown.items() if dim != 'infos_extraites' %}
+    <tr><td style="width:220px">{{ dim | replace('_', ' ') }}</td><td class="score" style="width:60px">{{ v.note }}/10</td><td class="muted">{{ v.justification }}</td></tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+  <p style="margin-bottom:0">{% for k in o.score.ats_keywords %}<span class="kw {{ 'yes' if k.present_dans_profil else 'no' }}" title="{{ k.importance }}">{{ k.terme }}{% if k.importance == 'critique' %} ★{% endif %}</span>{% endfor %}</p>
+</div>
+{% endif %}
+
+{% if a %}
+<div class="card">
+  <h3 style="margin-top:0">Candidature</h3>
+  {% for w in a.guard_warnings %}<div class="alert">⚠️ {{ w }}</div>{% endfor %}
+  {% set r = a.ats_report %}
+  {% if r %}
+  <div class="card" style="background:var(--bg)">
+    <strong>Contrôle ATS du CV : {{ r.score }}/100</strong>
+    <span class="muted"> · mots-clés prouvés présents {{ r.keyword_coverage }} % · tous mots-clés de l'offre {{ r.raw_coverage }} %
+      {% if r.ai_decision %} · tri IA : <strong>{{ r.ai_decision }}</strong> ({{ r.ai_score }}/100){% endif %}</span>
+    <p style="margin:8px 0 0">{% for k in r.found %}<span class="kw yes">{{ k }}</span>{% endfor %}
+      {% for k in r.missing_proven %}<span class="kw no" title="prouvé par ton profil mais absent du CV">{{ k }} ⚠</span>{% endfor %}
+      {% for k in r.missing_unproven %}<span class="kw" title="exigé par l'offre, absent de ton profil" style="opacity:.6">{{ k }}</span>{% endfor %}</p>
+    {% for i in r.parse_issues %}<div class="alert red">Lecture ATS : {{ i }}</div>{% endfor %}
+    {% if r.ai_reasons %}<ul class="muted" style="margin:6px 0 0">{% for x in r.ai_reasons %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
+  </div>
+  {% endif %}
+  <p class="row">
+    <a class="btn" href="/files/{{ o.id }}/cv" target="_blank">CV (PDF)</a>
+    <a class="btn" href="/files/{{ o.id }}/lettre" target="_blank">Lettre (PDF)</a>
+    {% if a.submission_screenshot %}<a class="btn" href="/files/{{ o.id }}/capture" target="_blank">Capture après envoi</a>{% endif %}
+  </p>
+  {% if o.status == S.DRAFT_READY %}
+  <form method="post" action="/offers/{{ o.id }}/approve">
+    <label class="muted">Message court (modifiable avant validation)</label>
+    <textarea name="message">{{ a.short_message }}</textarea>
+    <div class="row" style="margin-top:8px">
+      <button class="primary" onclick="this.disabled=true;this.textContent='Envoi en cours…';this.form.submit()">Approuver et envoyer</button>
+      <button formaction="/offers/{{ o.id }}/regenerate">Régénérer</button>
+      <button formaction="/offers/{{ o.id }}/reject" class="danger">Rejeter</button>
+    </div>
+  </form>
+  {% else %}
+  <pre>{{ a.short_message }}</pre>
+  {% endif %}
+  {% if o.status == S.APPROVED %}
+  {% if not a.send_log %}
+  <div class="alert">⏳ <strong>Envoi en cours…</strong> JobHunter envoie la candidature (email ou formulaire du site).
+    Actualise la page dans une minute : elle passera en <strong>APPLIED</strong> si c'est parti.</div>
+  {% else %}
+  <p><a class="btn primary" href="{{ o.apply_url or o.url }}" target="_blank">Postuler sur le site ↗</a>
+     <span class="muted">puis joins le CV et la lettre ci-dessus, envoie, et reviens cliquer « Marquer comme envoyée ».</span></p>
+  {% endif %}
+  <form method="post" action="/offers/{{ o.id }}/mark-applied" style="display:inline"><button>Marquer comme envoyée (email / envoi manuel)</button></form>
+  <form method="post" action="/offers/{{ o.id }}/regenerate" style="display:inline"><button>Régénérer (repasse en brouillon)</button></form>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if o.status in (S.SCRAPED, S.SCORED, S.REJECTED) %}
+<div class="card row">
+  {% if o.status == S.REJECTED %}<form method="post" action="/offers/{{ o.id }}/regenerate"><button>Repêcher et rédiger quand même</button></form>{% endif %}
+  {% if o.status != S.REJECTED %}<form method="post" action="/offers/{{ o.id }}/reject"><button class="danger">Rejeter</button></form>{% endif %}
+</div>
+{% endif %}
+
+<details class="card"><summary>Texte de l'annonce</summary><pre>{{ o.description }}</pre></details>
+<details class="card"><summary>Historique</summary>
+  <ul>{% for h in o.history %}<li>{{ h.at.strftime('%d/%m %H:%M') }} · {{ h.from_status.value }} → {{ h.to_status.value }} <span class="muted">{{ h.note }}</span></li>{% endfor %}</ul>
+</details>
+{% endblock %}

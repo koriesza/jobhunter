@@ -1,0 +1,211 @@
+"""Client LLM unique, multi-fournisseurs, qui ne renvoie QUE des objets Pydantic validés.
+
+Garantie de sortie JSON valide, en 3 couches :
+  1. mode JSON natif du fournisseur (json_object / responseMimeType / tool forcé / format=schema)
+  2. validation Pydantic stricte (extra="forbid", bornes, Literal)
+  3. validateur métier optionnel (ex : "ce bullet cite un chiffre absent du profil")
+Si 2 ou 3 échoue, l'erreur exacte est renvoyée au modèle et on réessaie (max LLM_MAX_RETRIES).
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import time
+from typing import Callable, Optional, TypeVar
+
+import httpx
+from pydantic import BaseModel, ValidationError
+
+from app.config import Settings, get_settings
+
+log = logging.getLogger(__name__)
+T = TypeVar("T", bound=BaseModel)
+Validator = Callable[[BaseModel], list[str]]
+
+
+class LLMError(RuntimeError):
+    pass
+
+
+def extract_json(raw: str) -> str:
+    """Récupère l'objet JSON même si le modèle l'a entouré de ```json ou de texte."""
+    raw = raw.strip()
+    fence = re.search(r"```(?:json)?\s*(\{.*\})\s*```", raw, re.S)
+    if fence:
+        return fence.group(1)
+    start, end = raw.find("{"), raw.rfind("}")
+    if start == -1 or end <= start:
+        raise ValueError("Aucun objet JSON trouvé dans la réponse")
+    return raw[start : end + 1]
+
+
+def schema_instructions(schema: type[BaseModel]) -> str:
+    return (
+        "\n\n# FORMAT DE SORTIE (OBLIGATOIRE)\n"
+        "Réponds UNIQUEMENT avec un objet JSON valide conforme à ce JSON Schema. "
+        "Aucun texte avant ou après, aucun bloc markdown, aucun commentaire, "
+        "aucun champ supplémentaire, guillemets doubles uniquement.\n"
+        f"{json.dumps(schema.model_json_schema(), ensure_ascii=False)}"
+    )
+
+
+class LLMClient:
+    def __init__(self, model: str, provider: Optional[str] = None, settings: Optional[Settings] = None):
+        self.s = settings or get_settings()
+        self.provider = (provider or self.s.llm_provider).lower()
+        self.model = model
+        self.http = httpx.Client(timeout=self.s.llm_timeout_s)
+
+    @property
+    def label(self) -> str:
+        return f"{self.provider}:{self.model}"
+
+    # ─────────────── API publique ───────────────
+
+    def complete_json(
+        self,
+        system: str,
+        user: str,
+        schema: type[T],
+        validate: Optional[Validator] = None,
+        temperature: float = 0.2,
+    ) -> T:
+        system_full = system + schema_instructions(schema)
+        messages: list[dict] = [{"role": "user", "content": user}]
+        last_errors: list[str] = []
+
+        for attempt in range(1, self.s.llm_max_retries + 1):
+            raw = self._call_with_backoff(system_full, messages, schema, temperature)
+            try:
+                obj = schema.model_validate_json(extract_json(raw))
+                errors = validate(obj) if validate else []
+            except (ValidationError, ValueError) as e:
+                errors = _format_errors(e)
+
+            if not errors:
+                if attempt > 1:
+                    log.info("Sortie valide après %d essais (%s)", attempt, self.label)
+                return obj
+
+            last_errors = errors
+            log.warning("Essai %d/%d invalide : %s", attempt, self.s.llm_max_retries, errors[:3])
+            messages += [
+                {"role": "assistant", "content": raw},
+                {"role": "user", "content": (
+                    "Ta réponse est rejetée pour ces raisons :\n- " + "\n- ".join(errors[:15]) +
+                    "\nCorrige UNIQUEMENT ces points et renvoie l'objet JSON complet, rien d'autre."
+                )},
+            ]
+        raise LLMError(f"Sortie invalide après {self.s.llm_max_retries} essais : {last_errors[:5]}")
+
+    # ─────────────── Transport ───────────────
+
+    def _call_with_backoff(self, system, messages, schema, temperature) -> str:
+        try:
+            return self._call_retrying(system, messages, schema, temperature)
+        except LLMError as e:
+            fb = self.s.llm_fallback_model
+            if fb and fb != self.model and ("503" in str(e) or "429" in str(e)):
+                log.warning("%s saturé, bascule sur le modèle de secours %s", self.model, fb)
+                self.model = fb
+                return self._call_retrying(system, messages, schema, temperature)
+            raise
+
+    def _call_retrying(self, system, messages, schema, temperature) -> str:
+        for i in range(4):
+            try:
+                return self._call(system, messages, schema, temperature)
+            except httpx.HTTPStatusError as e:
+                code = e.response.status_code
+                if code in (429, 500, 502, 503, 529) and i < 3:
+                    wait = 2 ** (i + 1)
+                    log.warning("HTTP %s chez %s, nouvel essai dans %ss", code, self.provider, wait)
+                    time.sleep(wait)
+                    continue
+                raise LLMError(f"{self.provider} HTTP {code} : {e.response.text[:300]}") from e
+        raise LLMError("Backoff épuisé")
+
+    def _call(self, system: str, messages: list[dict], schema: type[BaseModel], temperature: float) -> str:
+        fn = {
+            "mistral": self._mistral,
+            "gemini": self._gemini,
+            "anthropic": self._anthropic,
+            "ollama": self._ollama,
+        }.get(self.provider)
+        if fn is None:
+            raise LLMError(f"Fournisseur inconnu : {self.provider}")
+        return fn(system, messages, schema, temperature)
+
+    def _mistral(self, system, messages, schema, temperature) -> str:
+        r = self.http.post(
+            "https://api.mistral.ai/v1/chat/completions",
+            headers={"Authorization": f"Bearer {self.s.mistral_api_key}"},
+            json={
+                "model": self.model,
+                "temperature": temperature,
+                "response_format": {"type": "json_object"},
+                "messages": [{"role": "system", "content": system}, *messages],
+            },
+        )
+        r.raise_for_status()
+        return r.json()["choices"][0]["message"]["content"]
+
+    def _gemini(self, system, messages, schema, temperature) -> str:
+        r = self.http.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent",
+            headers={"x-goog-api-key": self.s.gemini_api_key},
+            json={
+                "systemInstruction": {"parts": [{"text": system}]},
+                "contents": [
+                    {"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]}
+                    for m in messages
+                ],
+                "generationConfig": {"temperature": temperature, "responseMimeType": "application/json"},
+            },
+        )
+        r.raise_for_status()
+        return r.json()["candidates"][0]["content"]["parts"][0]["text"]
+
+    def _anthropic(self, system, messages, schema, temperature) -> str:
+        # Outil forcé : la réponse EST l'input de l'outil, donc toujours du JSON
+        r = self.http.post(
+            "https://api.anthropic.com/v1/messages",
+            headers={"x-api-key": self.s.anthropic_api_key, "anthropic-version": "2023-06-01"},
+            json={
+                "model": self.model,
+                "max_tokens": 4096,
+                "temperature": temperature,
+                "system": system,
+                "messages": messages,
+                "tools": [{
+                    "name": "sortie",
+                    "description": "Renvoie le résultat structuré.",
+                    "input_schema": schema.model_json_schema(),
+                }],
+                "tool_choice": {"type": "tool", "name": "sortie"},
+            },
+        )
+        r.raise_for_status()
+        block = next(b for b in r.json()["content"] if b["type"] == "tool_use")
+        return json.dumps(block["input"], ensure_ascii=False)
+
+    def _ollama(self, system, messages, schema, temperature) -> str:
+        r = self.http.post(
+            f"{self.s.ollama_base_url.rstrip('/')}/api/chat",
+            json={
+                "model": self.model,
+                "stream": False,
+                "format": schema.model_json_schema(),   # sortie contrainte par le schéma
+                "options": {"temperature": temperature},
+                "messages": [{"role": "system", "content": system}, *messages],
+            },
+        )
+        r.raise_for_status()
+        return r.json()["message"]["content"]
+
+
+def _format_errors(e: Exception) -> list[str]:
+    if isinstance(e, ValidationError):
+        return [f"{'.'.join(str(p) for p in err['loc'])} : {err['msg']}" for err in e.errors()]
+    return [str(e)]

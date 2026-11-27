@@ -1,0 +1,95 @@
+# Critères de recherche — lus par le Sourcer (requêtes) et le Scorer (filtres + pondération)
+# Critères FIGÉS utilisés uniquement par les tests automatiques (fictifs). Ne pas modifier.
+
+postes_cibles:
+  - Responsable Marketing Digital
+  - Growth Manager
+  - Partnership Manager
+
+# Variantes acceptées dans les titres (le Scorer s'en sert pour "adéquation du poste")
+titres_proches:
+  - Head of Growth
+  - Chargé de marketing digital
+  - Traffic Manager
+
+localisation:
+  villes: [Rennes, Vannes]
+  rayon_km: 40              # informatif pour le LLM ; le filtre dur se fait sur les villes / remote
+  full_remote_accepte: true
+  pays: France
+  # Filtre dur AVANT appel LLM : si la localisation de l'offre est connue, qu'elle ne contient
+  # aucun de ces termes ET que l'offre ne parle pas de télétravail => rejet sans dépenser de tokens.
+  # Mets ta ville, les communes autour, ton département (nom ET numéro) ; garde remote/télétravail.
+  zones_acceptees: [Rennes, Vannes, Cesson, Saint-Grégoire, Ille-et-Vilaine, Morbihan, "35", "56",
+                    remote, télétravail, teletravail]
+
+teletravail:
+  minimum_jours_par_semaine: 2   # offre "100 % présentiel" hors de tes villes => rejet dur
+  accepte_presentiel_si_ville_cible: true
+
+salaire:
+  brut_annuel_min: 30000         # rejet dur seulement si l'offre AFFICHE un max < ce montant
+  devise: EUR
+
+contrat:
+  acceptes: [CDI, Freelance, CDD]
+  refuses: [Stage, Alternance]
+
+# Mots qui déclenchent un rejet immédiat s'ils apparaissent dans le titre
+exclusions_titre:
+  - stage
+  - stagiaire
+  - alternance
+  - alternant
+  - apprenti
+
+# Entreprises à ignorer (anciens employeurs, concurrents, etc.)
+entreprises_exclues: []
+
+scoring:
+  seuil_acceptation: 75
+  # Poids de chaque dimension (total = 100). Le score final est calculé en Python,
+  # pas par le LLM, à partir des sous-notes 0-10 qu'il renvoie.
+  poids:
+    adequation_poste: 30
+    competences_stack: 25
+    seniorite: 15
+    localisation_teletravail: 15
+    salaire: 10
+    culture_secteur: 5
+
+# ───────────── Alertes emploi reçues par email (LinkedIn, WTTJ, Indeed, France Travail…) ─────────────
+alertes_email:
+  actif: true
+  jours: 3                    # emails des 3 derniers jours (ceux déjà lus sont ignorés)
+  expediteurs: [linkedin.com, indeed.com, welcometothejungle.com, francetravail.fr, hellowork.com, apec.fr]
+  max_offres_par_passage: 40
+
+# ───────────── Contrôle ATS de chaque CV (app/ats.py) ─────────────
+ats:
+  score_min_envoi_auto: 70    # sous ce score (texte du PDF lu comme un ATS + mots-clés), pas d'envoi automatique
+  tri_ia: true                # un LLM simule le premier tri IA d'un recruteur ; « rejeté » = pas d'envoi auto
+
+# ───────────── Pilote automatique : envoi sans validation ─────────────
+envoi_automatique:
+  actif: true
+  score_min: 85               # seules les offres très bien notées partent seules
+  max_par_jour: 5             # plafond d'envois automatiques par jour
+  delai_annulation_minutes: 120   # temps pour annuler depuis la notification avant le départ
+  heures: [9, 18]             # n'envoie qu'entre 9 h et 18 h (heure de Paris)
+  jours_ouvres_seulement: true
+  canaux: [email, formulaire] # email = offres avec adresse de contact ; formulaire = Greenhouse, Lever, Ashby…
+  refuser_si_red_flags: true  # une offre avec un signal d'alerte reste en validation manuelle
+  # Coche à ta place les cases « J'accepte la politique de confidentialité / RGPD » obligatoires.
+  # Sans ça, presque aucun formulaire ne peut partir seul. Mets false pour garder ce choix.
+  cocher_consentements: true
+
+sourcing:
+  # Pages carrières sur ATS publics (API JSON officielles, aucun contournement nécessaire)
+  greenhouse_boards: []      # ex: ["doctolib"]  -> boards-api.greenhouse.io/v1/boards/doctolib/jobs
+  lever_companies: []        # ex: ["qonto"]     -> api.lever.co/v0/postings/qonto
+  france_travail:
+    actif: false   # API Offres d'emploi retirée du libre-service (accès sur demande)
+    mots_cles: ["communication", "marketing"]
+    departements: ["44"]
+  max_offres_par_source: 50

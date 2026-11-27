@@ -1,0 +1,45 @@
+@page { size: A4; margin: 14mm 16mm 14mm 16mm; }
+
+:root { --ink: #1d2433; --muted: #5b6475; --accent: #1f5f8b; --rule: #d9dee7; }
+
+* { box-sizing: border-box; }
+/* Pas de ligatures « fi »/« fl » : certains ATS les lisent comme un caractère inconnu et cassent les mots-clés */
+html { font-variant-ligatures: none; font-feature-settings: "liga" 0, "clig" 0, "dlig" 0; }
+html { font-family: "Liberation Sans", "DejaVu Sans", Arial, sans-serif; color: var(--ink); font-size: 10pt; line-height: 1.38; }
+body { margin: 0; }
+a { color: inherit; text-decoration: none; }
+
+h1 { font-size: 21pt; margin: 0; letter-spacing: -0.01em; font-weight: 700; }
+.headline { font-size: 11.5pt; color: var(--accent); margin: 2px 0 6px; font-weight: 600; }
+.contact { color: var(--muted); font-size: 9pt; }
+.contact span + span::before { content: "  ·  "; }
+
+h2 {
+  font-size: 9.5pt; text-transform: uppercase; letter-spacing: 0.09em; color: var(--accent);
+  border-bottom: 0.6pt solid var(--rule); padding-bottom: 2px; margin: 13px 0 6px;
+}
+.summary { margin: 8px 0 0; }
+
+.exp { margin-bottom: 8px; break-inside: avoid; }
+.exp-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.exp-title { font-weight: 700; }
+.exp-company { font-weight: 400; }
+.exp-dates { color: var(--muted); font-size: 9pt; white-space: nowrap; }
+.exp-context { color: var(--muted); font-size: 9pt; margin: 1px 0 2px; }
+ul { margin: 2px 0 0; padding-left: 14px; }
+li { margin: 1.5px 0; }
+
+.skills { margin: 0; }
+.skills span { display: inline; }
+.skills span + span::before { content: " · "; color: var(--muted); }
+.line { margin: 2px 0; }
+.muted { color: var(--muted); }
+
+/* Lettre */
+.letter { font-size: 10.5pt; line-height: 1.5; }
+.letter .sender { margin-bottom: 18px; }
+.letter .recipient { margin: 0 0 18px auto; width: 45%; }
+.letter .meta { margin-bottom: 16px; }
+.letter .object { font-weight: 700; margin-bottom: 16px; }
+.letter p { margin: 0 0 10px; text-align: left; }
+.letter .signature { margin-top: 18px; font-weight: 700; }

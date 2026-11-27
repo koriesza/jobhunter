@@ -1,0 +1,169 @@
+{
+  "valide": false,
+  "_a_lire": "Remplace tout par ton vrai parcours (aucun chiffre inventé : le Rédacteur ne réutilise QUE ce qui est écrit ici). Quand tout est relu, passe \"valide\" à true : c'est ce qui autorise l'envoi automatique.",
+  "identite": {
+    "prenom": "Camille",
+    "nom": "Exemple",
+    "email": "camille.exemple@mail.fr",
+    "telephone": "+33 6 00 00 00 00",
+    "ville": "Rennes",
+    "linkedin": "https://www.linkedin.com/in/camille-exemple",
+    "portfolio": "https://camille-exemple.fr"
+  },
+  "titre": "Growth & Marketing Digital",
+  "resume": "Spécialiste acquisition et partenariats, 5 ans en SaaS B2B et e-commerce. Je construis des canaux d'acquisition mesurables, du test à l'industrialisation.",
+  "experiences": [
+    {
+      "id": "exp_saas",
+      "poste": "Growth Marketing Manager",
+      "entreprise": "SaaSco",
+      "lieu": "Rennes (hybride)",
+      "debut": "2023-01",
+      "fin": null,
+      "contexte": "Éditeur SaaS B2B, 40 salariés, cible PME.",
+      "realisations": [
+        {
+          "id": "r1",
+          "texte": "Refonte du funnel d'inscription : taux de conversion visiteur → essai passé de 1,8 % à 3,1 % en 6 mois.",
+          "tags": [
+            "CRO",
+            "A/B testing",
+            "Hotjar"
+          ]
+        },
+        {
+          "id": "r2",
+          "texte": "Lancement d'un programme partenaires avec 12 cabinets comptables, 22 % des nouveaux clients en 2024.",
+          "tags": [
+            "partenariats",
+            "channel"
+          ]
+        },
+        {
+          "id": "r3",
+          "texte": "Pilotage d'un budget Google Ads et LinkedIn Ads de 15 k€/mois, CAC réduit de 28 %.",
+          "tags": [
+            "SEA",
+            "Google Ads",
+            "LinkedIn Ads"
+          ]
+        },
+        {
+          "id": "r4",
+          "texte": "Mise en place du tracking produit (GA4, Segment) et des tableaux de bord Looker Studio pour l'équipe commerciale.",
+          "tags": [
+            "GA4",
+            "Segment",
+            "analytics"
+          ]
+        }
+      ],
+      "competences": [
+        "Growth",
+        "CRO",
+        "SEA",
+        "Partenariats",
+        "GA4",
+        "HubSpot"
+      ]
+    },
+    {
+      "id": "exp_ecom",
+      "poste": "Chargée de marketing digital",
+      "entreprise": "BoutiqueBreizh",
+      "lieu": "Vannes",
+      "debut": "2020-09",
+      "fin": "2022-12",
+      "contexte": "E-commerce de produits locaux, 3 M€ de CA.",
+      "realisations": [
+        {
+          "id": "r5",
+          "texte": "Automatisation de 9 scénarios emailing (Klaviyo) générant 18 % du CA en ligne.",
+          "tags": [
+            "emailing",
+            "Klaviyo",
+            "automation"
+          ]
+        },
+        {
+          "id": "r6",
+          "texte": "Stratégie SEO éditoriale : trafic organique multiplié par 2,4 en 18 mois.",
+          "tags": [
+            "SEO",
+            "contenu"
+          ]
+        },
+        {
+          "id": "r7",
+          "texte": "Gestion de 4 influenceurs régionaux et d'un budget social ads de 4 k€/mois.",
+          "tags": [
+            "social ads",
+            "influence",
+            "Meta Ads"
+          ]
+        }
+      ],
+      "competences": [
+        "SEO",
+        "Emailing",
+        "Meta Ads",
+        "Shopify",
+        "Klaviyo"
+      ]
+    }
+  ],
+  "formations": [
+    {
+      "id": "f1",
+      "diplome": "Master Marketing Digital",
+      "etablissement": "IAE Rennes",
+      "annee": "2020"
+    }
+  ],
+  "competences": {
+    "hard": [
+      "Growth marketing",
+      "CRO / A/B testing",
+      "SEA (Google, LinkedIn, Meta)",
+      "SEO",
+      "Marketing automation",
+      "Programmes partenaires",
+      "Analytics"
+    ],
+    "outils": [
+      "GA4",
+      "Looker Studio",
+      "HubSpot",
+      "Segment",
+      "Klaviyo",
+      "Shopify",
+      "Hotjar",
+      "Zapier",
+      "Make"
+    ],
+    "soft": [
+      "Pilotage par la donnée",
+      "Gestion de prestataires",
+      "Communication avec les équipes produit et sales"
+    ]
+  },
+  "langues": [
+    {
+      "langue": "Français",
+      "niveau": "Natif"
+    },
+    {
+      "langue": "Anglais",
+      "niveau": "C1"
+    }
+  ],
+  "certifications": [
+    "Google Ads Search",
+    "HubSpot Inbound"
+  ],
+  "preferences_redaction": {
+    "tutoiement_si_startup": false,
+    "ton": "direct, concret, chiffré",
+    "longueur_lettre_mots_max": 250
+  }
+}

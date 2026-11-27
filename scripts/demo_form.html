@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Kerlab — Postuler : Growth Manager</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 640px; margin: 70px auto; color: #222; }
+  .field { margin: 14px 0; }
+  label { display: block; font-weight: 600; margin-bottom: 4px; }
+  input[type=text], input[type=email], input[type=tel], input[type=url], textarea, select {
+    width: 100%; padding: 8px; border: 1px solid #bbb; border-radius: 6px; font: inherit; box-sizing: border-box; }
+  textarea { min-height: 130px; }
+  button { background: #1f5f8b; color: #fff; border: 0; border-radius: 6px; padding: 10px 22px; font: 600 15px system-ui; cursor: pointer; }
+  #done { display: none; padding: 20px; background: #e7f6ec; border-radius: 8px; }
+</style>
+</head>
+<body>
+<h1>Growth Manager (H/F) — Kerlab</h1>
+<p>Formulaire de démonstration local, structure proche d'un ATS (labels, champs requis, fichiers, consentement).</p>
+
+<form id="application" action="#" method="post">
+  <div class="field"><label for="first_name">Prénom *</label><input id="first_name" name="first_name" type="text" required></div>
+  <div class="field"><label for="last_name">Nom *</label><input id="last_name" name="last_name" type="text" required></div>
+  <div class="field"><label for="email">Adresse e-mail *</label><input id="email" name="email" type="email" required></div>
+  <div class="field"><label for="phone">Téléphone</label><input id="phone" name="phone" type="tel"></div>
+  <div class="field"><label for="li">Profil LinkedIn</label><input id="li" name="job_application[linkedin]" type="url"></div>
+  <div class="field"><label for="resume">CV (PDF) *</label><input id="resume" name="resume" type="file" accept=".pdf" required></div>
+  <div class="field"><label for="cover_letter">Lettre de motivation</label><input id="cover_letter" name="cover_letter" type="file" accept=".pdf"></div>
+  <div class="field"><label for="msg">Pourquoi Kerlab ?</label><textarea id="msg" name="why"></textarea></div>
+  <div class="field">
+    <label for="source">Comment avez-vous connu cette offre ? *</label>
+    <select id="source" name="source" required><option value="">—</option><option>LinkedIn</option><option>Welcome to the Jungle</option><option>Autre</option></select>
+  </div>
+  <div class="field">
+    <label><input type="checkbox" name="gdpr" required> J'accepte que mes données soient conservées 24 mois *</label>
+  </div>
+  <button type="submit">Envoyer ma candidature</button>
+</form>
+<div id="done"><h2>Candidature envoyée ✔</h2><p>(démo : rien n'est parti sur Internet)</p></div>
+
+<script>
+  document.getElementById('application').addEventListener('submit', e => {
+    e.preventDefault();
+    if (!e.target.checkValidity()) { e.target.reportValidity(); return; }
+    e.target.style.display = 'none';
+    document.getElementById('done').style.display = 'block';
+  });
+</script>
+</body>
+</html>

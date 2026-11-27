@@ -1,0 +1,215 @@
+"""Agent 2 — Analyste & Scorer.
+
+Pipeline pour une offre :
+  1. Filtres durs en Python (gratuits, déterministes) : titre exclu, entreprise exclue,
+     contrat refusé, salaire max < minimum, localisation hors zone sans télétravail.
+  2. Appel LLM -> ScoringResult (6 sous-notes 0-10, mots-clés ATS, red flags, infos extraites).
+  3. Validation métier (preuves du profil réelles, mots-clés réellement présents dans l'offre).
+  4. Score final calculé EN PYTHON à partir des poids de criteres.yaml (+ règles de veto).
+  5. Persistance : Score + statut SCORED ou REJECTED.
+"""
+from __future__ import annotations
+
+import logging
+import re
+import unicodedata
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Optional
+
+import yaml
+from sqlalchemy.orm import Session
+
+from app.config import get_settings, load_criteres
+from app.llm import LLMClient
+from app.models import Offer, OfferStatus, Score
+from app.profile import get_profile, profile_for_prompt
+from app.schemas import MasterProfile, ScoringResult
+
+log = logging.getLogger(__name__)
+PROMPT = (Path(__file__).resolve().parent.parent / "prompts" / "scorer_system.md").read_text(encoding="utf-8")
+# Seules les mentions de télétravail TOTAL sauvent une offre hors zone (l'hybride à Paris reste à Paris)
+FULL_REMOTE_WORDS = ("full remote", "full-remote", "fully remote", "100% remote", "100 % remote",
+                     "100% teletravail", "100 % teletravail", "teletravail complet", "teletravail total",
+                     "remote first", "remote-first", "entierement a distance")
+
+
+def _norm(s: str | None) -> str:
+    s = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode().lower()
+    return re.sub(r"\s+", " ", s)
+
+
+@dataclass
+class ScoreOutcome:
+    total: int
+    accepted: bool
+    hard_reason: Optional[str]
+    result: Optional[ScoringResult]
+
+
+class ScorerAgent:
+    def __init__(
+        self,
+        llm: Optional[LLMClient] = None,
+        criteres: Optional[dict[str, Any]] = None,
+        profile: Optional[MasterProfile] = None,
+    ):
+        self.c = criteres or load_criteres()
+        self.profile = profile or get_profile()
+        self.llm = llm or LLMClient(model=get_settings().llm_model_scorer)
+        self.threshold = int(self.c["scoring"]["seuil_acceptation"])
+        self.weights: dict[str, int] = self.c["scoring"]["poids"]
+        if sum(self.weights.values()) != 100:
+            raise ValueError(f"Les poids de scoring doivent totaliser 100 (actuel : {sum(self.weights.values())})")
+
+    # ───────────── 1. Filtres durs ─────────────
+
+    def hard_filters(self, offer: Offer) -> Optional[str]:
+        title = _norm(offer.title)
+        for word in self.c.get("exclusions_titre", []):
+            if re.search(rf"\b{re.escape(_norm(word))}\b", title):
+                return f"Titre exclu (« {word} »)"
+
+        if _norm(offer.company) in {_norm(x) for x in self.c.get("entreprises_exclues", [])}:
+            return f"Entreprise exclue ({offer.company})"
+
+        refused = {_norm(x) for x in self.c.get("contrat", {}).get("refuses", [])}
+        if offer.contract_type and _norm(offer.contract_type) in refused:
+            return f"Contrat refusé ({offer.contract_type})"
+
+        min_salary = self.c.get("salaire", {}).get("brut_annuel_min")
+        if min_salary and offer.salary_max and offer.salary_max < min_salary:
+            return f"Salaire max affiché {offer.salary_max} € < minimum {min_salary} €"
+
+        loc = self.c.get("localisation", {})
+        if offer.location:
+            zones = [_norm(str(z)) for z in loc.get("zones_acceptees", loc.get("villes", []))]
+            haystack = _norm(f"{offer.location} {offer.remote_policy or ''}")
+            in_zone = any(re.search(rf"(?<![a-z0-9]){re.escape(z)}(?![a-z0-9])", haystack) for z in zones)
+            full_remote = any(w in _norm(offer.description) for w in FULL_REMOTE_WORDS)
+            if not in_zone and not (loc.get("full_remote_accepte") and full_remote):
+                return f"Localisation hors zone sans télétravail ({offer.location})"
+        return None
+
+    # ───────────── 2. Appel LLM ─────────────
+
+    def build_user_prompt(self, offer: Offer) -> str:
+        crit = {k: self.c.get(k) for k in ("postes_cibles", "titres_proches", "localisation", "teletravail", "salaire", "contrat")}
+        salary = (
+            f"{offer.salary_min or '?'} – {offer.salary_max or '?'} € brut/an"
+            if (offer.salary_min or offer.salary_max) else "non renseigné par la source"
+        )
+        return (
+            "# CRITÈRES DU CANDIDAT\n"
+            f"{yaml.safe_dump(crit, allow_unicode=True, sort_keys=False)}\n"
+            "# PROFIL DU CANDIDAT\n"
+            f"{profile_for_prompt(self.profile)}\n\n"
+            "# OFFRE À ÉVALUER\n"
+            f"Intitulé : {offer.title}\nEntreprise : {offer.company}\n"
+            f"Lieu : {offer.location or 'non renseigné'}\nTélétravail (source) : {offer.remote_policy or 'non renseigné'}\n"
+            f"Contrat : {offer.contract_type or 'non renseigné'}\nSalaire (source) : {salary}\n\n"
+            f"--- TEXTE DE L'OFFRE ---\n{offer.description[:12000]}\n--- FIN ---"
+        )
+
+    # ───────────── 3. Validation métier ─────────────
+
+    def validator_for(self, offer: Offer):
+        known_ids = set(self.profile.all_realisations())
+        offer_text = _norm(f"{offer.title} {offer.description}")
+
+        def validate(res: ScoringResult) -> list[str]:
+            errors: list[str] = []
+            missing_terms = []
+            for kw in res.mots_cles_ats:
+                if kw.present_dans_profil and not kw.preuve_profil:
+                    errors.append(f"mots_cles_ats '{kw.terme}' : present_dans_profil=true exige preuve_profil (id de réalisation ou 'competences')")
+                if kw.preuve_profil and kw.preuve_profil != "competences" and kw.preuve_profil not in known_ids:
+                    errors.append(f"mots_cles_ats '{kw.terme}' : preuve_profil '{kw.preuve_profil}' n'existe pas. Ids valides : {sorted(known_ids)} ou 'competences'")
+                if _norm(kw.terme) not in offer_text:
+                    missing_terms.append(kw.terme)
+            if len(missing_terms) > max(2, len(res.mots_cles_ats) * 0.3):
+                errors.append(f"Ces mots-clés n'apparaissent pas dans l'offre, recopie-les tels qu'écrits : {missing_terms}")
+            return errors
+
+        return validate
+
+    # ───────────── 4. Score final ─────────────
+
+    def compute_total(self, res: ScoringResult) -> int:
+        total = sum(getattr(res, dim).note * self.weights[dim] / 10 for dim in ScoringResult.DIMENSIONS)
+        # Vetos : un bon salaire ne rattrape pas un mauvais métier
+        if res.adequation_poste.note <= 3:
+            total = min(total, 50)
+        if res.localisation_teletravail.note == 0:
+            total = min(total, 40)
+        critiques = [k for k in res.mots_cles_ats if k.importance == "critique"]
+        if critiques and sum(not k.present_dans_profil for k in critiques) / len(critiques) > 0.5:
+            total = min(total, 65)  # plus de la moitié des exigences critiques non prouvées
+        return round(total)
+
+    def post_filters(self, res: ScoringResult) -> Optional[str]:
+        min_salary = self.c.get("salaire", {}).get("brut_annuel_min")
+        if min_salary and res.infos_extraites.salaire_max and res.infos_extraites.salaire_max < min_salary:
+            return f"Salaire max détecté dans le texte ({res.infos_extraites.salaire_max} €) < minimum"
+        return None
+
+    # ───────────── 5. Orchestration ─────────────
+
+    def score_offer(self, session: Session, offer: Offer) -> ScoreOutcome:
+        if offer.status != OfferStatus.SCRAPED:
+            raise ValueError(f"Offre {offer.id} au statut {offer.status.value}, attendu SCRAPED")
+
+        reason = self.hard_filters(offer)
+        if reason:
+            offer.score = Score(total=0, breakdown={}, ats_keywords=[], red_flags=[], hard_filter_reason=reason, model="filtre_dur")
+            offer.set_status(OfferStatus.REJECTED, reason)
+            session.flush()
+            log.info("Offre %s rejetée (filtre dur) : %s", offer.id, reason)
+            return ScoreOutcome(0, False, reason, None)
+
+        res = self.llm.complete_json(
+            system=PROMPT,
+            user=self.build_user_prompt(offer),
+            schema=ScoringResult,
+            validate=self.validator_for(offer),
+            temperature=0.1,
+        )
+        # Preuve mécanique : un mot-clé n'est « présent dans le profil » que s'il y est écrit
+        # (ou sa traduction directe). Évite qu'une extrapolation du LLM (ex. Superset -> SQL) finisse sur le CV.
+        from app.ats import profile_corpus, proven_in_profile
+        corpus = profile_corpus(self.profile)
+        for k in res.mots_cles_ats:
+            if k.present_dans_profil and not proven_in_profile(k.terme, corpus):
+                log.info("Mot-clé « %s » non prouvé par le texte du profil : retiré", k.terme)
+                k.present_dans_profil, k.preuve_profil = False, None
+        # Nettoyage : on retire les quelques mots-clés tolérés mais absents du texte
+        offer_text = _norm(f"{offer.title} {offer.description}")
+        res.mots_cles_ats = [k for k in res.mots_cles_ats if _norm(k.terme) in offer_text] or res.mots_cles_ats
+
+        total = self.compute_total(res)
+        reason = self.post_filters(res)
+
+        # Les infos extraites complètent l'offre si la source ne les donnait pas
+        ie = res.infos_extraites
+        offer.salary_min = offer.salary_min or ie.salaire_min
+        offer.salary_max = offer.salary_max or ie.salaire_max
+        offer.remote_policy = offer.remote_policy or (None if ie.teletravail == "non_precise" else ie.teletravail)
+        offer.contract_type = offer.contract_type or ie.contrat
+
+        offer.score = Score(
+            total=total,
+            breakdown={d: getattr(res, d).model_dump() for d in ScoringResult.DIMENSIONS}
+                      | {"infos_extraites": ie.model_dump()},
+            ats_keywords=[k.model_dump() for k in res.mots_cles_ats],
+            red_flags=res.red_flags,
+            hard_filter_reason=reason,
+            summary=res.resume,
+            model=self.llm.label,
+        )
+        offer.set_status(OfferStatus.SCORED, f"score {total}")
+        accepted = reason is None and total >= self.threshold
+        if not accepted:
+            offer.set_status(OfferStatus.REJECTED, reason or f"score {total} < seuil {self.threshold}")
+        session.flush()
+        log.info("Offre %s : %s/100 -> %s", offer.id, total, "OK" if accepted else "rejet")
+        return ScoreOutcome(total, accepted, reason, res)

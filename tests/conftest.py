@@ -1,0 +1,103 @@
+import json
+import os
+import tempfile
+from pathlib import Path
+
+# Isole les tests : base SQLite et PDF dans un dossier temporaire, aucun appel réseau
+_TMP = Path(tempfile.mkdtemp(prefix="jobhunter_tests_"))
+os.environ["DATA_DIR"] = str(_TMP)
+os.environ["DATABASE_URL"] = f"sqlite:///{_TMP / 'test.db'}"
+os.environ.pop("HOST_DATABASE_URL", None)
+# Les tests utilisent toujours le profil d'exemple, jamais ton vrai profil_maitre.json
+import shutil  # noqa: E402
+_CFG = _TMP / "config"
+_CFG.mkdir()
+_SRC = Path(__file__).resolve().parent.parent / "config"
+# Critères fictifs figés pour les tests (indépendants de ton config/criteres.yaml)
+shutil.copy(Path(__file__).resolve().parent / "criteres_test.yaml", _CFG / "criteres.yaml")
+shutil.copy(_SRC / "profil_maitre.example.json", _CFG / "profil_maitre.example.json")
+shutil.copy(_SRC / "profil_maitre.example.json", _CFG / "profil_maitre.json")
+os.environ["CONFIG_DIR"] = str(_CFG)
+
+import pytest  # noqa: E402
+from sqlalchemy import create_engine  # noqa: E402
+from sqlalchemy.orm import sessionmaker  # noqa: E402
+
+from app.llm import LLMClient  # noqa: E402
+from app.models import Base, Offer  # noqa: E402
+
+OFFER_TEXT = """Kerlab, éditeur SaaS rennais (60 personnes), recrute son Growth Manager (H/F) en CDI.
+
+Vos missions :
+- Piloter l'acquisition payante (Google Ads, LinkedIn Ads) avec un budget mensuel de 20 k€
+- Mener des A/B tests sur le site et l'onboarding
+- Développer un programme de partenariats avec des intégrateurs
+- Construire le reporting dans HubSpot et GA4
+
+Profil : 4 ans minimum en growth B2B. Maîtrise de Google Ads et HubSpot indispensable. SQL apprécié.
+Télétravail : 2 jours par semaine. Rennes (Cesson-Sévigné). Salaire : 45 000 – 52 000 € brut annuel."""
+
+
+class FakeLLM(LLMClient):
+    """Vrai LLMClient (donc vraie boucle de validation/retry), mais réponses scriptées."""
+
+    def __init__(self, responses: list):
+        super().__init__(model="fake", provider="fake")
+        self.responses = list(responses)
+        self.calls: list[dict] = []
+
+    def _call(self, system, messages, schema, temperature):
+        self.calls.append({"system": system, "messages": [dict(m) for m in messages]})
+        if schema.__name__ == "ScreeningResult" and not (self.responses and "decision" in str(self.responses[0])):
+            return json.dumps({"decision": "retenu", "note": 80, "raisons": ["Exigences principales démontrées."]})
+        r = self.responses.pop(0)
+        return r if isinstance(r, str) else json.dumps(r, ensure_ascii=False)
+
+
+@pytest.fixture
+def session():
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    s = sessionmaker(bind=engine, expire_on_commit=False)()
+    yield s
+    s.close()
+
+
+@pytest.fixture
+def offer(session):
+    o = Offer(
+        source="manual", external_id="kerlab-growth", url="https://example.org/kerlab",
+        title="Growth Manager (H/F)", company="Kerlab", location="Cesson-Sévigné (35)",
+        contract_type="CDI", description=OFFER_TEXT,
+        content_hash=Offer.compute_hash("Kerlab", "Growth Manager (H/F)", "Cesson-Sévigné"),
+    )
+    session.add(o)
+    session.flush()
+    return o
+
+
+def good_scoring(**over) -> dict:
+    d = {
+        "adequation_poste": {"note": 9, "justification": "Intitulé identique à un poste cible."},
+        "competences_stack": {"note": 8, "justification": "Google Ads, HubSpot, A/B tests prouvés ; SQL absent."},
+        "seniorite": {"note": 8, "justification": "5 ans pour 4 demandés."},
+        "localisation_teletravail": {"note": 10, "justification": "Cesson-Sévigné, 2 jours de télétravail."},
+        "salaire": {"note": 9, "justification": "45-52 k€ au-dessus du minimum."},
+        "culture_secteur": {"note": 8, "justification": "SaaS B2B comme l'expérience actuelle."},
+        "mots_cles_ats": [
+            {"terme": "Google Ads", "importance": "critique", "present_dans_profil": True, "preuve_profil": "r3"},
+            {"terme": "HubSpot", "importance": "critique", "present_dans_profil": True, "preuve_profil": "competences"},
+            {"terme": "LinkedIn Ads", "importance": "important", "present_dans_profil": True, "preuve_profil": "r3"},
+            {"terme": "A/B tests", "importance": "important", "present_dans_profil": True, "preuve_profil": "r1"},
+            {"terme": "GA4", "importance": "important", "present_dans_profil": True, "preuve_profil": "r4"},
+            {"terme": "partenariats", "importance": "important", "present_dans_profil": True, "preuve_profil": "r2"},
+            {"terme": "SQL", "importance": "secondaire", "present_dans_profil": False, "preuve_profil": None},
+        ],
+        "red_flags": [],
+        "infos_extraites": {"teletravail": "hybride", "jours_teletravail": 2, "salaire_min": 45000,
+                            "salaire_max": 52000, "contrat": "CDI", "annees_experience_demandees": 4,
+                            "ville": "Cesson-Sévigné"},
+        "resume": "Très bonne adéquation : acquisition payante et partenariats prouvés. Seul manque : SQL.",
+    }
+    d.update(over)
+    return d

@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}JobHunter{% endblock %}</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2433; --muted:#667085; --line:#e4e7ec; --accent:#1f5f8b;
+          --ok:#067647; --warn:#b54708; --bad:#b42318; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:var(--ink); color:#fff; padding:12px 24px; display:flex; gap:20px; align-items:center; }
+  header a { color:#fff; text-decoration:none; font-weight:600; }
+  main { max-width:1100px; margin:24px auto; padding:0 16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px 18px; margin-bottom:16px; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+  a { color:var(--accent); }
+  .pill { display:inline-block; padding:1px 8px; border-radius:999px; font-size:12px; font-weight:600; background:#eef2f6; }
+  .s-APPROVED { background:#e0f2fe; } .s-DRAFT_READY { background:#fef0c7; } .s-APPLIED { background:#dcfae6; }
+  .s-REJECTED { background:#fee4e2; }
+  .score { font-weight:700; font-variant-numeric:tabular-nums; }
+  .hi { color:var(--ok); } .mid { color:var(--warn); } .lo { color:var(--bad); }
+  .tabs a { margin-right:12px; text-decoration:none; } .tabs a.on { font-weight:700; text-decoration:underline; }
+  button, .btn { font:inherit; padding:7px 14px; border-radius:7px; border:1px solid var(--line); background:#fff; cursor:pointer; text-decoration:none; color:var(--ink); }
+  .primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .danger { color:var(--bad); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  textarea, input[type=text], input[type=url] { width:100%; font:inherit; padding:8px; border:1px solid var(--line); border-radius:7px; }
+  textarea { min-height:120px; }
+  .muted { color:var(--muted); }
+  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap:10px; }
+  .kw { display:inline-block; margin:2px 4px 2px 0; padding:1px 8px; border-radius:6px; font-size:12px; border:1px solid var(--line); }
+  .kw.yes { background:#ecfdf3; border-color:#abefc6; } .kw.no { background:#fef3f2; border-color:#fecdca; }
+  pre { white-space:pre-wrap; font:13px/1.5 ui-monospace, Consolas, monospace; background:var(--bg); padding:12px; border-radius:8px; max-height:420px; overflow:auto; }
+  .alert { border-left:4px solid var(--warn); background:#fffaeb; padding:10px 14px; border-radius:6px; margin:8px 0; }
+  .alert.red { border-color:var(--bad); background:#fef3f2; }
+</style>
+</head>
+<body>
+<header><a href="/">JobHunter</a><span class="muted">pipeline de candidatures · validation humaine</span></header>
+<main>{% block content %}{% endblock %}</main>
+</body>
+</html>

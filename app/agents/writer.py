@@ -1,0 +1,343 @@
+"""Agent 3 — Rédacteur : CV adapté + lettre + message court, puis PDF.
+
+Deux appels LLM séparés (CV, puis lettre qui s'appuie sur le CV) : schémas plus petits,
+sorties plus fiables, et un échec de lettre ne force pas à régénérer le CV.
+
+Garde-fous en Python (une violation = renvoi au modèle avec l'erreur exacte) :
+  - chaque point du CV cite des réalisations qui existent, dans la bonne expérience ;
+  - chaque chiffre d'un point existe à l'identique dans ses réalisations sources ;
+  - toutes les expériences sont présentes (pas de trou) ;
+  - compétences affichées ⊂ compétences du profil ;
+  - lettre : aucun chiffre hors profil/offre, aucune expression interdite, longueur max.
+"""
+from __future__ import annotations
+
+import logging
+import re
+import unicodedata
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Optional
+
+from sqlalchemy.orm import Session
+
+from app.config import get_settings, load_criteres
+from app.llm import LLMClient
+from app.models import Application, Offer, OfferStatus
+from app import ats
+from app.pdf.render import render_cv_pdf, render_letter_pdf
+from app.profile import get_profile, profile_for_prompt
+from app.schemas import CoverLetter, MasterProfile, TailoredCV
+
+log = logging.getLogger(__name__)
+PROMPTS = Path(__file__).resolve().parent.parent / "prompts"
+CV_PROMPT = (PROMPTS / "cv_system.md").read_text(encoding="utf-8")
+LETTER_PROMPT = (PROMPTS / "letter_system.md").read_text(encoding="utf-8")
+
+BANNED = [
+    "passionne", "dynamique", "motive", "rigoureux", "rigoureuse", "force de proposition",
+    "veritable atout", "valeur ajoutee", "plus-value", "en constante evolution",
+    "relever de nouveaux defis", "mettre a profit", "je me permets", "c'est avec un grand interet",
+    "c'est avec enthousiasme", "convaincu que mon profil", "convaincue que mon profil",
+    "n'hesitez pas", "dans l'attente de votre retour", "synergie", "levier", "booster",
+    "incontournable", "prestigieuse", "je serais ravi de mettre", "je serais ravie de mettre",
+    "avec succes", "dynamiser", "solide experience", "fort de", "forte de", "expertise reconnue",
+]
+RAW_BANNED = ["—"]  # vérifié sur le texte brut (la normalisation ASCII l'effacerait)
+EMOJI_RE = re.compile("[\U0001F300-\U0001FAFF☀-➿]")
+NUM_RE = re.compile(r"\d+(?:[.,]\d+)?")
+THOUSANDS_RE = re.compile(r"(?<=\d)[   ](?=\d{3}\b)")
+
+
+def _norm(s: str) -> str:
+    s = s.replace("’", "'")
+    return unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
+
+
+def numbers_in(text: str) -> set[str]:
+    """'1 200 €', '1,8 %', '15 k€' -> {'1200', '1.8', '15'}"""
+    text = THOUSANDS_RE.sub("", text)
+    out = set()
+    for n in NUM_RE.findall(text):
+        n = n.replace(",", ".")
+        if "." in n:
+            n = n.rstrip("0").rstrip(".")
+        out.add(n.lstrip("0") or "0")
+    return out
+
+
+def banned_found(text: str) -> list[str]:
+    t = _norm(text)
+    hits = [b for b in BANNED if (b in t if not b.isalpha() else re.search(rf"\b{b}\w*", t))]
+    hits += [b for b in RAW_BANNED if b in text]
+    if EMOJI_RE.search(text):
+        hits.append("émoji")
+    return hits
+
+
+class WriterAgent:
+    def __init__(self, llm: Optional[LLMClient] = None, profile: Optional[MasterProfile] = None,
+                 screen_llm: Optional[LLMClient] = None):
+        self.profile = profile or get_profile()
+        self.llm = llm or LLMClient(model=get_settings().llm_model_writer)
+        # Tri IA : modèle léger ; si un client est injecté (tests), on réutilise le même
+        self.screen_llm = screen_llm or (llm if llm else LLMClient(model=get_settings().llm_model_scorer))
+        self.max_words = int(self.profile.preferences_redaction.get("longueur_lettre_mots_max", 250))
+
+    # ───────────────────────── CV ─────────────────────────
+
+    def _cv_user_prompt(self, offer: Offer) -> str:
+        kws = offer.score.ats_keywords if offer.score else []
+        prouves = [k["terme"] for k in kws if k.get("present_dans_profil")]
+        non_prouves = [k["terme"] for k in kws if not k.get("present_dans_profil")]
+        return (
+            f"# PROFIL MAÎTRE (ids entre crochets/parenthèses)\n{profile_for_prompt(self.profile)}\n\n"
+            f"# COMPÉTENCES AUTORISÉES (liste fermée)\n{', '.join(self.profile.all_skills())}\n"
+            f"+ mots-clés prouvés de l'offre, à écrire dans SA formulation : "
+            f"{[k['terme'] for k in (offer.score.ats_keywords if offer.score else []) if k.get('present_dans_profil')]}\n\n"
+            f"# OFFRE\nIntitulé : {offer.title}\nEntreprise : {offer.company}\n"
+            f"--- TEXTE ---\n{offer.description[:10000]}\n--- FIN ---\n\n"
+            f"# MOTS-CLÉS ATS PROUVÉS PAR LE PROFIL (à placer)\n{prouves}\n"
+            f"# MOTS-CLÉS NON PROUVÉS (NE PAS écrire)\n{non_prouves}\n"
+        )
+
+    def _tool_terms(self) -> set[str]:
+        """Outils et tags précis du profil (HubSpot, GA4, Klaviyo…), pas les compétences génériques."""
+        p = self.profile
+        terms = set(p.competences.outils)
+        for e in p.experiences:
+            for r in e.realisations:
+                terms.update(r.tags)
+        return {_norm(t) for t in terms if len(t) >= 3}
+
+    def _cv_validator(self, cv: TailoredCV) -> list[str]:
+        errors: list[str] = []
+        reals = self.profile.all_realisations()
+        expected = {e.id for e in self.profile.experiences}
+        required = {e.id for e in self.profile.experiences if not e.facultative}
+        got = [e.experience_id for e in cv.experiences]
+
+        if unknown := set(got) - expected:
+            errors.append(f"experience_id inconnus : {sorted(unknown)}. Valides : {sorted(expected)}")
+        if missing := required - set(got):
+            errors.append(f"Expériences manquantes (obligatoires) : {sorted(missing)}")
+        if len(got) != len(set(got)):
+            errors.append("Une expérience apparaît plusieurs fois")
+
+        for exp in cv.experiences:
+            for b in exp.bullets:
+                src_text = ""
+                for sid in b.source_ids:
+                    if sid not in reals:
+                        errors.append(f"[{exp.experience_id}] source_ids '{sid}' n'existe pas")
+                        continue
+                    owner, r = reals[sid]
+                    if owner.id != exp.experience_id:
+                        errors.append(f"[{exp.experience_id}] '{sid}' appartient à {owner.id}, pas à {exp.experience_id}")
+                    src_text += " " + r.texte
+                if extra := numbers_in(b.texte) - numbers_in(src_text):
+                    errors.append(
+                        f"[{exp.experience_id}] le point « {b.texte[:70]}… » contient des chiffres absents "
+                        f"de ses sources {b.source_ids} : {sorted(extra)}. Reprends les chiffres EXACTS."
+                    )
+                src_tags = " ".join(t for sid in b.source_ids if sid in reals for t in reals[sid][1].tags)
+                src_norm = _norm(src_text + " " + src_tags)
+                for term in self._tool_terms():
+                    pat = rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])"
+                    if re.search(pat, _norm(b.texte)) and not re.search(pat, src_norm):
+                        errors.append(
+                            f"[{exp.experience_id}] le point « {b.texte[:70]}… » cite « {term} », absent de ses "
+                            f"sources {b.source_ids}. Ne cite que les outils écrits dans la réalisation source."
+                        )
+                if re.search(r"\bj'ai\b", _norm(b.texte)):
+                    errors.append(f"[{exp.experience_id}] « j'ai » interdit dans les points")
+
+        allowed = {_norm(s) for s in self.profile.all_skills()} | {
+            _norm(k["terme"]) for k in getattr(self, "_proven_keywords", [])}
+        bad = [s for s in cv.competences_mises_en_avant
+               if _norm(s) not in allowed and not any(_norm(s) in a or a in _norm(s) for a in allowed)]
+        if bad:
+            errors.append(f"Compétences hors profil : {bad}. Choisis uniquement dans la liste fermée.")
+
+        offer_title = getattr(self, "_offer_title", "")
+        held = {_norm(e.poste) for e in self.profile.experiences}
+        if offer_title and _norm(cv.titre_cv).strip() == _norm(offer_title).strip() and _norm(cv.titre_cv) not in held:
+            errors.append("titre_cv recopie l'intitulé de l'offre alors que le candidat n'a jamais occupé ce poste : "
+                          "décris ce qu'il fait (ex. « Automatisation & IA | Marketing digital »).")
+        all_text = cv.accroche + " " + " ".join(b.texte for e in cv.experiences for b in e.bullets)
+        if extra := numbers_in(cv.accroche) - numbers_in(" ".join(r.texte for _, r in reals.values()) + " " + self.profile.resume):
+            errors.append(f"L'accroche contient des chiffres absents du profil : {sorted(extra)}")
+        if hits := banned_found(all_text):
+            errors.append(f"Expressions interdites : {hits}")
+        # Exigences de l'offre que le profil ne prouve pas : interdites partout dans le CV
+        cv_norm = ats._norm(" ".join([all_text, cv.titre_cv, *cv.competences_mises_en_avant]))
+        corpus = ats.profile_corpus(self.profile)
+        bad_kw = [k["terme"] for k in getattr(self, "_all_keywords", [])
+                  if not k.get("present_dans_profil") and ats.keyword_in(k["terme"], cv_norm)
+                  and not ats.proven_in_profile(k["terme"], corpus)]
+        if bad_kw:
+            errors.append(f"Le CV mentionne {bad_kw}, que le profil ne prouve pas. Retire-les.")
+        return errors
+
+    def tailor_cv(self, offer: Offer, feedback: str = "") -> TailoredCV:
+        # mots-clés que le scoring a reliés à une preuve du profil : utilisables tels qu'écrits dans l'offre
+        self._all_keywords = offer.score.ats_keywords if offer.score else []
+        self._offer_title = offer.title
+        self._proven_keywords = [k for k in self._all_keywords if k.get("present_dans_profil") and k.get("preuve_profil")]
+        user = self._cv_user_prompt(offer) + (f"\n# CORRECTION DEMANDÉE APRÈS CONTRÔLE ATS\n{feedback}\n" if feedback else "")
+        cv = self.llm.complete_json(CV_PROMPT, user, TailoredCV, self._cv_validator, temperature=0.3)
+        # Compétences : un seul exemplaire par notion (« AI agents » et « Agents IA »), la formulation de l'offre gagne
+        seen, dedup = set(), []
+        for s in cv.competences_mises_en_avant:
+            key = " ".join(sorted(ats._stem(t) for t in ats._translate(ats._norm(s)).split() if t not in ats.STOP))
+            if key not in seen:
+                seen.add(key)
+                dedup.append(s)
+        cv.competences_mises_en_avant = dedup
+        # Ordre d'affichage chronologique (celui du profil), quel que soit l'ordre du LLM
+        order = {e.id: i for i, e in enumerate(self.profile.experiences)}
+        cv.experiences.sort(key=lambda e: order[e.experience_id])
+        return cv
+
+    # ───────────────────────── Lettre ─────────────────────────
+
+    def _letter_user_prompt(self, offer: Offer, cv: TailoredCV) -> str:
+        p = self.profile
+        return (
+            f"# CANDIDAT : {p.identite.prenom} {p.identite.nom}, {p.identite.ville}\n"
+            f"# PROFIL\n{profile_for_prompt(p)}\n\n"
+            f"# CV ADAPTÉ À CETTE OFFRE\n{cv.model_dump_json(indent=1)}\n\n"
+            f"# OFFRE\nIntitulé : {offer.title}\nEntreprise : {offer.company}\nLieu : {offer.location or '-'}\n"
+            f"--- TEXTE ---\n{offer.description[:10000]}\n--- FIN ---\n\n"
+            f"# CONTRAINTES\nLongueur max des paragraphes cumulés : {self.max_words} mots.\n"
+            f"Ton souhaité : {p.preferences_redaction.get('ton', 'direct, concret')}.\n"
+        )
+
+    def _letter_validator_for(self, offer: Offer):
+        allowed_numbers = numbers_in(
+            " ".join(r.texte for _, r in self.profile.all_realisations().values())
+            + f" {self.profile.resume} {offer.title} {offer.description} "
+            + " ".join(f"{e.debut} {e.fin or ''}" for e in self.profile.experiences)
+            + " ".join(f.annee for f in self.profile.formations)
+        )
+
+        def validate(letter: CoverLetter) -> list[str]:
+            errors: list[str] = []
+            body = " ".join(letter.paragraphes)
+            n_words = len(body.split())
+            if n_words > self.max_words:
+                errors.append(f"Lettre trop longue : {n_words} mots pour {self.max_words} max. Coupe.")
+            for field, text in (("paragraphes", body), ("message_court", letter.message_court), ("objet", letter.objet)):
+                if hits := banned_found(text):
+                    errors.append(f"{field} : expressions interdites {hits}. Reformule sans elles.")
+                if extra := numbers_in(text) - allowed_numbers:
+                    errors.append(f"{field} : chiffres absents du profil et de l'offre {sorted(extra)}. Supprime-les ou reprends les chiffres exacts.")
+            if _norm(offer.company) not in _norm(body):
+                errors.append(f"La lettre ne nomme pas l'entreprise ({offer.company}).")
+            return errors
+
+        return validate
+
+    def write_letter(self, offer: Offer, cv: TailoredCV) -> CoverLetter:
+        return self.llm.complete_json(
+            LETTER_PROMPT, self._letter_user_prompt(offer, cv), CoverLetter,
+            self._letter_validator_for(offer), temperature=0.5,
+        )
+
+    # ───────────────────────── Rapport ATS ─────────────────────────
+
+    def coverage_warnings(self, offer: Offer, cv: TailoredCV) -> list[str]:
+        text = _norm(" ".join([cv.titre_cv, cv.accroche, *cv.competences_mises_en_avant,
+                               *(b.texte for e in cv.experiences for b in e.bullets)]))
+        warns = []
+        for k in (offer.score.ats_keywords if offer.score else []):
+            if k.get("importance") != "critique":
+                continue
+            if _norm(k["terme"]) not in text:
+                why = "non prouvé par ton profil" if not k.get("present_dans_profil") else "prouvé mais pas placé"
+                warns.append(f"Mot-clé critique absent du CV : « {k['terme']} » ({why})")
+        return warns
+
+    # ───────────────────────── Orchestration ─────────────────────────
+
+    def refresh_keywords(self, offer: Offer) -> None:
+        """Le scoring a pu être fait avant une mise à jour du profil : un mot-clé de l'offre que le profil
+        ACTUEL prouve (ex. compétence ajoutée depuis) redevient utilisable dans le CV."""
+        if not offer.score or not offer.score.ats_keywords:
+            return
+        corpus = ats.profile_corpus(self.profile)
+        fresh, changed = [], False
+        for k in offer.score.ats_keywords:
+            k = dict(k)
+            if not k.get("present_dans_profil") and ats.proven_in_profile(k["terme"], corpus):
+                k["present_dans_profil"], k["preuve_profil"] = True, "competences"
+                changed = True
+            fresh.append(k)
+        if changed:
+            offer.score.ats_keywords = fresh   # nouvelle liste : SQLAlchemy enregistre le changement du JSON
+
+    def run(self, session: Session, offer: Offer) -> Application:
+        if offer.status != OfferStatus.SCORED:
+            raise ValueError(f"Offre {offer.id} au statut {offer.status.value}, attendu SCORED")
+
+        out_dir = get_settings().output_dir / f"{offer.id:05d}_{_slug(offer.company)}"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        ident = self.profile.identite
+        base = f"{_slug(ident.prenom)}_{_slug(ident.nom)}_{_slug(offer.company)}"
+        self.refresh_keywords(offer)
+        kws = offer.score.ats_keywords if offer.score else []
+
+        # CV -> PDF -> contrôle ATS sur le texte extrait ; une régénération si des mots-clés prouvés manquent
+        cv = self.tailor_cv(offer)
+        cv_pdf = render_cv_pdf(self.profile, cv, out_dir / f"CV_{base}.pdf")
+        report = ats.check(cv_pdf, self.profile, [e.experience_id for e in cv.experiences], kws)
+        if report.missing_proven or report.parse_issues:
+            log.info("Contrôle ATS %s/100, nouvelle version du CV (manquants : %s)", report.score, report.missing_proven)
+            fb = []
+            if report.missing_proven:
+                fb.append("Ces mots-clés de l'offre sont PROUVÉS par le profil mais introuvables dans le PDF : "
+                          f"{report.missing_proven}. Place chacun, dans la formulation exacte de l'offre, là où il est vrai.")
+            if report.parse_issues:
+                fb.append(f"Problèmes de lecture ATS : {report.parse_issues}.")
+            cv2 = self.tailor_cv(offer, "\n".join(fb))
+            pdf2 = render_cv_pdf(self.profile, cv2, out_dir / f"CV_{base}.pdf")
+            report2 = ats.check(pdf2, self.profile, [e.experience_id for e in cv2.experiences], kws)
+            if report2.score >= report.score:
+                cv, cv_pdf, report = cv2, pdf2, report2
+            else:  # la première version était meilleure : on la remet
+                cv_pdf = render_cv_pdf(self.profile, cv, out_dir / f"CV_{base}.pdf")
+
+        if (load_criteres().get("ats") or {}).get("tri_ia", True):
+            try:  # tri par IA : informatif + seuil du pilote automatique ; une panne ne bloque pas la rédaction
+                sc = ats.ai_screen(self.screen_llm, ats.extract_pdf_text(cv_pdf), offer)
+                report.ai_decision, report.ai_score = sc.decision, sc.note
+                report.ai_reasons = sc.raisons + [f"Manque : {m}" for m in sc.manques]
+            except Exception as e:  # noqa: BLE001
+                log.warning("Tri IA indisponible : %s", e)
+
+        letter = self.write_letter(offer, cv)
+        letter_pdf = render_letter_pdf(self.profile, letter, offer, out_dir / f"Lettre_{base}.pdf")
+
+        app = offer.application or Application(offer_id=offer.id)
+        app.cv_json = cv.model_dump()
+        app.letter_json = letter.model_dump()
+        data_dir = get_settings().data_dir
+        app.cv_pdf_path = cv_pdf.relative_to(data_dir).as_posix()
+        app.letter_pdf_path = letter_pdf.relative_to(data_dir).as_posix()
+        app.short_message = letter.message_court
+        app.email_subject = letter.objet_email
+        app.ats_report = report.as_dict()
+        app.guard_warnings = self.coverage_warnings(offer, cv) + [f"ATS : {i}" for i in report.parse_issues]
+        app.model = self.llm.label
+        app.created_at = datetime.now(timezone.utc)
+        app.approved_at = app.filled_at = app.submit_decision = app.submit_decision_at = None
+        offer.application = app
+        offer.set_status(OfferStatus.DRAFT_READY, "CV + lettre générés")
+        session.flush()
+        log.info("Brouillon prêt pour l'offre %s (%s)", offer.id, out_dir)
+        return app
+
+
+def _slug(s: str) -> str:
+    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode()
+    return re.sub(r"[^A-Za-z0-9]+", "-", s).strip("-")[:40] or "x"

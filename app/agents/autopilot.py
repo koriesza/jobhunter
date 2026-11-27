@@ -1,0 +1,310 @@
+"""Pilote automatique : approuve et envoie les candidatures sans intervention, dans des limites fixées.
+
+Réglages : section `envoi_automatique` de config/criteres.yaml.
+
+Cycle (tâche Celery toutes les 10 min) :
+  1. Les brouillons DRAFT_READY assez bien notés, sans signal d'alerte, avec un canal d'envoi
+     utilisable, sont approuvés automatiquement (plafond quotidien respecté) et programmés après
+     un délai d'annulation. Tu reçois une notification avec le lien pour annuler.
+  2. À l'échéance, en jours ouvrés et dans la plage horaire, l'envoi part :
+       - email   : offre avec adresse de contact -> email depuis ton Gmail, CV + lettre en PJ ;
+       - formulaire : ATS (Greenhouse, Lever, Ashby, Workable, Teamtailor…) -> Chromium sans écran,
+         envoi seulement si tout est rempli et sans CAPTCHA.
+  3. Tout ce qui ne peut pas partir proprement retombe en manuel, avec une notification qui dit pourquoi.
+
+Jamais d'envoi automatique sur LinkedIn, Indeed, WTTJ, France Travail, HelloWork, APEC ou Workday :
+ces plateformes exigent ton compte candidat et interdisent l'automatisation ; ces offres te sont
+signalées avec le lien pour postuler toi-même (CV et lettre déjà prêts).
+"""
+from __future__ import annotations
+
+import logging
+import tempfile
+from datetime import datetime, time as dtime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Optional
+from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.config import get_settings, load_criteres
+from app.models import Application, Offer, OfferStatus
+
+log = logging.getLogger(__name__)
+PARIS = ZoneInfo("Europe/Paris")
+FORM_ATS = {"greenhouse", "lever", "ashby", "workable", "teamtailor", "smartrecruiters", "recruitee",
+            "welcomekit", "personio", "generic"}
+PLATFORM_ATS = {"linkedin", "indeed", "wttj", "france_travail", "hellowork", "apec", "workday", "email"}
+PLATFORM_HOSTS = ("linkedin.com", "indeed.", "welcometothejungle.com", "francetravail.fr", "hellowork.com",
+                  "apec.fr", "myworkdayjobs.com")
+DEFAULTS: dict[str, Any] = {
+    "actif": False, "score_min": 85, "max_par_jour": 5, "delai_annulation_minutes": 120,
+    "cocher_consentements": False, "canaux": ["email", "formulaire"], "heures": [9, 18],
+    "jours_ouvres_seulement": True, "refuser_si_red_flags": True,
+}
+
+
+def profile_is_example() -> bool:
+    """Verrou : jamais d'envoi réel avec le profil fictif de l'exemple, ni avec un profil que tu n'as
+    pas relu et validé (clé "valide": true dans profil_maitre.json)."""
+    from app.config import load_profil_raw
+    raw = load_profil_raw()
+    ident = raw.get("identite") or {}
+    is_example = ident.get("email", "").endswith("exemple@mail.fr") or ident.get("nom", "") == "Exemple"
+    return is_example or raw.get("valide") is not True
+
+
+def config() -> dict[str, Any]:
+    return DEFAULTS | (load_criteres().get("envoi_automatique") or {})
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _aware(d: Optional[datetime]) -> Optional[datetime]:
+    return d.replace(tzinfo=timezone.utc) if d is not None and d.tzinfo is None else d
+
+
+# ───────────────────────── Décisions ─────────────────────────
+
+def channel_for(offer: Offer, c: dict) -> Optional[str]:
+    canaux = c["canaux"]
+    if offer.contact_email and "email" in canaux:
+        return "email"
+    if "formulaire" not in canaux:
+        return None
+    ats = (offer.ats_type or "").lower()
+    if ats in FORM_ATS:
+        return "formulaire"
+    url = offer.apply_url or ""
+    host = urlparse(url).netloc.lower()
+    if url.startswith("http") and ats not in PLATFORM_ATS and not any(h in host for h in PLATFORM_HOSTS):
+        return "formulaire"   # page carrière d'entreprise : adaptateur générique
+    return None
+
+
+def in_send_window(c: dict, now: Optional[datetime] = None) -> bool:
+    local = (now or utcnow()).astimezone(PARIS)
+    if c["jours_ouvres_seulement"] and local.weekday() >= 5:
+        return False
+    h0, h1 = c["heures"]
+    return dtime(h0) <= local.time() < dtime(h1)
+
+
+def auto_count_today(db: Session, now: Optional[datetime] = None) -> int:
+    local_midnight = (now or utcnow()).astimezone(PARIS).replace(hour=0, minute=0, second=0, microsecond=0)
+    return db.scalar(select(func.count(Application.id)).where(
+        Application.channel.is_not(None), Application.approved_at >= local_midnight.astimezone(timezone.utc)
+    )) or 0
+
+
+def maybe_auto_approve(db: Session, offer: Offer, c: Optional[dict] = None, now: Optional[datetime] = None) -> str:
+    """Retourne : 'off', 'profil_exemple', 'score', 'red_flags', 'manuel', 'plafond' ou le canal ('email'/'formulaire')."""
+    c = c or config()
+    now = now or utcnow()
+    if not c["actif"]:
+        return "off"
+    if profile_is_example():
+        return "profil_exemple"
+    if offer.status != OfferStatus.DRAFT_READY or not offer.score or not offer.application:
+        return "off"
+    if offer.score.total < c["score_min"]:
+        return "score"
+    if c["refuser_si_red_flags"] and offer.score.red_flags:
+        return "red_flags"
+    rep = offer.application.ats_report or {}
+    ats_cfg = load_criteres().get("ats") or {}
+    if rep and (rep.get("score", 0) < int(ats_cfg.get("score_min_envoi_auto", 70))
+                or rep.get("ai_decision") == "rejete"):
+        return "ats"
+    ch = channel_for(offer, c)
+    if ch is None:
+        return "manuel"
+    if auto_count_today(db, now) >= c["max_par_jour"]:
+        return "plafond"
+    app = offer.application
+    app.channel = ch
+    app.approved_at = now
+    app.auto_send_at = now + timedelta(minutes=int(c["delai_annulation_minutes"]))
+    app.send_log = None
+    offer.set_status(OfferStatus.APPROVED, f"pilote automatique ({ch})")
+    db.flush()
+    return ch
+
+
+# ───────────────────────── Envoi ─────────────────────────
+
+def _applicant(offer: Offer):
+    from app.agents.executor import ApplicantData
+    from app.profile import get_profile
+
+    s, p, a = get_settings(), get_profile(), offer.application
+    ident = p.identite
+    return ApplicantData(
+        first_name=ident.prenom, last_name=ident.nom, email=ident.email, phone=ident.telephone,
+        city=ident.ville, linkedin=ident.linkedin, portfolio=ident.portfolio,
+        current_company=next((e.entreprise for e in p.experiences if not e.fin), ""),
+        cv_path=s.data_dir / a.cv_pdf_path if a.cv_pdf_path else None,
+        letter_path=s.data_dir / a.letter_pdf_path if a.letter_pdf_path else None,
+        message=a.short_message or "",
+    )
+
+
+def send_by_email(offer: Offer) -> str:
+    from app import mailer
+
+    d = _applicant(offer)
+    a = offer.application
+    body = f"Bonjour,\n\n{a.short_message}\n\nCordialement,\n{d.full_name}\n{d.phone}\n{d.linkedin}".rstrip()
+    msg = mailer.build_message(
+        offer.contact_email, a.email_subject or f"Candidature : {offer.title}", body,
+        [p for p in (d.cv_path, d.letter_path) if p and Path(p).exists()],
+        sender_name=d.full_name, reply_to=d.email if d.email != get_settings().gmail_address else None,
+    )
+    return mailer.send(msg)
+
+
+def send_by_form(offer: Offer, c: dict, headless: bool = True) -> tuple[str, dict, Optional[Path]]:
+    from app.agents.executor import fill_and_wait
+
+    d = _applicant(offer)
+    out_dir = d.cv_path.parent if d.cv_path else get_settings().output_dir
+    with tempfile.TemporaryDirectory(prefix="jh_auto_") as profile_dir:
+        outcome, report, shot = fill_and_wait(
+            offer.apply_url or offer.url, d, ats_type=offer.ats_type, mode="auto", headless=headless,
+            check_consents=bool(c["cocher_consentements"]), screenshot_dir=out_dir, user_data_dir=Path(profile_dir),
+        )
+    return outcome, report.as_dict(), shot
+
+
+def send_one(db: Session, offer: Offer, c: dict, notify=None) -> str:
+    from app.notify import notify as default_notify, offer_link
+
+    notify = notify or default_notify
+    a = offer.application
+    label = f"{offer.title} — {offer.company}"
+    try:
+        if a.channel == "email":
+            mid = send_by_email(offer)
+            a.send_log = f"Email envoyé à {offer.contact_email} ({mid})"
+            outcome, shot, report = "submitted", None, {}
+        else:
+            outcome, report, shot = send_by_form(offer, c)
+            a.fill_report = report
+    except Exception as e:  # noqa: BLE001 — un envoi raté ne doit pas bloquer les suivants
+        log.exception("Envoi automatique en échec (offre %s)", offer.id)
+        a.auto_send_at = None
+        a.send_log = f"Erreur : {e}"[:2000]
+        notify(f"⛔ Envoi automatique impossible : {label}\n{e}\nÀ faire toi-même : {offer_link(offer.id)}")
+        return "error"
+
+    if outcome == "submitted":
+        a.applied_at = utcnow()
+        a.auto_send_at = None
+        if shot:
+            a.submission_screenshot = shot.relative_to(get_settings().data_dir).as_posix()
+        offer.set_status(OfferStatus.APPLIED, f"envoyée automatiquement ({a.channel})")
+        doubt = "" if report.get("confirmed") in (True, None) else \
+            "\n⚠️ Pas de page de confirmation détectée : jette un œil à la capture."
+        consents = report.get("consents_checked") or []
+        cons = f"\nCases cochées pour toi : {', '.join(consents)}" if consents else ""
+        notify(f"✅ Candidature envoyée ({a.channel}) : {label}{doubt}{cons}\n{offer_link(offer.id)}")
+    else:
+        a.auto_send_at = None
+        reasons = report.get("blocked") or [outcome]
+        a.send_log = "Non envoyée : " + " ; ".join(reasons)
+        notify(f"✋ Pas envoyée automatiquement : {label}\nRaison : {'; '.join(reasons)}\n"
+               f"Pour finir : double-clic sur agent4_offres_approuvees.bat (il remplit le formulaire, tu cliques Envoyer)\n"
+               f"{offer_link(offer.id)}")
+    db.flush()
+    return outcome
+
+
+def consider(db: Session, offer: Offer, c: Optional[dict] = None, now: Optional[datetime] = None, notify=None) -> str:
+    """Décide pour UN brouillon et prévient. Retourne le résultat de maybe_auto_approve."""
+    from app.notify import notify as default_notify, offer_link
+
+    notify, c = notify or default_notify, c or config()
+    res = maybe_auto_approve(db, offer, c, now)
+    if res in ("email", "formulaire"):
+        when = _aware(offer.application.auto_send_at).astimezone(PARIS)
+        window = "" if in_send_window(c, when) else " (parti au prochain créneau ouvré)"
+        notify(f"🤖 Envoi automatique programmé ({res}, {offer.score.total}/100) vers {when:%H:%M}{window} : "
+               f"{offer.title} — {offer.company}\nPour annuler : {offer_link(offer.id)}")
+    elif res == "ats":
+        r = offer.application.ats_report or {}
+        offer.application.send_log = f"Contrôle ATS insuffisant pour un envoi automatique ({r.get('score')}/100, tri IA : {r.get('ai_decision')})"
+        notify(f"🔎 CV sous le seuil ATS ({r.get('score')}/100, tri IA : {r.get('ai_decision') or 'n/a'}) : "
+               f"{offer.title} — {offer.company}\nÀ relire avant envoi : {offer_link(offer.id)}")
+    elif res == "manuel":
+        offer.application.send_log = "Plateforme à compte candidat : à envoyer toi-même"
+        notify(f"🖐️ À envoyer toi-même ({offer.score.total}/100) : {offer.title} — {offer.company}\n"
+               f"CV et lettre prêts : {offer_link(offer.id)}\nPostuler : {offer.apply_url or offer.url}")
+    db.flush()
+    return res
+
+
+def tick(db: Session, now: Optional[datetime] = None, notify=None) -> dict:
+    """Une passe du pilote : approbations puis envois échus. Appelé toutes les 10 min par Celery."""
+    from app.notify import notify as default_notify, offer_link
+
+    notify = notify or default_notify
+    c, now = config(), now or utcnow()
+    stats = {"approuvees": 0, "envoyees": 0, "bloquees": 0}
+    if not c["actif"] or profile_is_example():
+        return stats
+
+    drafts = db.scalars(select(Offer).join(Offer.application).where(
+        Offer.status == OfferStatus.DRAFT_READY, Application.channel.is_(None), Application.send_log.is_(None)
+    )).all()
+    for offer in sorted(drafts, key=lambda o: -(o.score.total if o.score else 0)):
+        res = consider(db, offer, c, now, notify)
+        if res in ("email", "formulaire"):
+            stats["approuvees"] += 1
+        elif res == "plafond":
+            break
+
+    if not in_send_window(c, now):
+        db.flush()
+        return stats
+    due = db.scalars(select(Offer).join(Offer.application).where(
+        Offer.status == OfferStatus.APPROVED, Application.auto_send_at.is_not(None), Application.auto_send_at <= now
+    )).all()
+    for offer in due:
+        out = send_one(db, offer, c, notify)
+        stats["envoyees" if out == "submitted" else "bloquees"] += 1
+    db.flush()
+    return stats
+
+
+def send_after_approval(db: Session, offer: Offer, notify=None) -> str:
+    """Clic « Approuver » dans le dashboard = tu as relu ce CV et cette lettre : la candidature part
+    tout de suite (sans délai d'annulation ni plage horaire). Le verrou "valide" du profil ne concerne
+    que le pilote automatique ; seul le profil d'exemple bloque.
+    Retourne 'submitted', 'manuel', 'profil_exemple', 'error' ou la raison du blocage du formulaire."""
+    from app.notify import notify as default_notify, offer_link
+
+    notify = notify or default_notify
+    c = config()
+    a = offer.application
+    from app.config import load_profil_raw
+    ident = (load_profil_raw().get("identite") or {})
+    if ident.get("email", "").endswith("exemple@mail.fr") or ident.get("nom", "") == "Exemple":
+        a.send_log = "Non envoyée : le profil est encore celui de l'exemple (config/profil_maitre.json)."
+        db.flush()
+        return "profil_exemple"
+    ch = channel_for(offer, c | {"canaux": ["email", "formulaire"]})
+    if ch is None:
+        a.send_log = ("À envoyer toi-même : ce site demande ton compte candidat (LinkedIn, Indeed, WTTJ…). "
+                      "Clique « Postuler sur le site », joins le CV et la lettre, puis « Marquer comme envoyée ».")
+        notify(f"🖐️ À envoyer toi-même : {offer.title} — {offer.company}\n"
+               f"Postuler : {offer.apply_url or offer.url}\nCV et lettre : {offer_link(offer.id)}")
+        db.flush()
+        return "manuel"
+    a.channel = ch
+    a.send_log = None
+    return send_one(db, offer, c, notify)
+

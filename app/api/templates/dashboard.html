@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <div class="tabs">
+    <a href="/" class="{{ 'on' if not current }}">À traiter</a>
+    {% for st in statuses %}
+    <a href="/?status={{ st.value }}" class="{{ 'on' if current == st.value }}">{{ st.value }} ({{ counts.get(st, 0) }})</a>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="card">
+  {% if offers %}
+  <table>
+    <thead><tr><th>Score</th><th>Poste</th><th>Entreprise</th><th>Lieu</th><th>Statut</th><th>MàJ</th></tr></thead>
+    <tbody>
+    {% for o in offers %}
+      {% set sc = o.score.total if o.score else None %}
+      <tr>
+        <td class="score {{ 'hi' if sc and sc >= 75 else 'mid' if sc and sc >= 60 else 'lo' }}">{{ sc if sc is not none else '—' }}</td>
+        <td><a href="/offers/{{ o.id }}">{{ o.title }}</a></td>
+        <td>{{ o.company }}</td>
+        <td class="muted">{{ o.location or '—' }}{% if o.remote_policy %} · {{ o.remote_policy }}{% endif %}</td>
+        <td><span class="pill s-{{ o.status.value }}">{{ o.status.value }}</span></td>
+        <td class="muted">{{ o.updated_at.strftime('%d/%m %H:%M') }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">Rien ici pour l'instant.</p>{% endif %}
+</div>
+
+<div class="grid">
+  <form class="card" method="post" action="/import">
+    <h3 style="margin-top:0">Importer une offre (LinkedIn, WTTJ, Indeed…)</h3>
+    <p><input type="url" name="url" placeholder="URL de l'offre" required></p>
+    <p class="row"><input type="text" name="title" placeholder="Intitulé" required style="flex:1"><input type="text" name="company" placeholder="Entreprise" required style="flex:1"></p>
+    <p><input type="text" name="location" placeholder="Lieu (optionnel)"></p>
+    <p><textarea name="description" placeholder="Colle le texte complet de l'annonce (vide = récupération automatique de la page)"></textarea></p>
+    <button class="primary">Importer et analyser</button>
+  </form>
+  <form class="card" method="post" action="/sourcing/run">
+    <h3 style="margin-top:0">Sourcing</h3>
+    <p class="muted">Lancé automatiquement chaque jour à 7 h 40. Sources : config/criteres.yaml.</p>
+    <button>Lancer maintenant</button>
+  </form>
+</div>
+{% endblock %}
