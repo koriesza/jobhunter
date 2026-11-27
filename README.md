@@ -83,7 +83,7 @@ Double-clic sur **`redemarrer.bat`** après chaque modification de `.env`, du pr
 
 ## Mettre à jour
 
-Double-clic sur **`mettre_a_jour.bat`**. Il télécharge la dernière version depuis GitHub et relance JobHunter (Docker Desktop doit être ouvert).
+Double-clic sur **`mettre_a_jour.bat`**. Il télécharge la dernière version depuis GitHub et relance JobHunter. Si Docker Desktop est fermé, il le démarre tout seul (comme `redemarrer.bat`).
 
 Tes fichiers personnels ne sont **jamais** touchés ni envoyés : `.env`, `config\profil_maitre.json`, `config\criteres.yaml` et le dossier `data` restent uniquement sur ton PC.
 ⚠️ Si tu as modifié un autre fichier du projet (le code), la mise à jour remplace tes modifications.
