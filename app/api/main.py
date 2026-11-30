@@ -120,6 +120,38 @@ def _llm_configured() -> bool:
 
 
 templates.env.globals["llm_configured"] = _llm_configured
+
+
+def _demarrage():
+    from app.api.bienvenue import progress
+    try:
+        return progress()
+    except Exception:   # le bandeau d'avancement ne doit jamais casser une page
+        return None
+
+
+templates.env.globals["demarrage"] = _demarrage
+
+
+def _moi() -> dict:
+    """Pour le menu du profil en haut à droite : prénom, initiales, photo."""
+    from app.api.bienvenue import profile_is_example
+    from app.api.reglages_web import photo_path
+    ident = {}
+    try:
+        from app import reglages as R
+        p = R.load_profil_for_edit()
+        if not profile_is_example(p):
+            ident = p.get("identite") or {}
+    except Exception:   # profil illisible : le menu reste utilisable
+        pass
+    prenom, nom = str(ident.get("prenom") or "").strip(), str(ident.get("nom") or "").strip()
+    ph = photo_path()
+    return {"prenom": prenom, "nom": f"{prenom} {nom}".strip(), "initiales": (prenom[:1] + nom[:1]).upper(),
+            "photo": int(ph.stat().st_mtime) if ph.exists() else None}
+
+
+templates.env.globals["moi"] = _moi
 A_COMPLETER = "A_COMPLETER"          # pseudo-statut du filtre : rejetée sur un extrait, en attente du texte complet
 A_COMPLETER_JOURS = 30
 
@@ -603,7 +635,7 @@ def refilter(retour: str = Form(""), s: Session = Depends(db)):
     for oid in ids:
         dispatch_pipeline(oid)
     if retour == "reglages":
-        return RedirectResponse(f"/reglages?refiltrees={len(ids)}#recherche", status_code=303)
+        return RedirectResponse(f"/recherche?refiltrees={len(ids)}", status_code=303)
     return RedirectResponse(f"/wiki?refiltrees={len(ids)}#fichiers", status_code=303)
 
 

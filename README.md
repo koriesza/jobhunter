@@ -41,7 +41,9 @@ Il te faut Windows 10 ou 11, environ 1 Go libre et Internet pendant l'installati
    **Ancienne version avec Docker** : tes offres et candidatures sont transférées automatiquement dans la nouvelle
    base, puis les anciens conteneurs sont supprimés (leur base reste dans Docker, au cas où).
 3. Au premier lancement, l'**assistant de démarrage** (http://localhost:8765/bienvenue) te guide :
-   fonctionnalités, clé d'IA et Gmail, ce que tu cherches, puis ton profil (nom, prénom, date de naissance,
+   fonctionnalités, clé d'IA (facultative : sans elle, JobHunter collecte seulement), ce que tu cherches,
+   tes sources d'offres (Gmail, alertes LinkedIn / Indeed / Welcome to the Jungle / HelloWork / APEC à créer en un clic,
+   redirection depuis une autre boîte, bouton « Vérifier mes alertes », entreprises visées, notifications), puis ton profil (nom, prénom, date de naissance,
    contact, titre, langues, centres d'intérêt, permis, puis ton parcours à partir de ton CV ou de tes mots).
    Il liste ce qui manque encore pour un CV complet.
 
@@ -59,9 +61,10 @@ vérifier à la main. Installation faite avec git : `mettre_a_jour.bat`.
 enregistre la version, construit `JobHunter-Setup.exe` (installe NSIS la première fois) et crée la release
 GitHub. Les JobHunter installés la proposent dans la journée.
 
-**Ensuite, tout se règle dans le dashboard, onglet « Réglages »** (http://localhost:8765/reglages) : postes, lieux,
-contrats, poids de notation, sources, pilote automatique, profil complet (expériences et réalisations comprises),
-clés API, Gmail et notifications, plus un éditeur brut de `criteres.yaml` / `profil_maitre.json` et la restauration
+**Ensuite, tout se règle dans le dashboard.** Le menu en haut à droite (ta photo ou tes initiales) mène à
+**Mon profil** (http://localhost:8765/profil : identité, photo, expériences et réalisations) et **Ma recherche**
+(http://localhost:8765/recherche : postes, lieux, contrats, salaire). L'onglet **« Réglages »** garde le reste :
+fonctionnalités, poids de notation, sources, pilote automatique, clés API, Gmail et notifications, plus un éditeur brut de `criteres.yaml` / `profil_maitre.json` et la restauration
 des 30 dernières versions (`data/sauvegardes_reglages`). Les changements sont pris en compte sans redémarrage :
 `.env`, `criteres.yaml` et le profil sont relus dès qu'ils changent. Boutons « Tester l'IA / Gmail / notification ».
 

@@ -272,6 +272,36 @@ def fetch_alert_emails(days: int, senders: list[str]) -> Iterable[tuple[str, str
             pass
 
 
+def count_alert_emails(days: int, senders: list[str], imap_factory=None) -> dict[str, dict[str, int]]:
+    """Combien d'alertes reçues par site sur les `days` derniers jours, dans la boîte de réception et dans le Spam.
+    Sert au bouton « Vérifier mes alertes » de l'assistant. Lecture seule, rien n'est ouvert ni marqué comme lu."""
+    s = get_settings()
+    if not (s.gmail_address and s.gmail_app_password):
+        raise RuntimeError("Gmail n'est pas encore connecté")
+    since = (datetime.now() - timedelta(days=days)).strftime("%d-%b-%Y")
+    counts = {d: {"inbox": 0, "spam": 0} for d in senders}
+    imap = (imap_factory or (lambda: imaplib.IMAP4_SSL(s.imap_host, timeout=30)))()
+    try:
+        try:
+            imap.login(s.gmail_address, s.gmail_app_password.replace(" ", ""))
+        except imaplib.IMAP4.error as e:
+            raise RuntimeError(f"Gmail refuse la connexion ({e}) : vérifie le mot de passe d'application") from None
+        for box, where in [("INBOX", "inbox"), *((b, "spam") for b in _junk_folders(imap))]:
+            typ, _ = imap.select(f'"{box}"', readonly=True)
+            if typ != "OK":
+                continue
+            for sender in senders:
+                typ, data = imap.search(None, "SINCE", since, "FROM", f'"{sender}"')
+                if typ == "OK" and data and data[0]:
+                    counts[sender][where] += len(data[0].split())
+    finally:
+        try:
+            imap.logout()
+        except Exception:  # noqa: BLE001
+            pass
+    return counts
+
+
 # ───────────────────────── Lecture de la fiche d'offre ─────────────────────────
 
 def _find_jobposting(obj) -> Optional[dict]:

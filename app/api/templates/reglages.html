@@ -60,26 +60,33 @@
 {% set comp = p.get('competences') or {} %}
 {% set pref = p.get('preferences_redaction') or {} %}
 
-<div class="reglages" data-active="{{ active }}">
+<div class="reglages" data-active="{{ active }}" data-page="{{ page }}">
   <header class="wiki-head">
-    <h1>Réglages</h1>
-    <p class="muted">Tout ce que tu modifies ici est écrit dans tes fichiers (<code>criteres.yaml</code>, <code>profil_maitre.json</code>, <code>.env</code>) et pris en compte tout de suite, sans redémarrer. Une sauvegarde est faite avant chaque enregistrement.</p>
+    <h1>{{ page_title }}</h1>
+    {% if page == 'profil' %}
+    <p class="muted">Tout ce que les CV et les lettres utilisent : l’IA n’invente rien en dehors de ce qui est écrit ici. Enregistré dans <code>profil_maitre.json</code>, avec une sauvegarde avant chaque changement.</p>
+    {% elif page == 'recherche' %}
+    <p class="muted">Les postes, lieux, contrats et salaires qui servent à trier et noter chaque offre. Enregistré dans <code>criteres.yaml</code> et pris en compte dès la prochaine offre.</p>
+    {% else %}
+    <p class="muted">Tout ce que tu modifies ici est écrit dans tes fichiers (<code>criteres.yaml</code>, <code>.env</code>) et pris en compte tout de suite, sans redémarrer. Une sauvegarde est faite avant chaque enregistrement. Ton profil et ta recherche sont dans le menu en haut à droite.</p>
+    {% endif %}
   </header>
 
   {% if c_error %}
-  <div class="callout" data-tone="stop">{{ ui.icon('alert') }}<p><b>criteres.yaml est illisible</b> : corrige-le dans l'onglet <a href="#avance">Avancé</a> ou restaure une sauvegarde. Erreur : <code>{{ c_error }}</code></p></div>
+  <div class="callout" data-tone="stop">{{ ui.icon('alert') }}<p><b>criteres.yaml est illisible</b> : corrige-le dans l'onglet <a href="{{ tab_href('avance') }}">Avancé</a> ou restaure une sauvegarde. Erreur : <code>{{ c_error }}</code></p></div>
   {% endif %}
   {% if p_error %}
-  <div class="callout" data-tone="stop">{{ ui.icon('alert') }}<p><b>profil_maitre.json est illisible</b> : corrige-le dans l'onglet <a href="#avance">Avancé</a>. Erreur : <code>{{ p_error }}</code></p></div>
+  <div class="callout" data-tone="stop">{{ ui.icon('alert') }}<p><b>profil_maitre.json est illisible</b> : corrige-le dans l'onglet <a href="{{ tab_href('avance') }}">Avancé</a>. Erreur : <code>{{ p_error }}</code></p></div>
   {% endif %}
 
-  <nav class="tabs" aria-label="Rubriques des réglages" data-tabs>
+  <nav class="tabs" aria-label="Rubriques des réglages" data-tabs {% if sections | length < 2 %}hidden{% endif %}>
     {% for id, label in sections %}
     <a href="#{{ id }}" class="tab" data-tab="{{ id }}" {% if id == active %}aria-current="true"{% endif %}>{{ label }}<span class="tab-dot" aria-hidden="true"></span><span class="sr-only" data-dirty-sr></span></a>
     {% endfor %}
   </nav>
 
   {# ═════════════ FONCTIONNALITÉS ═════════════ #}
+  {% if 'fonctionnalites' in shown %}
   <section class="tab-panel" id="fonctionnalites" aria-labelledby="h-fonctionnalites">
     <h2 class="sr-only" id="h-fonctionnalites">Fonctionnalités</h2>
     {{ flash_for('fonctionnalites') }}
@@ -94,7 +101,7 @@
             <p class="feature-meta">
               {% if it.need_text %}
               <span class="st" data-tone="{{ 'done' if it.need_ok else 'gate' }}">{{ it.need_text }}</span>
-              {% if not it.need_ok and it.need_tab %}<a href="#{{ it.need_tab }}">Régler</a>{% endif %}
+              {% if not it.need_ok and it.need_tab %}<a href="{{ tab_href(it.need_tab) }}">Régler</a>{% endif %}
               {% endif %}
               {% if it.f.off_effect %}<span class="hint feature-off">Coupée : {{ it.f.off_effect }}</span>{% endif %}
             </p>
@@ -105,8 +112,10 @@
       {{ save_bar() }}
     </form>
   </section>
+  {% endif %}
 
   {# ═════════════ RECHERCHE ═════════════ #}
+  {% if 'recherche' in shown %}
   <section class="tab-panel" id="recherche" aria-labelledby="h-recherche">
     <h2 class="sr-only" id="h-recherche">Recherche</h2>
     {{ flash_for('recherche') }}
@@ -167,8 +176,10 @@
       <p><button class="btn" type="submit">{{ ui.icon('refresh') }}Réappliquer les filtres aux offres écartées</button></p>
     </form>
   </section>
+  {% endif %}
 
   {# ═════════════ NOTATION ═════════════ #}
+  {% if 'notation' in shown %}
   <section class="tab-panel" id="notation" aria-labelledby="h-notation">
     <h2 class="sr-only" id="h-notation">Notation</h2>
     {{ flash_for('notation') }}
@@ -190,8 +201,10 @@
       {{ save_bar() }}
     </form>
   </section>
+  {% endif %}
 
   {# ═════════════ SOURCES ═════════════ #}
+  {% if 'sources' in shown %}
   <section class="tab-panel" id="sources" aria-labelledby="h-sources">
     <h2 class="sr-only" id="h-sources">Sources</h2>
     {{ flash_for('sources') }}
@@ -209,7 +222,7 @@
       </div>
       <div class="panel">
         <h2>Pages carrières des entreprises</h2>
-        {% if not feature('pages_carrieres', c) %}<div class="callout" data-tone="gate">{{ ui.icon('alert') }}<p>Veille des pages carrières <b>coupée</b> (onglet <a href="#fonctionnalites">Fonctionnalités</a>) : cette liste n’est pas lue.</p></div>{% endif %}
+        {% if not feature('pages_carrieres', c) %}<div class="callout" data-tone="gate">{{ ui.icon('alert') }}<p>Veille des pages carrières <b>coupée</b> (onglet <a href="{{ tab_href('fonctionnalites') }}">Fonctionnalités</a>) : cette liste n’est pas lue.</p></div>{% endif %}
         {{ list_field('entreprises_cibles', 'Entreprises que tu vises', src.get('entreprises_cibles'), 'Le nom (« Doctolib ») ou l’adresse de la page carrières. JobHunter trouve seul l’ATS et lit leurs offres chaque matin.', 8) }}
         <div class="switches">
           {{ ui.switch('suivre_detectees', 'Suivre aussi les entreprises vues dans mes alertes', src.get('suivre_entreprises_detectees', true)) }}
@@ -227,7 +240,7 @@
       </div>
       <div class="panel">
         <h2>Candidatures spontanées</h2>
-        {% if not feature('spontanees', c) %}<div class="callout" data-tone="gate">{{ ui.icon('alert') }}<p>Candidatures spontanées <b>coupées</b> (onglet <a href="#fonctionnalites">Fonctionnalités</a>) : ces réglages ne servent pas encore.</p></div>{% endif %}
+        {% if not feature('spontanees', c) %}<div class="callout" data-tone="gate">{{ ui.icon('alert') }}<p>Candidatures spontanées <b>coupées</b> (onglet <a href="{{ tab_href('fonctionnalites') }}">Fonctionnalités</a>) : ces réglages ne servent pas encore.</p></div>{% endif %}
         <p class="muted">Pour les structures qui n’ont rien publié. Deux conditions sans exception : une raison précise de leur écrire, prouvée par une phrase de leur site, et une adresse générique publiée sur leur site (recrutement@, jobs@, contact@…). Jamais d’adresse devinée, jamais deux fois la même structure.</p>
         <div class="grid-2">
           {{ list_field('spont_entreprises', 'Structures à qui tu veux écrire', sp.get('entreprises'), 'Le nom ou l’adresse du site.', 6) }}
@@ -253,13 +266,15 @@
       <p><button class="btn" type="submit">{{ ui.icon('play') }}Chercher des offres maintenant</button></p>
     </form>
   </section>
+  {% endif %}
 
   {# ═════════════ ENVOI ═════════════ #}
+  {% if 'envoi' in shown %}
   <section class="tab-panel" id="envoi" aria-labelledby="h-envoi">
     <h2 class="sr-only" id="h-envoi">Envoi</h2>
     {{ flash_for('envoi') }}
     {% if auto.get('actif') and not p.get('valide') %}
-    <div class="callout" data-tone="gate">{{ ui.icon('alert') }}<p>Le pilote automatique est activé mais <b>bloqué</b> tant que ton profil n’est pas validé (onglet <a href="#profil">Profil</a>).</p></div>
+    <div class="callout" data-tone="gate">{{ ui.icon('alert') }}<p>Le pilote automatique est activé mais <b>bloqué</b> tant que ton profil n’est pas validé (onglet <a href="{{ tab_href('profil') }}">Profil</a>).</p></div>
     {% endif %}
     <form method="post" action="/compte-rendu/envoyer" class="panel panel-after" style="display:flex;gap:var(--s-3);align-items:center;flex-wrap:wrap">
       <span class="muted">Compte rendu du matin :</span>
@@ -302,7 +317,7 @@
       </div>
       <div class="panel">
         <h2>Relance et compte rendu</h2>
-        <p class="muted">Interrupteurs dans l’onglet <a href="#fonctionnalites">Fonctionnalités</a>.</p>
+        <p class="muted">Interrupteurs dans l’onglet <a href="{{ tab_href('fonctionnalites') }}">Fonctionnalités</a>.</p>
         <div class="field-row">
           {{ num('relance_delai', 'Relance unique après', (c.get('relances') or {}).get('delai_jours', 7), 3, 60, suffix='jours sans réponse') }}
           <div class="field">
@@ -320,14 +335,31 @@
       {{ save_bar() }}
     </form>
   </section>
+  {% endif %}
 
   {# ═════════════ PROFIL ═════════════ #}
+  {% if 'profil' in shown %}
   <section class="tab-panel" id="profil" aria-labelledby="h-profil">
     <h2 class="sr-only" id="h-profil">Profil</h2>
     {{ flash_for('profil') }}
     {% if profil_is_example %}
     <div class="callout" data-tone="gate">{{ ui.icon('alert') }}<p>Tu vois le profil d’exemple. En enregistrant, il devient ton <code>profil_maitre.json</code>.</p></div>
     {% endif %}
+    <div class="panel profil-photo">
+      {% set m = moi() %}
+      <div class="avatar avatar-xl" aria-hidden="true">{% if m.photo %}<img src="/profil/photo?v={{ m.photo }}" alt="">{% else %}{{ m.initiales }}{% endif %}</div>
+      <div class="profil-photo-body">
+        <h2>Photo de profil</h2>
+        <p class="muted">Affichée en haut à droite de JobHunter. Elle reste sur ton PC et n’est jamais ajoutée à tes CV ni envoyée.</p>
+        <div class="test-btns">
+          <form method="post" action="/profil/photo" enctype="multipart/form-data" data-photo-form>
+            <label class="btn">{{ ui.icon('image') }}{{ 'Changer la photo' if m.photo else 'Ajouter une photo' }}<input type="file" name="photo" accept="image/png,image/jpeg,image/webp" class="sr-only" data-photo-input></label>
+            <noscript><button class="btn" type="submit">Envoyer</button></noscript>
+          </form>
+          {% if m.photo %}<form method="post" action="/profil/photo/supprimer"><button class="btn btn-quiet" type="submit">Retirer</button></form>{% endif %}
+        </div>
+      </div>
+    </div>
     {% if p %}
     <form method="post" action="/reglages/profil" data-dirty-form>
       <div class="panel{% if not p.get('valide') %} panel-gate{% endif %}">
@@ -448,8 +480,10 @@
     </template>
     {% endif %}
   </section>
+  {% endif %}
 
   {# ═════════════ CONNEXIONS (.env) ═════════════ #}
+  {% if 'connexions' in shown %}
   <section class="tab-panel" id="connexions" aria-labelledby="h-connexions">
     <h2 class="sr-only" id="h-connexions">Connexions</h2>
     {{ flash_for('connexions') }}
@@ -503,8 +537,10 @@
       </div>
     </div>
   </section>
+  {% endif %}
 
   {# ═════════════ AVANCÉ ═════════════ #}
+  {% if 'avance' in shown %}
   <section class="tab-panel" id="avance" aria-labelledby="h-avance">
     <h2 class="sr-only" id="h-avance">Avancé</h2>
     {{ flash_for('avance') }}{{ flash_for('criteres_brut') }}{{ flash_for('profil_brut') }}{{ flash_for('restaure') }}{{ flash_for('maj') }}
@@ -560,5 +596,6 @@
       {% endif %}
     </div>
   </section>
+  {% endif %}
 </div>
 {% endblock %}

@@ -325,7 +325,7 @@ label, .label { display: block; font-size: var(--fs-13); font-weight: 500; color
 .chip[aria-pressed=true] .num { color: inherit; }
 .chip .num { color: var(--c-text); font-weight: 600; }
 .chip.is-error .icon { color: var(--st-stop-dot); }
-.chip[hidden], .tag[hidden] { display: none; }
+.chip[hidden], .tag[hidden], .tabs[hidden] { display: none; }
 @media (hover: hover) { .chip:hover:not([aria-pressed=true]) { border-color: var(--c-border-strong); } }
 .listbar .spacer { flex: 1; }
 .shortcuts { display: flex; align-items: center; gap: var(--s-3); font-size: var(--fs-12); color: var(--c-text-muted); flex-wrap: wrap; }
@@ -832,6 +832,22 @@ form[data-dirty] .save-state { color: var(--st-gate-fg); font-weight: 500; }
 .wz-check li[data-ok=true] .icon { color: var(--st-done-dot); }
 .wz-check li[data-ok=false] .icon { color: var(--st-gate-fg); }
 .wz-next { margin: var(--s-2) 0 0; padding-inline-start: 1.3em; font-size: var(--fs-14); color: var(--c-text-2); display: grid; gap: var(--s-1); }
+.wz-sites { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--s-3); margin-block-start: var(--s-3); }
+.wz-site { display: grid; grid-template-rows: auto 1fr auto; gap: var(--s-1); padding: var(--s-3); border: 1px solid var(--c-border); border-radius: var(--r-md); }
+.wz-site .btn { justify-self: start; margin-block-start: var(--s-2); }
+.wz-verif { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; margin-block-start: var(--s-4); }
+.wz-verif .hint { flex: 1; min-width: 240px; margin: 0; }
+.wz-verif-list { margin-block-start: var(--s-3); }
+.wizard form > .panel + .panel { margin-block-start: var(--s-4); }
+.jh-progress { height: 8px; border-radius: 999px; background: var(--c-track); overflow: hidden; }
+.jh-progress span { display: block; height: 100%; min-width: 4px; border-radius: inherit; background: var(--c-accent); transition: width 0.4s ease; }
+.dem-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s-2); }
+.dem-head .muted { font-size: var(--fs-13); }
+.callout.demarrage .jh-progress { max-width: 420px; }
+.wz-progress { display: grid; gap: var(--s-2); max-width: 520px; margin: calc(-1 * var(--s-3)) 0 var(--s-5); }
+.wz-steps [data-fait]:not([data-state=current]) .wz-num { background: var(--st-done-bg); color: var(--st-done-fg); }
+.wz-more[open] > :not(summary) + * { margin-block-start: var(--s-3); }
+.wz-more[open] > summary + * { margin-block-start: var(--s-3); }
 
 /* Fenêtre de confirmation (ex. « Continuer sans IA ? ») */
 .confirm {
@@ -844,3 +860,48 @@ form[data-dirty] .save-state { color: var(--st-gate-fg); font-weight: 500; }
 .confirm > * + * { margin-block-start: var(--s-2); }
 .confirm-list { padding-inline-start: 1.2em; display: grid; gap: var(--s-1); }
 .confirm-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--s-2); margin-block-start: var(--s-5); }
+
+/* ───────────── Menu du profil (en haut à droite) ───────────── */
+.profile-menu { position: relative; margin-inline-start: auto; }
+.topbar-actions + .profile-menu, .topbar-search + .profile-menu { margin-inline-start: 0; }
+.profile-menu > summary {
+  list-style: none; display: inline-flex; align-items: center; gap: var(--s-2); cursor: pointer;
+  padding: 3px 8px 3px 3px; border: 1px solid transparent; border-radius: 999px; color: var(--c-text-2);
+}
+.profile-menu > summary::-webkit-details-marker { display: none; }
+.profile-menu > summary:hover, .profile-menu[open] > summary { border-color: var(--c-border); background: var(--c-hover); }
+.profile-menu > summary:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; }
+.profile-name { font-size: var(--fs-14); font-weight: 500; color: var(--c-text); max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-chevron { width: 14px; height: 14px; transition: rotate 0.15s ease; }
+.profile-menu[open] .profile-chevron { rotate: 180deg; }
+.avatar {
+  display: inline-grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 50%; overflow: hidden;
+  background: var(--c-accent); color: #fff; font-size: var(--fs-12); font-weight: 600; letter-spacing: 0.02em;
+}
+.avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.avatar .icon { width: 16px; height: 16px; }
+.avatar-lg { width: 44px; height: 44px; font-size: var(--fs-16); }
+.avatar-xl { width: 88px; height: 88px; font-size: 28px; }
+.avatar-xl .icon { width: 36px; height: 36px; }
+.profile-pop {
+  position: absolute; inset-inline-end: 0; inset-block-start: calc(100% + 6px); z-index: 30; width: 280px;
+  background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--r-lg);
+  box-shadow: 0 16px 40px -12px rgb(21 27 37 / 0.28); padding: var(--s-2);
+}
+.profile-pop-head { display: flex; gap: var(--s-3); align-items: center; padding: var(--s-2) var(--s-2) var(--s-3); border-block-end: 1px solid var(--c-border); margin-block-end: var(--s-1); }
+.profile-pop-head > div { display: grid; gap: 4px; min-width: 0; flex: 1; }
+.profile-pop-head b { font-size: var(--fs-14); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-pop-head .hint { margin: 0; }
+.profile-pop-head .jh-progress { height: 5px; }
+.profile-links { display: grid; }
+.profile-links a { display: flex; align-items: center; gap: var(--s-2); padding: 8px var(--s-2); border-radius: var(--r-md); color: var(--c-text); text-decoration: none; font-size: var(--fs-14); }
+.profile-links a:hover { background: var(--c-hover); }
+.profile-links a[aria-current] { background: var(--c-hover); font-weight: 600; }
+.profile-links .icon { color: var(--c-icon); }
+.profil-photo { display: flex; gap: var(--s-5); align-items: center; flex-wrap: wrap; }
+.profil-photo-body { flex: 1; min-width: 240px; }
+.profil-photo-body h2 { margin-block-end: var(--s-1); }
+.profil-photo .test-btns label.btn { cursor: pointer; }
+.profil-photo .test-btns form { display: contents; }
+.panel.profil-photo { margin-block-end: var(--s-4); }
+@media (max-width: 760px) { .profile-name { display: none; } }

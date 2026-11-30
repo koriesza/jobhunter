@@ -25,7 +25,7 @@ log = logging.getLogger(__name__)
 router = APIRouter()
 
 STEPS = [("accueil", "Bienvenue"), ("connexions", "Ton IA"), ("recherche", "Ce que tu cherches"),
-         ("profil", "Ton profil"), ("fin", "C'est prêt")]
+         ("sources", "Tes sources d'offres"), ("profil", "Ton profil"), ("fin", "C'est prêt")]
 STEP_IDS = [s for s, _ in STEPS]
 
 # Réglages d'IA proposés par l'assistant (les autres fournisseurs se règlent dans Réglages → Connexions)
@@ -41,6 +41,22 @@ PROVIDERS = {
                "how": "Payant à l'usage, séparé de l'abonnement ChatGPT : ajoute quelques dollars de crédit dans Billing, "
                       "puis « Create new secret key »."},
 }
+# Sites d'alertes proposés dans l'étape « Tes sources d'offres » (seuls ceux lus dans Réglages → Sources sont montrés).
+# {q} = premier poste visé, {l} = première ville : la recherche s'ouvre déjà remplie, il ne reste qu'à activer l'alerte.
+ALERT_SITES = [
+    {"domain": "linkedin.com", "label": "LinkedIn", "url": "https://www.linkedin.com/jobs/search/?keywords={q}&location={l}",
+     "how": "Connecte-toi, puis active l’alerte en haut des résultats. Elle part sur l’adresse email de ton compte LinkedIn."},
+    {"domain": "indeed.com", "label": "Indeed", "url": "https://fr.indeed.com/jobs?q={q}&l={l}",
+     "how": "Active l’alerte emploi proposée avec les résultats, avec ton adresse Gmail."},
+    {"domain": "welcometothejungle.com", "label": "Welcome to the Jungle", "url": "https://www.welcometothejungle.com/fr/jobs?query={q}",
+     "how": "Crée un compte, puis enregistre la recherche en alerte. Start-ups et PME tech surtout."},
+    {"domain": "hellowork.com", "label": "HelloWork", "url": "https://www.hellowork.com/fr-fr/emploi/recherche.html?k={q}&l={l}",
+     "how": "Crée l’alerte depuis la page des résultats, avec ton adresse Gmail. Beaucoup d’offres en région."},
+    {"domain": "apec.fr", "label": "APEC", "url": "https://www.apec.fr/candidat/recherche-emploi.html/emploi?motsCles={q}",
+     "how": "Pour les postes cadres. Crée un compte, puis enregistre la recherche en alerte."},
+]
+ALERT_CHECK_DAYS = 14
+
 REMOTE_WORDS = ["remote", "télétravail", "teletravail", "Anywhere in France", "partout en France", "toute la France"]
 
 
@@ -73,6 +89,51 @@ def profile_is_example(p: Optional[dict] = None) -> bool:
 def should_show() -> bool:
     """Ouvert d'office tant que l'assistant n'a pas été terminé ou passé ET que le profil est celui d'exemple."""
     return not is_done() and profile_is_example()
+
+
+# ───────────────────────── Avancement (« Profil complété à X % ») ─────────────────────────
+
+def _steps_path():
+    return get_settings().data_dir / "bienvenue_etapes.json"
+
+
+def _marks() -> set[str]:
+    try:
+        return set(json.loads(_steps_path().read_text(encoding="utf-8")).get("etapes") or [])
+    except (OSError, ValueError, AttributeError):
+        return set()
+
+
+def mark_step(*names: str) -> None:
+    m = _marks() | set(names)
+    _steps_path().parent.mkdir(parents=True, exist_ok=True)
+    _steps_path().write_text(json.dumps({"etapes": sorted(m)}, ensure_ascii=False), encoding="utf-8")
+
+
+def progress() -> dict:
+    """Les 5 étapes du démarrage (hors « C'est prêt »), chacune faite pour de vrai, pas seulement visitée."""
+    from app.config import load_criteres
+    from app.llm import configured
+    try:
+        c = load_criteres() or {}
+    except Exception:  # noqa: BLE001
+        c = {}
+    s = get_settings()
+    marks = _marks()
+    postes = _own(c.get("postes_cibles") or [], _example_criteres().get("postes_cibles") or [])
+    done = {
+        "connexions": configured(s) or "sans_ia" in marks,
+        "recherche": bool(postes),
+        "sources": bool(s.gmail_address and s.gmail_app_password)
+                   or bool((c.get("sourcing") or {}).get("entreprises_cibles")),
+        "profil": not profile_is_example(),
+    }
+    done["accueil"] = "accueil" in marks or any(done.values())       # passée dès qu'une étape suivante est faite
+    ids = [i for i in STEP_IDS if i != "fin"]
+    n = sum(1 for i in ids if done[i])
+    labels = dict(STEPS)
+    return {"pct": round(100 * n / len(ids)), "done": {i: done[i] for i in ids}, "faites": n, "total": len(ids),
+            "restantes": [(i, labels[i]) for i in ids if not done[i]]}
 
 
 # ───────────────────────── Pages ─────────────────────────
@@ -136,9 +197,50 @@ def _context(step: str, **extra: Any) -> dict:
         "ident": (p.get("identite") or {}) if not example else {},
         "langues_txt": "\n".join(f"{x.get('langue')} : {x.get('niveau')}".rstrip(" :") for x in (p.get("langues") or []))
                        if not example else "",
+        "alert_sites": _alert_sites(c, postes, villes),
+        "entreprises_cibles": (c.get("sourcing") or {}).get("entreprises_cibles") or [],
+        "notify_by_email": bool(s.notify_by_email), "discord_ok": bool(s.discord_webhook_url),
+        "verif": _load_verif(), "verif_days": ALERT_CHECK_DAYS,
+        "avancement": progress(),
     }
     ctx.update(extra)
     return ctx
+
+
+def _alert_sites(c: dict, postes: list, villes: list) -> list[dict]:
+    from urllib.parse import quote_plus
+    lus = [str(d).lower() for d in ((c.get("alertes_email") or {}).get("expediteurs") or [])]
+    q, l = quote_plus(str(postes[0]) if postes else ""), quote_plus(str(villes[0]) if villes else "")
+    return [dict(site, url=site["url"].format(q=q, l=l)) for site in ALERT_SITES
+            if not lus or any(site["domain"] in d or d in site["domain"] for d in lus)]
+
+
+def _verif_path():
+    return get_settings().data_dir / "alertes_verifiees.json"
+
+
+def _load_verif() -> Optional[dict]:
+    try:
+        return json.loads(_verif_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def verify_alerts(imap_factory=None) -> dict:
+    """Compte les alertes reçues par site (bouton « Vérifier mes alertes ») et garde le résultat pour l'écran final."""
+    from app.agents.alerts import count_alert_emails
+    from app.config import load_criteres
+    c = load_criteres() or {}
+    senders = [str(d) for d in ((c.get("alertes_email") or {}).get("expediteurs") or [])] or [x["domain"] for x in ALERT_SITES]
+    counts = count_alert_emails(ALERT_CHECK_DAYS, senders, imap_factory)
+    labels = {x["domain"]: x["label"] for x in ALERT_SITES}
+    rows = [{"domain": d, "label": next((v for k, v in labels.items() if k in d or d in k), d),
+             "inbox": n["inbox"], "spam": n["spam"]} for d, n in counts.items()]
+    res = {"quand": datetime.now().isoformat(timespec="minutes"), "rows": rows,
+           "sites_ok": sum(1 for r in rows if r["inbox"] + r["spam"]), "spam": sum(r["spam"] for r in rows)}
+    _verif_path().parent.mkdir(parents=True, exist_ok=True)
+    _verif_path().write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
+    return res
 
 
 def _page(request: Request, step: str, status_code: int = 200, **extra: Any):
@@ -162,6 +264,7 @@ async def save_features(request: Request):
         R.update_criteres(F.form_changes(form))
     except (R.ReglageError, OSError) as e:
         return _page(request, "accueil", 400, flash={"tone": "stop", "text": f"Rien n'a été enregistré. {e}"})
+    mark_step("accueil")
     return _next("accueil")
 
 
@@ -195,6 +298,8 @@ async def save_connexions(request: Request):
             R.update_env(changes)
     except (R.ReglageError, OSError) as e:
         return _page(request, "connexions", 400, flash={"tone": "stop", "text": f"Rien n'a été enregistré. {e}"})
+    if sans_ia:
+        mark_step("sans_ia")
     if sans_ia and not (gmail or pwd):
         return _next("connexions")
 
@@ -231,7 +336,7 @@ async def save_recherche(request: Request):
         R.update_criteres({
             ("postes_cibles",): postes,
             ("localisation", "villes"): villes,
-            # Filtre sans IA : tes villes + les mots du télétravail (le reste s'affine dans Réglages → Recherche)
+            # Filtre sans IA : tes villes + les mots du télétravail (le reste s'affine dans Ma recherche)
             ("localisation", "zones_acceptees"): villes + REMOTE_WORDS,
             ("localisation", "full_remote_accepte"): R.checked(form, "full_remote"),
             ("salaire", "brut_annuel_min"): salaire,
@@ -241,6 +346,69 @@ async def save_recherche(request: Request):
     except (R.ReglageError, OSError) as e:
         return _page(request, "recherche", 400, flash={"tone": "stop", "text": f"Rien n'a été enregistré. {e}"})
     return _next("recherche")
+
+
+@router.post("/bienvenue/sources")
+async def save_sources(request: Request):
+    """Gmail, entreprises visées et notifications. Le mot de passe Gmail est testé dès qu'il change."""
+    from app.api.reglages_web import _test_gmail
+    form = await request.form()
+    gmail = str(form.get("gmail_address", "")).strip()
+    pwd = str(form.get("gmail_app_password", "")).replace(" ", "").strip()
+    discord = str(form.get("discord_webhook_url", "")).strip()
+    if gmail and ("@" not in gmail or " " in gmail):
+        return _page(request, "sources", 400, flash={"tone": "stop", "text": "Adresse Gmail invalide."})
+    if discord and not discord.startswith(("https://discord.com/api/webhooks/", "https://discordapp.com/api/webhooks/")):
+        return _page(request, "sources", 400, flash={"tone": "stop",
+                     "text": "Adresse de webhook Discord invalide : elle commence par https://discord.com/api/webhooks/"})
+    env = {"NOTIFY_BY_EMAIL": "true" if R.checked(form, "notify_by_email") else "false"}
+    if gmail:
+        env["GMAIL_ADDRESS"] = gmail
+    if pwd:
+        env["GMAIL_APP_PASSWORD"] = pwd
+    if discord:
+        env["DISCORD_WEBHOOK_URL"] = discord
+    try:
+        R.update_env(env)
+        R.update_criteres({("sourcing", "entreprises_cibles"): R.lines(form.get("entreprises_cibles"))})
+    except (R.ReglageError, OSError) as e:
+        return _page(request, "sources", 400, flash={"tone": "stop", "text": f"Rien n'a été enregistré. {e}"})
+    s = get_settings()
+    if (gmail or pwd) and s.gmail_address and s.gmail_app_password:
+        try:
+            _test_gmail()
+        except Exception as e:  # noqa: BLE001 — le message est le résultat du test
+            msg = str(e).replace(pwd, "•••") if pwd and len(pwd) >= 6 else str(e)
+            return _page(request, "sources", 400, flash={"tone": "stop", "text": f"Enregistré, mais {msg[:300]}"})
+    elif (gmail or pwd):
+        return _page(request, "sources", 400, flash={"tone": "stop",
+                     "text": "Enregistré. Il manque encore " + ("le mot de passe d'application." if gmail else "l'adresse Gmail.")})
+    return _next("sources")
+
+
+@router.post("/bienvenue/alertes/verifier")
+async def verifier_alertes(request: Request):
+    """« Vérifier mes alertes » : enregistre d'abord l'adresse et le mot de passe Gmail tapés, puis compte les alertes."""
+    form = await request.form()
+    env = {}
+    gmail = str(form.get("gmail_address", "")).strip()
+    pwd = str(form.get("gmail_app_password", "")).replace(" ", "").strip()
+    if gmail and "@" in gmail and " " not in gmail:
+        env["GMAIL_ADDRESS"] = gmail
+    if pwd:
+        env["GMAIL_APP_PASSWORD"] = pwd
+    if env:
+        try:
+            R.update_env(env)
+        except (R.ReglageError, OSError) as e:
+            return _page(request, "sources", 400, flash={"tone": "stop", "text": f"Rien n'a été enregistré. {e}"})
+    try:
+        from starlette.concurrency import run_in_threadpool
+        res = await run_in_threadpool(verify_alerts)
+    except Exception as e:  # noqa: BLE001 — Gmail absent, refusé ou injoignable : message lisible
+        msg = str(e).replace(pwd, "•••") if pwd and len(pwd) >= 6 else str(e)
+        return _page(request, "sources", flash={"tone": "stop", "text": f"Vérification impossible : {msg[:300]}"})
+    return _page(request, "sources", verif=res, verif_fresh=True)
 
 
 @router.post("/bienvenue/cv")

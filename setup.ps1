@@ -3,6 +3,12 @@
 param([switch]$MiseAJour)
 $ErrorActionPreference = "Continue"
 Set-Location $PSScriptRoot
+# Tout en UTF-8 : sinon la console lit les programmes dans l'ancien format des consoles francaises
+# (barres de progression en "OuaOua...", "prUtes" au lieu de "pretes" ; idem dans setup.log)
+try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
+$OutputEncoding = New-Object System.Text.UTF8Encoding $false
+$env:PYTHONUTF8 = "1"
+$env:PYTHONIOENCODING = "utf-8"
 Start-Transcript -Path "$PSScriptRoot\setup.log" -Force | Out-Null
 $ok = $true
 $py = "$PSScriptRoot\.venv\Scripts\python.exe"

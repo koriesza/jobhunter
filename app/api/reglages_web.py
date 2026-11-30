@@ -39,6 +39,25 @@ SAVED = {
 }
 
 
+# Profil et Recherche ont leur propre page (menu en haut à droite) ; le reste reste dans Réglages
+PAGES = {
+    "reglages": ("Réglages", [i for i, _ in SECTIONS if i not in ("profil", "recherche")]),
+    "profil": ("Mon profil", ["profil"]),
+    "recherche": ("Ma recherche", ["recherche"]),
+}
+PAGE_OF = {"profil": "profil", "recherche": "recherche"}
+PHOTO_MAX = 8 * 1024 * 1024
+
+
+def tab_url(section: str) -> str:
+    """Adresse d'un onglet, où qu'il soit : /profil, /recherche ou /reglages#onglet."""
+    return f"/{section}" if section in PAGE_OF else f"/reglages#{section}"
+
+
+def photo_path():
+    return get_settings().data_dir / "photo_profil.png"
+
+
 def _templates():
     from app.api.main import templates
     return templates
@@ -96,6 +115,12 @@ def _context(**extra: Any) -> dict:
         "flash": None, "active": "fonctionnalites",
     }
     ctx.update(extra)
+    page = ctx.pop("page", None) or PAGE_OF.get(ctx["active"], "reglages")
+    title, ids = PAGES[page]
+    if ctx["active"] not in ids:
+        ctx["active"] = ids[0]
+    ctx.update(page=page, page_title=title, shown=ids, sections=[(i, lab) for i, lab in SECTIONS if i in ids],
+               tab_href=lambda i: f"#{i}" if i in ids else tab_url(i))
     return ctx
 
 
@@ -109,12 +134,36 @@ def _error(request: Request, section: str, e: Exception, **extra: Any):
 
 
 def _saved(section: str, anchor: Optional[str] = None) -> RedirectResponse:
+    if section in PAGE_OF:
+        return RedirectResponse(f"/{section}?ok={section}", status_code=303)
     return RedirectResponse(f"/reglages?ok={section}#{anchor or section}", status_code=303)
+
+
+@router.get("/profil")
+def page_profil(request: Request, ok: Optional[str] = None):
+    return _show(request, ok if ok in ("profil", "photo", "photo_retiree") else None, None, "profil")
+
+
+@router.get("/recherche")
+def page_recherche(request: Request, ok: Optional[str] = None, refiltrees: Optional[int] = None):
+    return _show(request, ok if ok == "recherche" else None, refiltrees, "recherche")
 
 
 @router.get("/reglages")
 def reglages(request: Request, ok: Optional[str] = None, refiltrees: Optional[int] = None):
+    if ok in PAGE_OF or refiltrees is not None:        # anciennes adresses : Profil et Recherche ont leur page
+        page = "recherche" if refiltrees is not None else ok
+        q = f"refiltrees={refiltrees}" if refiltrees is not None else f"ok={ok}"
+        return RedirectResponse(f"/{page}?{q}", status_code=303)
+    return _show(request, ok, refiltrees, "reglages")
+
+
+def _show(request: Request, ok: Optional[str], refiltrees: Optional[int], page: str):
     flash = None
+    if ok == "photo":
+        flash = {"tone": "done", "section": "profil", "text": "Photo enregistrée."}
+    if ok == "photo_retiree":
+        flash = {"tone": "done", "section": "profil", "text": "Photo retirée."}
     if ok in SAVED:
         flash = {"tone": "done", "section": ok, "text": SAVED[ok]}
     if ok == "maj":
@@ -135,7 +184,9 @@ def reglages(request: Request, ok: Optional[str] = None, refiltrees: Optional[in
         ok or "", ok or ("recherche" if refiltrees is not None else "fonctionnalites"))
     if flash and (ok or "").startswith("compte_rendu"):
         flash["section"] = "envoi"
-    return _page(request, flash=flash, active=section)
+    if ok in ("photo", "photo_retiree"):
+        section = "profil"
+    return _page(request, flash=flash, active=section, page=page)
 
 
 @router.post("/reglages/criteres/{section}")
@@ -146,6 +197,47 @@ async def save_criteres(request: Request, section: str):
     except (R.ReglageError, OSError) as e:
         return _error(request, section, e)
     return _saved(section)
+
+
+@router.post("/profil/photo")
+async def save_photo(request: Request):
+    """Photo de profil : recadrée en carré 512 px, enregistrée dans data/ (jamais envoyée nulle part)."""
+    import io
+    from PIL import Image, ImageOps, UnidentifiedImageError
+    form = await request.form()
+    up = form.get("photo")
+    data = await up.read(PHOTO_MAX + 1) if hasattr(up, "read") else b""
+    if not data:
+        return _error(request, "profil", ValueError("Choisis d'abord une image."))
+    if len(data) > PHOTO_MAX:
+        return _error(request, "profil", ValueError("Image trop lourde (8 Mo maximum)."))
+    try:
+        im = Image.open(io.BytesIO(data))
+        im.load()
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
+        return _error(request, "profil", ValueError("Ce fichier n'est pas une image lisible (JPG, PNG, WebP…)."))
+    im = ImageOps.exif_transpose(im).convert("RGB")
+    im = ImageOps.fit(im, (512, 512), Image.Resampling.LANCZOS)
+    p = photo_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    im.save(p, "PNG", optimize=True)
+    return RedirectResponse("/profil?ok=photo", status_code=303)
+
+
+@router.post("/profil/photo/supprimer")
+def delete_photo():
+    photo_path().unlink(missing_ok=True)
+    return RedirectResponse("/profil?ok=photo_retiree", status_code=303)
+
+
+@router.get("/profil/photo")
+def get_photo():
+    from fastapi import HTTPException
+    from fastapi.responses import FileResponse
+    p = photo_path()
+    if not p.exists():
+        raise HTTPException(404, "Pas de photo")
+    return FileResponse(p, media_type="image/png", headers={"Cache-Control": "no-cache"})
 
 
 @router.post("/reglages/profil")

@@ -73,7 +73,7 @@ def age(date_naissance: str, today=None):
 
 def cv_manquants(p: dict) -> list[tuple[str, str]]:
     """Ce qui manque au profil pour faire un CV complet : [(quoi, où le remplir)].
-    Où : 'identite' (assistant, étape Profil), 'parcours' (import du CV) ou 'reglages' (Réglages → Profil)."""
+    Où : 'identite' (assistant, étape Profil), 'parcours' (import du CV) ou 'reglages' (Mon profil)."""
     p = p or {}
     ident = p.get("identite") or {}
     out: list[tuple[str, str]] = []

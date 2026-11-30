@@ -27,11 +27,16 @@
 <div class="wizard">
   <ol class="wz-steps" aria-label="Étapes de démarrage">
     {% for id, label in steps %}
-    <li data-state="{{ 'done' if loop.index0 < step_index else 'current' if loop.index0 == step_index else 'todo' }}">
+    {% set fait = avancement.done.get(id, avancement.pct == 100) %}
+    <li data-state="{{ 'current' if loop.index0 == step_index else 'done' if fait else 'todo' }}"{% if fait %} data-fait{% endif %}>
       <a href="/bienvenue?etape={{ id }}" {% if id == step %}aria-current="step"{% endif %}><span class="wz-num">{{ loop.index }}</span>{{ label }}</a>
     </li>
     {% endfor %}
   </ol>
+  <div class="wz-progress">
+    <div class="dem-head"><strong>Profil complété à {{ avancement.pct }} %</strong><span class="muted">{% if avancement.pct == 100 %}toutes les étapes sont faites{% else %}{{ avancement.faites }} étape{{ 's' if avancement.faites > 1 }} sur {{ avancement.total }}{% endif %}</span></div>
+    <div class="jh-progress" role="progressbar" aria-label="Démarrage de JobHunter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ avancement.pct }}"><span style="width: {{ avancement.pct }}%"></span></div>
+  </div>
 
   {# ═════════════ 1. BIENVENUE ═════════════ #}
   {% if step == 'accueil' %}
@@ -95,14 +100,6 @@
       <p class="hint">Elle ne s’affiche qu’une fois sur le site : copie-la tout de suite. Elle reste sur ton PC.</p>
     </div>
 
-    <details class="more wz-more" {% if gmail_address %}open{% endif %}>
-      <summary>Gmail, pour lire tes alertes emploi et envoyer par email (facultatif)</summary>
-      <p class="muted">Il faut la validation en 2 étapes sur ton compte Google, puis un <b>mot de passe d’application</b> (16 lettres) créé sur <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">myaccount.google.com/apppasswords {{ ui.icon('external') }}</a>. Jamais ton vrai mot de passe Google. JobHunter ne supprime rien et ne marque rien comme lu.</p>
-      <div class="field-row">
-        <div class="field"><label for="wz-gmail">Adresse Gmail</label><input type="email" id="wz-gmail" name="gmail_address" value="{{ gmail_address }}" spellcheck="false"></div>
-        <div class="field"><label for="wz-gpwd">Mot de passe d’application {% if gmail_ok %}<span class="tag tag-ok">enregistré</span>{% endif %}</label><input type="password" id="wz-gpwd" name="gmail_app_password" placeholder="{{ 'Laisse vide pour le garder' if gmail_ok else 'xxxx xxxx xxxx xxxx' }}" autocomplete="new-password" spellcheck="false"></div>
-      </div>
-    </details>
     {% if llm_ok %}
     {{ nav_bar(prev='accueil', submit='Enregistrer et tester', skip='recherche') }}
     {% else %}
@@ -114,7 +111,7 @@
     </div>
     <dialog class="confirm" id="sans-ia" aria-labelledby="sans-ia-titre">
       <h2 id="sans-ia-titre">Continuer sans IA ?</h2>
-      <p>JobHunter fonctionnera, mais il fera seulement la <b>collecte</b> : les offres de tes alertes Gmail et des pages carrières arrivent sur le tableau de bord, et tu suis tes candidatures.</p>
+      <p>JobHunter fonctionnera, mais il fera seulement la <b>collecte</b> : les offres de tes alertes emploi et des pages carrières arrivent sur le tableau de bord, et tu suis tes candidatures.</p>
       <p><b>Ce que tu perds :</b></p>
       <ul class="confirm-list">
         <li>les offres ne sont <b>pas notées</b> : rien n’est trié, tu lis tout toi-même ;</li>
@@ -137,7 +134,7 @@
   {% if step == 'recherche' %}
   <header class="wz-head">
     <h1>Ce que tu cherches</h1>
-    <p class="wz-lead">L’IA note chaque offre par rapport à ces réponses. Le reste (mots à exclure, entreprises à ignorer, poids de la note…) s’affine plus tard dans Réglages → Recherche.</p>
+    <p class="wz-lead">L’IA note chaque offre par rapport à ces réponses. Le reste (mots à exclure, entreprises à ignorer, poids de la note…) s’affine plus tard dans Ma recherche.</p>
   </header>
   {{ flash_box() }}
   <form method="post" action="/bienvenue/recherche" class="panel">
@@ -180,7 +177,95 @@
   </form>
   {% endif %}
 
-  {# ═════════════ 4. PROFIL ═════════════ #}
+  {# ═════════════ 4. SOURCES D'OFFRES ═════════════ #}
+  {% if step == 'sources' %}
+  <header class="wz-head">
+    <h1>Tes sources d’offres</h1>
+    <p class="wz-lead">JobHunter trouve les offres de deux façons : il lit les <b>alertes emploi</b> que les sites t’envoient sur Gmail, et il surveille les <b>pages carrières</b> des entreprises que tu vises. Sans alerte ni entreprise, il ne reçoit presque rien.</p>
+  </header>
+  {{ flash_box() }}
+  <form method="post" action="/bienvenue/sources" autocomplete="off">
+
+    <div class="panel">
+      <h2>1. Ta boîte Gmail {% if gmail_ok %}<span class="tag tag-ok">connectée</span>{% endif %}</h2>
+      <p class="muted">JobHunter y lit tes alertes emploi toutes les 2 heures, et s’en sert pour envoyer tes candidatures par email. Lecture seule : il ne supprime rien et ne marque rien comme lu.</p>
+      <ol class="wz-next">
+        <li>Active la <a href="https://myaccount.google.com/signinoptions/twosv" target="_blank" rel="noopener">validation en 2 étapes {{ ui.icon('external') }}</a> de ton compte Google, si ce n’est pas déjà fait.</li>
+        <li>Crée un <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">mot de passe d’application {{ ui.icon('external') }}</a> (nom : JobHunter). Google affiche 16 lettres.</li>
+        <li>Colle-les ci-dessous. Jamais ton vrai mot de passe Google.</li>
+      </ol>
+      <div class="field-row wz-row">
+        <div class="field"><label for="wz-gmail">Adresse Gmail</label><input type="email" id="wz-gmail" name="gmail_address" value="{{ gmail_address }}" placeholder="prenom.nom@gmail.com" spellcheck="false"></div>
+        <div class="field"><label for="wz-gpwd">Mot de passe d’application {% if gmail_ok %}<span class="tag tag-ok">enregistré</span>{% endif %}</label><input type="password" id="wz-gpwd" name="gmail_app_password" placeholder="{{ 'Laisse vide pour le garder' if gmail_ok else 'xxxx xxxx xxxx xxxx' }}" autocomplete="new-password" spellcheck="false"></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>2. Tes alertes emploi</h2>
+      <p class="muted">Crée une alerte sur chaque site que tu utilises, avec ton adresse Gmail{% if gmail_address %} (<b>{{ gmail_address }}</b>){% endif %}. Chaque lien ouvre la recherche déjà remplie{% if postes %} (« {{ postes[0] }} »{% if villes %}, {{ villes[0] }}{% endif %}){% endif %} : il ne reste qu’à activer l’alerte.</p>
+      <div class="wz-sites">
+        {% for site in alert_sites %}
+        <div class="wz-site">
+          <b>{{ site.label }}</b>
+          <span class="hint">{{ site.how }}</span>
+          <a class="btn btn-sm" href="{{ site.url }}" target="_blank" rel="noopener">Créer mon alerte {{ ui.icon('external') }}</a>
+        </div>
+        {% endfor %}
+      </div>
+      <details class="more wz-more">
+        <summary>Tes alertes arrivent sur une autre adresse (Outlook, Hotmail, mail pro…) ?</summary>
+        <p class="muted">Le plus simple : sur chaque site, remplace l’adresse de réception par ton Gmail. Sinon, fais-les <b>rediriger</b> vers Gmail par ta boîte actuelle.</p>
+        <div class="callout" data-tone="gate">{{ ui.icon('alert') }}<p>Choisis bien <b>« Rediriger »</b> et pas « Transférer » : JobHunter reconnaît une alerte à son expéditeur (linkedin.com, indeed.com…), et un transfert le remplace par ton adresse. L’alerte serait alors ignorée.</p></div>
+        <p><b>Outlook.com, Hotmail, Live</b></p>
+        <ol class="wz-next">
+          <li>Ouvre <a href="https://outlook.live.com/mail/0/options/mail/rules" target="_blank" rel="noopener">Paramètres → Courrier → Règles {{ ui.icon('external') }}</a>, puis « Ajouter une nouvelle règle ».</li>
+          <li>Nom : « Alertes emploi ». Condition : « L’adresse de l’expéditeur inclut » : <code>{{ alert_sites | map(attribute='domain') | join(' ; ') }}</code> (un domaine à la fois).</li>
+          <li>Action : <b>« Rediriger vers »</b> ton adresse Gmail, puis Enregistrer.</li>
+        </ol>
+        <p><b>Autres boîtes (mail pro, Yahoo, Orange…)</b> : cherche « règles », « filtres » ou « redirection » dans les paramètres, et choisis la redirection plutôt que le transfert. Certaines boîtes gratuites ou pro ne l’autorisent pas : dans ce cas, change l’adresse de réception sur chaque site.</p>
+        <p class="hint">Gmail range parfois les messages redirigés dans le Spam : JobHunter les lit aussi là, mais marque-les « Non spam » pour être tranquille.</p>
+      </details>
+      <div class="wz-verif">
+        <button class="btn" type="submit" formaction="/bienvenue/alertes/verifier" formnovalidate>{{ ui.icon('search') }}Vérifier mes alertes</button>
+        <span class="hint">Regarde ton Gmail (lecture seule) et compte les alertes reçues ces {{ verif_days }} derniers jours, site par site. Une alerte tout juste créée peut mettre un jour à envoyer son premier email.</span>
+      </div>
+      {% if verif %}
+      <ul class="wz-check wz-verif-list" aria-label="Alertes trouvées dans ton Gmail">
+        {% for r in verif.rows %}
+        {% set n = r.inbox + r.spam %}
+        <li data-ok="{{ 'true' if n else 'false' }}">{{ ui.icon('check' if n else 'alert') }}<span><b>{{ r.label }}</b> : {% if n %}{{ n }} alerte{{ 's' if n > 1 }}{% if r.spam %} (dont {{ r.spam }} dans le Spam){% endif %}{% else %}aucune pour l’instant{% endif %}</span></li>
+        {% endfor %}
+      </ul>
+      <p class="hint">Vérifié le {{ verif.quand[8:10] }}/{{ verif.quand[5:7] }} à {{ verif.quand[11:16] }}.{% if verif.spam %} Des alertes sont dans le Spam : marque-les « Non spam » dans Gmail.{% endif %}</p>
+      {% endif %}
+    </div>
+
+    <div class="panel">
+      <h2>3. Les entreprises que tu vises <span class="meta">facultatif</span></h2>
+      <p class="muted">Leur nom ou l’adresse de leur page carrières. JobHunter trouve seul l’outil de recrutement qu’elles utilisent et lit leurs offres chaque matin, même celles qui ne passent pas par les sites d’emploi.</p>
+      <div class="field">
+        <label for="wz-cibles">Entreprises</label>
+        <textarea id="wz-cibles" name="entreprises_cibles" rows="4" class="list-input" placeholder="Doctolib&#10;https://jobs.kerlab.fr">{{ entreprises_cibles | join('\n') }}</textarea>
+        <p class="hint">Une par ligne. Les entreprises vues dans tes alertes sont aussi suivies automatiquement ensuite.</p>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>4. Comment être prévenu</h2>
+      <p class="muted">JobHunter te prévient quand une offre est qualifiée, un CV prêt, une candidature envoyée ou un recruteur a répondu. Une bulle Windows s’affiche toujours (si les notifications de Windows sont activées).</p>
+      <div class="switches">{{ ui.switch('notify_by_email', 'Aussi par email, sur ma boîte Gmail', notify_by_email, 'Pratique pour être prévenu sur ton téléphone. Utilisé seulement si Discord n’est pas branché.') }}</div>
+      <details class="more wz-more">
+        <summary>Sur Discord {% if discord_ok %}<span class="tag tag-ok">branché</span>{% endif %}</summary>
+        <p class="muted">Dans ton serveur Discord : clic droit sur un salon → Modifier le salon → Intégrations → Webhooks → Nouveau webhook → « Copier l’URL du webhook ».</p>
+        <div class="field"><label for="wz-discord">URL du webhook</label><input type="password" id="wz-discord" name="discord_webhook_url" placeholder="{{ 'Laisse vide pour le garder' if discord_ok else 'https://discord.com/api/webhooks/…' }}" autocomplete="off" spellcheck="false"></div>
+      </details>
+    </div>
+
+    {{ nav_bar(prev='recherche', submit='Enregistrer et continuer', skip='profil') }}
+  </form>
+  {% endif %}
+
+  {# ═════════════ 5. PROFIL ═════════════ #}
   {% if step == 'profil' %}
   <header class="wz-head">
     <h1>Ton profil</h1>
@@ -191,7 +276,7 @@
   <div class="callout" data-tone="done" role="status">{{ ui.icon('check') }}<div class="body">
     <p><b>Parcours importé</b> : {{ nb_exp }} expérience{{ 's' if nb_exp > 1 }} et {{ nb_real }} réalisation{{ 's' if nb_real > 1 }} rangées dans ton profil.</p>
     {% if p.get('_a_completer') %}<ul class="todo">{% for t in p.get('_a_completer') %}<li>{{ t }}</li>{% endfor %}</ul>{% endif %}
-    <p><a href="/reglages#profil" target="_blank" rel="noopener">Relire et corriger mon profil {{ ui.icon('external') }}</a> (s’ouvre dans un nouvel onglet ; reviens ici ensuite).</p>
+    <p><a href="/profil" target="_blank" rel="noopener">Relire et corriger mon profil {{ ui.icon('external') }}</a> (s’ouvre dans un nouvel onglet ; reviens ici ensuite).</p>
   </div></div>
   {% endif %}
 
@@ -200,12 +285,12 @@
     <p><b>Pour un CV complet, il manque encore :</b></p>
     <ul class="todo">
       {% for quoi, ou in manquants %}
-      <li>{{ quoi }} — {% if ou == 'identite' %}<a href="#qui">ci-dessous</a>{% elif ou == 'parcours' %}<a href="#parcours">importe ton CV ou décris ton parcours</a>{% else %}<a href="/reglages#profil" target="_blank" rel="noopener">Réglages → Profil</a>{% endif %}</li>
+      <li>{{ quoi }} — {% if ou == 'identite' %}<a href="#qui">ci-dessous</a>{% elif ou == 'parcours' %}<a href="#parcours">importe ton CV ou décris ton parcours</a>{% else %}<a href="/profil" target="_blank" rel="noopener">Mon profil</a>{% endif %}</li>
       {% endfor %}
     </ul>
   </div></div>
   {% else %}
-  <div class="callout" data-tone="done" role="status" style="margin-block-end: var(--s-4)">{{ ui.icon('check') }}<p>Ton profil a tout ce qu’il faut pour un CV complet ({{ nb_exp }} expérience{{ 's' if nb_exp > 1 }}, {{ nb_real }} réalisation{{ 's' if nb_real > 1 }}). Tu peux encore l’affiner dans <a href="/reglages#profil" target="_blank" rel="noopener">Réglages → Profil</a>.</p></div>
+  <div class="callout" data-tone="done" role="status" style="margin-block-end: var(--s-4)">{{ ui.icon('check') }}<p>Ton profil a tout ce qu’il faut pour un CV complet ({{ nb_exp }} expérience{{ 's' if nb_exp > 1 }}, {{ nb_real }} réalisation{{ 's' if nb_real > 1 }}). Tu peux encore l’affiner dans <a href="/profil" target="_blank" rel="noopener">Mon profil</a>.</p></div>
   {% endif %}
 
   {# ── 1. Qui tu es : le haut du CV ── #}
@@ -262,7 +347,7 @@
   <div class="panel" id="parcours">
     <h2>Ton parcours</h2>
     <div class="callout" data-tone="gate">{{ ui.icon('alert') }}<div class="body">
-      <p>Sans IA, ton parcours ne peut pas être rangé automatiquement depuis ton CV. Ajoute tes expériences, ta formation et tes compétences à la main dans <a href="/reglages#profil" target="_blank" rel="noopener">Réglages → Profil {{ ui.icon('external') }}</a>, ou <a href="/bienvenue?etape=connexions">branche une IA</a> pour les importer depuis ton CV.</p>
+      <p>Sans IA, ton parcours ne peut pas être rangé automatiquement depuis ton CV. Ajoute tes expériences, ta formation et tes compétences à la main dans <a href="/profil" target="_blank" rel="noopener">Mon profil {{ ui.icon('external') }}</a>, ou <a href="/bienvenue?etape=connexions">branche une IA</a> pour les importer depuis ton CV.</p>
     </div></div>
   </div>
   {% else %}
@@ -303,14 +388,14 @@
         <label><input type="radio" name="autorisation" value="" {% if val is none %}checked{% endif %}> Ne pas répondre</label>
       </fieldset>
     </div>
-    {{ nav_bar(prev='recherche', submit='Enregistrer et continuer') }}
+    {{ nav_bar(prev='sources', submit='Enregistrer et continuer') }}
   </form>
   {% else %}
-  <div class="wz-nav"><a class="btn btn-quiet" href="/bienvenue?etape=recherche">{{ ui.icon('back') }}Retour</a><span class="spacer"></span><a class="btn btn-quiet" href="/reglages#profil">Je préfère remplir à la main</a></div>
+  <div class="wz-nav"><a class="btn btn-quiet" href="/bienvenue?etape=sources">{{ ui.icon('back') }}Retour</a><span class="spacer"></span><a class="btn btn-quiet" href="/profil">Je préfère remplir à la main</a></div>
   {% endif %}
   {% endif %}
 
-  {# ═════════════ 5. C'EST PRÊT ═════════════ #}
+  {# ═════════════ 6. C'EST PRÊT ═════════════ #}
   {% if step == 'fin' %}
   <header class="wz-head">
     <h1>C’est prêt</h1>
@@ -320,11 +405,13 @@
     <ul class="wz-check">
       {% set items = [
         (llm_ok, 'IA branchée (' ~ llm_provider ~ ')', 'Pas d’IA : les offres sont collectées mais ni notées ni rédigées', 'connexions'),
-        (gmail_ok, 'Gmail connecté : tes alertes seront lues', 'Gmail non connecté : seules les pages carrières apportent des offres', 'connexions'),
+        (gmail_ok, 'Gmail connecté : tes alertes seront lues', 'Gmail non connecté : seules les pages carrières apportent des offres', 'sources'),
+        (verif and verif.sites_ok > 0, 'Alertes emploi reçues de ' ~ (verif.sites_ok if verif else 0) ~ ' site' ~ ('s' if verif and verif.sites_ok > 1 else ''), 'Aucune alerte emploi vérifiée : crée-les et clique sur « Vérifier mes alertes »', 'sources'),
+        (entreprises_cibles | length > 0, (entreprises_cibles | length) ~ ' entreprise' ~ ('s' if entreprises_cibles | length > 1 else '') ~ ' surveillée' ~ ('s' if entreprises_cibles | length > 1 else ''), 'Aucune entreprise visée (facultatif)', 'sources'),
         (postes | length > 0, ('Poste visé : ' if postes | length == 1 else 'Postes visés : ') ~ (postes[:3] | join(', ')) ~ ('…' if postes | length > 3 else ''), 'Aucun poste visé : dis ce que tu cherches', 'recherche'),
         (not profil_example, 'Profil rempli', 'Profil encore celui d’exemple : importe ton CV', 'profil'),
         (not manquants, 'Tout ce qu’il faut pour un CV complet', 'Il manque ' ~ (manquants | map('first') | join(', ') | lower) ~ ' pour un CV complet', 'profil'),
-        (p.get('valide') is sameas true, 'Profil relu et validé', 'Profil pas encore validé : relis-le dans Réglages → Profil (nécessaire pour l’envoi automatique)', None),
+        (p.get('valide') is sameas true, 'Profil relu et validé', 'Profil pas encore validé : relis-le dans Mon profil (nécessaire pour l’envoi automatique)', None),
       ] %}
       {% for ok, yes, no, back in items %}
       <li data-ok="{{ 'true' if ok else 'false' }}">{{ ui.icon('check' if ok else 'alert') }}<span>{{ yes if ok else no }}</span>{% if not ok and back %} <a href="/bienvenue?etape={{ back }}">Régler</a>{% endif %}</li>
@@ -334,12 +421,12 @@
     <ol class="wz-next">
       <li>Lance une première recherche : les offres arrivent sur le dashboard en quelques minutes{% if llm_ok %}, puis sont notées{% else %} (sans IA, elles restent à trier toi-même){% endif %}.</li>
       <li>Chaque jour, ouvre JobHunter, relis les CV et lettres « À valider », puis approuve ou rejette.</li>
-      <li>Ajoute tes alertes LinkedIn, Indeed ou Welcome to the Jungle sur ton Gmail, et tes entreprises cibles dans Réglages → Sources.</li>
+      <li>Ajoute d’autres alertes ou entreprises quand tu veux : Réglages → Sources, ou l’étape « Tes sources d’offres » de cet assistant.</li>
     </ol>
     <div class="wz-nav">
       <a class="btn btn-quiet" href="/bienvenue?etape=profil">{{ ui.icon('back') }}Retour</a>
       <span class="spacer"></span>
-      <form method="post" action="/bienvenue/terminer"><input type="hidden" name="vers" value="/reglages#profil"><button class="btn" type="submit">Relire mon profil</button></form>
+      <form method="post" action="/bienvenue/terminer"><input type="hidden" name="vers" value="/profil"><button class="btn" type="submit">Relire mon profil</button></form>
       <form method="post" action="/bienvenue/terminer"><input type="hidden" name="lancer" value="1"><button class="btn btn-primary" type="submit">{{ ui.icon('play') }}Lancer ma première recherche</button></form>
     </div>
   </div>

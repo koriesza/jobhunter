@@ -460,3 +460,27 @@ document.addEventListener("submit", function (e) {
     b.addEventListener("click", function () { var d = b.closest("dialog"); if (d) d.close(); });
   });
 })();
+
+/* Menu du profil : se ferme au clic ailleurs ou avec Échap */
+(function () {
+  var menu = document.querySelector("[data-menu]");
+  if (!menu) return;
+  document.addEventListener("click", function (e) { if (menu.open && !menu.contains(e.target)) menu.open = false; });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && menu.open) { menu.open = false; menu.querySelector("summary").focus(); }
+  });
+})();
+
+/* Photo de profil : envoyée dès qu'elle est choisie */
+(function () {
+  document.querySelectorAll("[data-photo-input]").forEach(function (input) {
+    input.addEventListener("change", function () { if (input.files && input.files.length) input.form.submit(); });
+  });
+})();
+
+/* Anciennes adresses /reglages#profil et /reglages#recherche : ces onglets ont leur propre page */
+(function () {
+  var root = document.querySelector(".reglages[data-page=reglages]");
+  var h = (location.hash || "").slice(1);
+  if (root && (h === "profil" || h === "recherche")) location.replace("/" + h);
+})();

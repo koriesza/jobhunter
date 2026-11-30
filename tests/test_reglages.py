@@ -85,7 +85,8 @@ class _Form(HTMLParser):
 
 
 def form_of(client, action):
-    page = client.get("/reglages").text
+    url = "/profil" if action == "/reglages/profil" else "/recherche" if action.endswith("/recherche") else "/reglages"
+    page = client.get(url).text
     f = _Form(action)
     f.feed(page)
     assert f.fields, f"formulaire {action} introuvable"
@@ -107,8 +108,12 @@ def _set(fields, name, value):
 def test_page_affiche_les_onglets(client, env_file):
     r = client.get("/reglages")
     assert r.status_code == 200
-    for t in ("Recherche", "Notation", "Sources", "Envoi", "Profil", "Connexions", "Avancé"):
+    for t in ("Fonctionnalités", "Notation", "Sources", "Envoi", "Connexions", "Avancé"):
         assert f">{t}<" in r.text
+    assert 'id="profil"' not in r.text and 'id="recherche"' not in r.text      # ont leur propre page
+    assert "<h1>Mon profil</h1>" in client.get("/profil").text and 'action="/reglages/profil"' in client.get("/profil").text
+    assert "<h1>Ma recherche</h1>" in client.get("/recherche").text
+    assert client.get("/reglages?ok=profil", follow_redirects=False).headers["location"] == "/profil?ok=profil"
     assert "cle-secrete-123" not in r.text          # un secret n'est jamais renvoyé au navigateur
     assert "remplie" in r.text
 
@@ -128,7 +133,7 @@ def test_recherche_modifiee_et_commentaires_gardes(client, cfg_files):
     fields = _set(form_of(client, "/reglages/criteres/recherche"), "postes_cibles", "Growth Manager\nHead of Ops\n")
     fields = _set(fields, "zones_acceptees", "Rennes\n35\nremote")
     r = client.post("/reglages/criteres/recherche", data=_data(fields), follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"].startswith("/reglages?ok=recherche")
+    assert r.status_code == 303 and r.headers["location"].startswith("/recherche?ok=recherche")
     c = load_criteres()
     assert c["postes_cibles"] == ["Growth Manager", "Head of Ops"]
     assert c["localisation"]["zones_acceptees"] == ["Rennes", "35", "remote"]   # "35" reste du texte
@@ -213,3 +218,27 @@ def test_criteres_relus_a_chaud(cfg_files):
     from app.agents.autopilot import load_criteres as lc
     assert lc()["envoi_automatique"]["max_par_jour"] == 2
     assert yaml.safe_load((cfg_files / "criteres.yaml").read_text(encoding="utf-8"))["envoi_automatique"]["max_par_jour"] == 2
+
+
+# ───────────────────────── Menu du profil et photo ─────────────────────────
+
+def test_photo_de_profil(client):
+    import io
+    from PIL import Image
+    from app.api.reglages_web import photo_path
+    from app.db import init_db
+    init_db()
+    photo_path().unlink(missing_ok=True)
+    page = client.get("/").text
+    assert 'data-menu' in page and 'href="/profil"' in page and 'href="/recherche"' in page and "/profil/photo?v=" not in page
+    buf = io.BytesIO()
+    Image.new("RGB", (900, 600), (200, 30, 30)).save(buf, "JPEG")
+    r = client.post("/profil/photo", files={"photo": ("moi.jpg", buf.getvalue(), "image/jpeg")}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/profil?ok=photo"
+    assert Image.open(photo_path()).size == (512, 512)                  # recadrée en carré
+    assert "/profil/photo?v=" in client.get("/").text and "Photo enregistrée" in client.get("/profil?ok=photo").text
+    assert client.get("/profil/photo").headers["content-type"] == "image/png"
+    r = client.post("/profil/photo", files={"photo": ("cv.pdf", b"%PDF-1.4 pas une image", "application/pdf")})
+    assert r.status_code == 400 and "pas une image lisible" in html.unescape(r.text)
+    client.post("/profil/photo/supprimer")
+    assert not photo_path().exists() and client.get("/profil/photo").status_code == 404
