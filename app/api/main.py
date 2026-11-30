@@ -112,6 +112,14 @@ def _maj_info():
 
 
 templates.env.globals["maj_info"] = _maj_info
+
+
+def _llm_configured() -> bool:
+    from app.llm import configured
+    return configured()
+
+
+templates.env.globals["llm_configured"] = _llm_configured
 A_COMPLETER = "A_COMPLETER"          # pseudo-statut du filtre : rejetée sur un extrait, en attente du texte complet
 A_COMPLETER_JOURS = 30
 

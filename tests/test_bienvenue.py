@@ -281,3 +281,42 @@ def test_cv_affiche_age_permis_et_centres_d_interet(first_launch):
     assert " ans</span>" not in render_cv_html(prof, TailoredCV.model_validate(GOOD_CV))
     assert "years old" in render_cv_html(prof.model_copy(update={"identite": prof.identite.model_copy(update={"afficher_age": True})}),
                                          TailoredCV.model_validate(GOOD_CV), "en")
+
+
+# ───────────────────────── Sans IA : l'étape se passe, JobHunter se contente de collecter ─────────────────────────
+
+def test_etape_ia_facultative_avec_confirmation(first_launch):
+    c = TestClient(app)
+    page = c.get("/bienvenue?etape=connexions").text
+    assert "Continuer sans IA" in page and 'id="sans-ia"' in page and "Ce que tu perds" in page
+    assert 'data-key-saved hidden' in page                       # pas de faux « déjà enregistrée »
+    r = c.post("/bienvenue/connexions", data={"provider": "gemini", "api_key": "", "sans_ia": "1"}, follow_redirects=False)
+    assert r.status_code == 303 and "etape=recherche" in r.headers["location"]
+    assert first_launch.read_text(encoding="utf-8") == "LLM_PROVIDER=mistral\n"   # rien de changé dans .env
+
+
+def test_badge_cle_enregistree_vraiment_cache():
+    css = (config.ROOT / "app" / "api" / "templates" / "ui.css").read_text(encoding="utf-8")
+    assert ".tag[hidden]" in css
+
+
+def test_avec_une_cle_pas_de_fenetre_sans_ia(first_launch, monkeypatch):
+    first_launch.write_text("LLM_PROVIDER=gemini\nGEMINI_API_KEY=AIza-test\n", encoding="utf-8")
+    page = TestClient(app).get("/bienvenue?etape=connexions").text
+    assert 'id="sans-ia"' not in page and "data-key-saved hidden" not in page
+
+
+def test_sans_ia_les_offres_attendent_sans_erreur(first_launch, monkeypatch):
+    from app.agents import inbox
+    from app.llm import LLMClient, configured
+    from app.worker import tasks
+    assert not configured()
+    monkeypatch.setattr(tasks, "score_offer", lambda *a, **k: (_ for _ in ()).throw(AssertionError("appel IA")))
+    assert tasks.pipeline.run(1) is None and tasks.process_pending.run() == 0 and tasks.spontaneous_tick.run() == 0
+    monkeypatch.setattr(LLMClient, "complete_json", lambda *a, **k: (_ for _ in ()).throw(AssertionError("appel IA")))
+    m = inbox.Mail(message_id="<a@b>", sender="rh@kerlab.fr", sender_name="RH", subject="Votre candidature",
+                   body="Nous ne donnerons pas suite à votre candidature.")
+    assert "mots-clés" in inbox.classify(m, offer=None).resume
+    (get_settings().data_dir / "bienvenue.json").write_text("{}", encoding="utf-8")   # assistant terminé
+    page = TestClient(app).get("/").text
+    assert "Pas d’IA branchée" in page and "/reglages#connexions" in page

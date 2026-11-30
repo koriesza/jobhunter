@@ -66,6 +66,17 @@
   </div>
 </div>
 {% endif %}
+{% if (request.url.path == '/' or request.url.path.startswith('/offers/')) and not llm_configured() %}
+<div class="page maj-banner">
+  <div class="callout" data-tone="gate" role="status">
+    <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+    <div class="body">
+      <strong>Pas d’IA branchée</strong> : les offres sont collectées, mais ni notées ni accompagnées d’un CV et d’une lettre.
+      <div class="actions"><a class="btn btn-sm" href="/reglages#connexions">Brancher une IA</a></div>
+    </div>
+  </div>
+</div>
+{% endif %}
 <main class="page">{% block content %}{% endblock %}</main>
 {% block drawer %}{% endblock %}
 <script>

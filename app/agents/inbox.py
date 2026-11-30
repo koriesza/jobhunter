@@ -240,6 +240,9 @@ def classify_keywords(m: Mail) -> ReponseRecruteur:
 
 
 def classify(m: Mail, offer: Offer, llm=None) -> ReponseRecruteur:
+    from app.llm import configured
+    if llm is None and not configured():
+        return classify_keywords(m)          # pas d'IA branchée : mots-clés, sans avertissement à chaque email
     try:
         if llm is None:
             from app.llm import LLMClient

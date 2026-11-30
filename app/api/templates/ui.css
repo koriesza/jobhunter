@@ -325,7 +325,7 @@ label, .label { display: block; font-size: var(--fs-13); font-weight: 500; color
 .chip[aria-pressed=true] .num { color: inherit; }
 .chip .num { color: var(--c-text); font-weight: 600; }
 .chip.is-error .icon { color: var(--st-stop-dot); }
-.chip[hidden] { display: none; }
+.chip[hidden], .tag[hidden] { display: none; }
 @media (hover: hover) { .chip:hover:not([aria-pressed=true]) { border-color: var(--c-border-strong); } }
 .listbar .spacer { flex: 1; }
 .shortcuts { display: flex; align-items: center; gap: var(--s-3); font-size: var(--fs-12); color: var(--c-text-muted); flex-wrap: wrap; }
@@ -832,3 +832,15 @@ form[data-dirty] .save-state { color: var(--st-gate-fg); font-weight: 500; }
 .wz-check li[data-ok=true] .icon { color: var(--st-done-dot); }
 .wz-check li[data-ok=false] .icon { color: var(--st-gate-fg); }
 .wz-next { margin: var(--s-2) 0 0; padding-inline-start: 1.3em; font-size: var(--fs-14); color: var(--c-text-2); display: grid; gap: var(--s-1); }
+
+/* Fenêtre de confirmation (ex. « Continuer sans IA ? ») */
+.confirm {
+  width: min(560px, calc(100% - 2 * var(--s-4))); margin: auto; padding: var(--s-5);
+  border: 1px solid var(--c-border); border-radius: var(--r-lg); background: var(--c-surface); color: var(--c-text);
+  box-shadow: 0 24px 64px -16px rgb(21 27 37 / 0.35);
+}
+.confirm::backdrop { background: rgb(21 27 37 / 0.35); }
+.confirm h2 { font-size: var(--fs-16); margin-block-end: var(--s-3); }
+.confirm > * + * { margin-block-start: var(--s-2); }
+.confirm-list { padding-inline-start: 1.2em; display: grid; gap: var(--s-1); }
+.confirm-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--s-2); margin-block-start: var(--s-5); }

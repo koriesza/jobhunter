@@ -169,16 +169,17 @@ async def save_features(request: Request):
 async def save_connexions(request: Request):
     from app.api.reglages_web import _test_gmail, _test_llm
     form = await request.form()
+    sans_ia = form.get("sans_ia") == "1"     # « Continuer sans IA » (confirmé dans la fenêtre)
     prov = str(form.get("provider", "gemini"))
     if prov not in PROVIDERS:
         prov = "gemini"
     cfg = PROVIDERS[prov]
-    changes = {"LLM_PROVIDER": prov, "LLM_MODEL_SCORER": cfg["scorer"], "LLM_MODEL_WRITER": cfg["writer"],
-               "LLM_FALLBACK_MODEL": cfg["fallback"]}
-    key = str(form.get("api_key", "")).strip()
+    changes = {} if sans_ia else {"LLM_PROVIDER": prov, "LLM_MODEL_SCORER": cfg["scorer"],
+                                  "LLM_MODEL_WRITER": cfg["writer"], "LLM_FALLBACK_MODEL": cfg["fallback"]}
+    key = "" if sans_ia else str(form.get("api_key", "")).strip()
     if key:
         changes[cfg["key"]] = key
-    elif not str(getattr(get_settings(), cfg["key"].lower(), "") or ""):
+    elif not sans_ia and not str(getattr(get_settings(), cfg["key"].lower(), "") or ""):
         return _page(request, "connexions", 400, provider=prov,
                      flash={"tone": "stop", "text": f"Colle ta clé {cfg['label']} : aucune n'est encore enregistrée pour ce fournisseur."})
     gmail = str(form.get("gmail_address", "")).strip()
@@ -190,12 +191,17 @@ async def save_connexions(request: Request):
     if pwd:
         changes["GMAIL_APP_PASSWORD"] = pwd
     try:
-        R.update_env(changes)
+        if changes:
+            R.update_env(changes)
     except (R.ReglageError, OSError) as e:
         return _page(request, "connexions", 400, flash={"tone": "stop", "text": f"Rien n'a été enregistré. {e}"})
+    if sans_ia and not (gmail or pwd):
+        return _next("connexions")
 
     results = []
-    for label, fn, wanted in (("IA", _test_llm, True), ("Gmail", _test_gmail, bool(gmail or pwd))):
+    if sans_ia:
+        results.append({"ok": True, "text": "Sans IA pour l'instant : tu pourras en brancher une dans Réglages → Connexions."})
+    for label, fn, wanted in (("IA", _test_llm, not sans_ia), ("Gmail", _test_gmail, bool(gmail or pwd))):
         if not wanted:
             continue
         try:

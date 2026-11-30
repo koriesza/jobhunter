@@ -447,3 +447,16 @@ document.addEventListener("submit", function (e) {
     });
   });
 })();
+
+/* Fenêtres de confirmation : [data-open-dialog="id"] ouvre, [data-close-dialog] referme */
+(function () {
+  document.querySelectorAll("[data-open-dialog]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var d = document.getElementById(b.dataset.openDialog);
+      if (d && !d.open) d.showModal();
+    });
+  });
+  document.querySelectorAll("[data-close-dialog]").forEach(function (b) {
+    b.addEventListener("click", function () { var d = b.closest("dialog"); if (d) d.close(); });
+  });
+})();

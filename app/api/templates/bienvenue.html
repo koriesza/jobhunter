@@ -65,7 +65,7 @@
   {% if step == 'connexions' %}
   <header class="wz-head">
     <h1>Branche ton IA</h1>
-    <p class="wz-lead">C’est elle qui note les offres et rédige tes CV : c’est la seule étape obligatoire. Gemini et Mistral ont une offre gratuite pour commencer ; ChatGPT est payant à l’usage (quelques euros par mois).</p>
+    <p class="wz-lead">C’est elle qui note les offres et rédige tes CV et tes lettres. Gemini et Mistral ont une offre gratuite pour commencer ; ChatGPT est payant à l’usage (quelques euros par mois). Tu peux aussi continuer sans, et la brancher plus tard.</p>
   </header>
   {{ flash_box() }}
   {% if tested %}
@@ -103,7 +103,33 @@
         <div class="field"><label for="wz-gpwd">Mot de passe d’application {% if gmail_ok %}<span class="tag tag-ok">enregistré</span>{% endif %}</label><input type="password" id="wz-gpwd" name="gmail_app_password" placeholder="{{ 'Laisse vide pour le garder' if gmail_ok else 'xxxx xxxx xxxx xxxx' }}" autocomplete="new-password" spellcheck="false"></div>
       </div>
     </details>
-    {{ nav_bar(prev='accueil', submit='Enregistrer et tester', skip='recherche' if llm_ok else None) }}
+    {% if llm_ok %}
+    {{ nav_bar(prev='accueil', submit='Enregistrer et tester', skip='recherche') }}
+    {% else %}
+    <div class="wz-nav">
+      <a class="btn btn-quiet" href="/bienvenue?etape=accueil">{{ ui.icon('back') }}Retour</a>
+      <span class="spacer"></span>
+      <button class="btn btn-quiet" type="button" data-open-dialog="sans-ia">Continuer sans IA</button>
+      <button class="btn btn-primary" type="submit">Enregistrer et tester</button>
+    </div>
+    <dialog class="confirm" id="sans-ia" aria-labelledby="sans-ia-titre">
+      <h2 id="sans-ia-titre">Continuer sans IA ?</h2>
+      <p>JobHunter fonctionnera, mais il fera seulement la <b>collecte</b> : les offres de tes alertes Gmail et des pages carrières arrivent sur le tableau de bord, et tu suis tes candidatures.</p>
+      <p><b>Ce que tu perds :</b></p>
+      <ul class="confirm-list">
+        <li>les offres ne sont <b>pas notées</b> : rien n’est trié, tu lis tout toi-même ;</li>
+        <li><b>pas de CV ni de lettre</b> adaptés à chaque offre ;</li>
+        <li>pas d’import de ton profil depuis ton CV : tu le remplis à la main ;</li>
+        <li>pas de réponses aux questions des formulaires ni d’<b>envoi automatique</b> ;</li>
+        <li>les réponses des recruteurs sont classées plus grossièrement (par mots-clés).</li>
+      </ul>
+      <p class="hint">Tu pourras brancher une IA quand tu veux, dans Réglages → Connexions. Gemini est gratuit avec un compte Google.</p>
+      <div class="confirm-actions">
+        <button class="btn" type="submit" name="sans_ia" value="1" formnovalidate>Continuer sans IA</button>
+        <button class="btn btn-primary" type="button" data-close-dialog autofocus>Brancher une IA</button>
+      </div>
+    </dialog>
+    {% endif %}
   </form>
   {% endif %}
 
@@ -232,6 +258,14 @@
   </form>
 
   {# ── 2. Ton parcours : import du CV ou description libre ── #}
+  {% if not llm_ok %}
+  <div class="panel" id="parcours">
+    <h2>Ton parcours</h2>
+    <div class="callout" data-tone="gate">{{ ui.icon('alert') }}<div class="body">
+      <p>Sans IA, ton parcours ne peut pas être rangé automatiquement depuis ton CV. Ajoute tes expériences, ta formation et tes compétences à la main dans <a href="/reglages#profil" target="_blank" rel="noopener">Réglages → Profil {{ ui.icon('external') }}</a>, ou <a href="/bienvenue?etape=connexions">branche une IA</a> pour les importer depuis ton CV.</p>
+    </div></div>
+  </div>
+  {% else %}
   <form method="post" action="/bienvenue/cv" enctype="multipart/form-data" class="panel" id="parcours" data-busy="Lecture de ton parcours par l’IA… (jusqu’à 1 minute)">
     <h2>Ton parcours</h2>
     <p class="muted">Expériences, réalisations, formation, compétences. {% if nb_exp %}Un nouvel import remplace ton parcours actuel (une sauvegarde est faite avant) ; tes informations ci-dessus sont gardées.{% else %}Tes informations ci-dessus sont gardées.{% endif %}</p>
@@ -246,6 +280,7 @@
     </div>
     <div class="wz-nav"><span class="spacer"></span><button class="btn btn-primary" type="submit">{{ ui.icon('file') }}Ranger mon parcours avec l’IA</button></div>
   </form>
+  {% endif %}
 
   {% if not profil_example %}
   <form method="post" action="/bienvenue/reponses" class="panel">
@@ -284,7 +319,7 @@
   <div class="panel">
     <ul class="wz-check">
       {% set items = [
-        (llm_ok, 'IA branchée (' ~ llm_provider ~ ')', 'IA pas encore branchée : rien ne peut être noté', 'connexions'),
+        (llm_ok, 'IA branchée (' ~ llm_provider ~ ')', 'Pas d’IA : les offres sont collectées mais ni notées ni rédigées', 'connexions'),
         (gmail_ok, 'Gmail connecté : tes alertes seront lues', 'Gmail non connecté : seules les pages carrières apportent des offres', 'connexions'),
         (postes | length > 0, ('Poste visé : ' if postes | length == 1 else 'Postes visés : ') ~ (postes[:3] | join(', ')) ~ ('…' if postes | length > 3 else ''), 'Aucun poste visé : dis ce que tu cherches', 'recherche'),
         (not profil_example, 'Profil rempli', 'Profil encore celui d’exemple : importe ton CV', 'profil'),
@@ -297,7 +332,7 @@
     </ul>
     <h2 class="wz-h2">Et maintenant</h2>
     <ol class="wz-next">
-      <li>Lance une première recherche : les offres arrivent sur le dashboard en quelques minutes, puis sont notées.</li>
+      <li>Lance une première recherche : les offres arrivent sur le dashboard en quelques minutes{% if llm_ok %}, puis sont notées{% else %} (sans IA, elles restent à trier toi-même){% endif %}.</li>
       <li>Chaque jour, ouvre JobHunter, relis les CV et lettres « À valider », puis approuve ou rejette.</li>
       <li>Ajoute tes alertes LinkedIn, Indeed ou Welcome to the Jungle sur ton Gmail, et tes entreprises cibles dans Réglages → Sources.</li>
     </ol>
@@ -305,7 +340,7 @@
       <a class="btn btn-quiet" href="/bienvenue?etape=profil">{{ ui.icon('back') }}Retour</a>
       <span class="spacer"></span>
       <form method="post" action="/bienvenue/terminer"><input type="hidden" name="vers" value="/reglages#profil"><button class="btn" type="submit">Relire mon profil</button></form>
-      <form method="post" action="/bienvenue/terminer"><input type="hidden" name="lancer" value="1"><button class="btn btn-primary" type="submit" {% if not llm_ok %}disabled title="Branche d’abord ton IA"{% endif %}>{{ ui.icon('play') }}Lancer ma première recherche</button></form>
+      <form method="post" action="/bienvenue/terminer"><input type="hidden" name="lancer" value="1"><button class="btn btn-primary" type="submit">{{ ui.icon('play') }}Lancer ma première recherche</button></form>
     </div>
   </div>
   {% endif %}

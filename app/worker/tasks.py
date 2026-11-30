@@ -17,7 +17,7 @@ from app.agents.scorer import ScorerAgent
 from app.agents.sourcer import run_sourcing
 from app.agents.writer import WriterAgent
 from app.db import session_scope
-from app.llm import LLMError
+from app.llm import LLMError, configured as llm_configured
 from app.models import Offer, OfferStatus
 from app.notify import notify, offer_link
 from app.worker.runtime import task
@@ -29,6 +29,9 @@ log = logging.getLogger(__name__)
 def pipeline(offer_id: int, force_write: bool = False) -> Optional[int]:
     """Notation puis rédaction d'une offre. Réessayé en entier si l'IA est indisponible (chaque étape est
     idempotente : une offre déjà notée n'est pas renotée)."""
+    if not llm_configured():
+        log.info("Pas d'IA branchée : l'offre %s reste à noter (Réglages → Connexions)", offer_id)
+        return None
     return write_draft(score_offer(offer_id), force=force_write)
 
 
@@ -93,6 +96,9 @@ def write_draft(offer_id: Optional[int], force: bool = False) -> Optional[int]:
             notify(f"🎯 Offre qualifiée ({offer.score.total}/100) : {offer.title} — {offer.company}\n"
                    f"La voir et rédiger le CV si elle te plaît : {offer_link(offer.id)}")
             return None
+        if not llm_configured():
+            log.info("Pas d'IA branchée : pas de CV ni de lettre pour l'offre %s", offer_id)
+            return None
         app = WriterAgent().run(db, offer)
         res = autopilot.consider(db, offer)          # envoi auto programmé, ou signalé « à faire toi-même »
         if res in ("off", "profil_exemple", "score", "red_flags", "plafond", "date_limite",
@@ -123,6 +129,8 @@ def autopilot_tick() -> dict:
 @task
 def process_pending() -> int:
     """Relance ce qui est resté bloqué (worker redémarré, quota LLM atteint…)."""
+    if not llm_configured():
+        return 0                       # sans IA, les offres attendent simplement d'être notées
     stale = datetime.now(timezone.utc) - timedelta(minutes=30)   # évite de doubler une tâche en cours
     with session_scope() as db:
         q = lambda st: select(Offer.id).where(Offer.status == st, Offer.updated_at < stale)  # noqa: E731
@@ -182,6 +190,8 @@ def maj_tick() -> dict:
 @task
 def spontaneous_tick() -> int:
     """Candidatures spontanées : nouvelles cibles qualifiées, puis rédaction comme pour une offre."""
+    if not llm_configured():
+        return 0
     from app.agents.spontaneous import run_spontaneous
     with session_scope() as db:
         ids = run_spontaneous(db)

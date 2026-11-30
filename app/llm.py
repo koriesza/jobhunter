@@ -51,6 +51,14 @@ def schema_instructions(schema: type[BaseModel]) -> str:
     )
 
 
+def configured(s: Optional[Settings] = None) -> bool:
+    """Une IA est-elle branchée ? (sinon JobHunter collecte les offres sans les noter ni rédiger)"""
+    s = s or get_settings()
+    key = {"mistral": s.mistral_api_key, "gemini": s.gemini_api_key, "openai": s.openai_api_key,
+           "anthropic": s.anthropic_api_key, "ollama": "local"}.get((s.llm_provider or "").lower(), "")
+    return bool((key or "").strip())
+
+
 class LLMClient:
     def __init__(self, model: str, provider: Optional[str] = None, settings: Optional[Settings] = None):
         self.s = settings or get_settings()
