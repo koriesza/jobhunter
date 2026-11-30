@@ -1,17 +1,19 @@
+import atexit
 import json
 import os
+import shutil
 import tempfile
 from pathlib import Path
 
 # Isole les tests : base SQLite et PDF dans un dossier temporaire, aucun appel réseau
 _TMP = Path(tempfile.mkdtemp(prefix="jobhunter_tests_"))
+atexit.register(shutil.rmtree, _TMP, ignore_errors=True)  # ménage à la fin, sans planter si un fichier reste verrouillé
 os.environ["DATA_DIR"] = str(_TMP)
 os.environ["DATABASE_URL"] = f"sqlite:///{_TMP / 'test.db'}"
 os.environ.pop("HOST_DATABASE_URL", None)
 # Tâches de fond coupées : un clic dans le dashboard ne lance ni IA, ni navigateur, ni email pendant les tests
 os.environ["JOBHUNTER_RUNTIME"] = "off"
 # Les tests utilisent toujours le profil d'exemple, jamais ton vrai profil_maitre.json
-import shutil  # noqa: E402
 _CFG = _TMP / "config"
 _CFG.mkdir()
 _SRC = Path(__file__).resolve().parent.parent / "config"
@@ -55,6 +57,16 @@ class FakeLLM(LLMClient):
             return json.dumps({"decision": "retenu", "note": 80, "raisons": ["Exigences principales démontrées."]})
         r = self.responses.pop(0)
         return r if isinstance(r, str) else json.dumps(r, ensure_ascii=False)
+
+
+@pytest.fixture
+def tmp_path(request) -> Path:
+    """Dossier temporaire propre à chaque test, rangé dans le dossier des tests.
+
+    Remplace le tmp_path de pytest : sous Windows, celui-ci passe par %TEMP%\\pytest-of-<nom>
+    et échoue en PermissionError selon les droits ou les verrous (antivirus, OneDrive…)."""
+    name = "".join(c if c.isalnum() else "_" for c in request.node.name)[:40]
+    return Path(tempfile.mkdtemp(prefix=f"{name}_", dir=_TMP))
 
 
 @pytest.fixture

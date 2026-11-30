@@ -122,8 +122,12 @@ Step "6/7 Base de donnees et tests"
 & $py -m app.db --init 2>&1 | Write-Host
 if ($LASTEXITCODE -ne 0) { Fail "creation de la base" }
 if (-not $MiseAJour) {
-    & $py -m pytest -q -p no:cacheprovider tests 2>&1 | Select-Object -Last 3 | Write-Host
-    if ($LASTEXITCODE -ne 0) { Warn "certains tests ont echoue (JobHunter reste utilisable). Detail dans setup.log" }
+    $testLog = Join-Path $PSScriptRoot "data\tests.log"
+    New-Item -ItemType Directory -Force (Split-Path $testLog) | Out-Null
+    & $py -m pytest -q -p no:cacheprovider tests 2>&1 | Out-File -Encoding utf8 $testLog
+    $testCode = $LASTEXITCODE
+    Get-Content $testLog -Tail 3 | Write-Host
+    if ($testCode -ne 0) { Warn "certains tests ont echoue (JobHunter reste utilisable). Detail complet dans data\tests.log" }
 }
 
 # ---------------------------------------------------------------- 7. Raccourcis et demarrage
