@@ -264,6 +264,35 @@ def dashboard(request: Request, status: Optional[str] = None, relance: bool = Fa
     })
 
 
+STATIC = Path(__file__).resolve().parent / "static"
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    """Icône de la fenêtre JobHunter et de la barre des tâches."""
+    return FileResponse(STATIC / "jobhunter.ico", media_type="image/x-icon")
+
+
+@app.post("/ouvrir", status_code=204)
+async def ouvrir_lien(request: Request):
+    """Ouvre un lien externe (annonce, site d'entreprise) dans le navigateur habituel de l'ordinateur,
+    là où tu es connecté à LinkedIn & co, plutôt que dans la fenêtre JobHunter.
+    Accepté seulement depuis le dashboard lui-même, et seulement pour une adresse http(s)."""
+    import webbrowser
+    from fastapi.responses import Response
+    origin = request.headers.get("origin") or request.headers.get("referer") or ""
+    host = request.url.netloc
+    if not (origin.startswith(f"http://{host}") or origin.startswith("http://localhost:") or origin.startswith("http://127.0.0.1:")):
+        raise HTTPException(403, "Demande refusée")
+    data = await request.json()
+    url = str(data.get("url") or "")
+    if not url.startswith(("https://", "http://")) or len(url) > 4000 or any(c in url for c in "\r\n\x00"):
+        raise HTTPException(400, "Adresse invalide")
+    if not webbrowser.open(url, new=2):
+        raise HTTPException(500, "Navigateur introuvable")
+    return Response(status_code=204)
+
+
 @app.get("/sante")
 def sante():
     """Utilisé par demarrer.bat pour savoir si JobHunter tourne déjà."""

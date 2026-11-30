@@ -218,6 +218,23 @@
     box.scrollIntoView({ block: "nearest", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   });
 
+  /* ── Liens externes : dans ton navigateur habituel (où tu es connecté), pas dans la fenêtre JobHunter ── */
+  function openOutside(url) {
+    fetch("/ouvrir", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: url }) })
+      .then(function (r) { if (!r.ok) throw new Error(r.status); })
+      .catch(function () { window.open(url, "_blank", "noopener"); });
+  }
+  window.jhOpenOutside = openOutside;
+  document.addEventListener("click", function (e) {
+    var a = e.target.closest("a[href]");
+    if (!a || e.defaultPrevented || e.button !== 0) return;
+    var url;
+    try { url = new URL(a.getAttribute("href"), location.href); } catch (err) { return; }
+    if (!/^https?:$/.test(url.protocol) || url.host === location.host) return;
+    e.preventDefault();
+    openOutside(url.href);
+  });
+
   /* ── Raccourcis clavier ── */
   document.addEventListener("keydown", function (e) {
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -244,7 +261,7 @@
       case "o":
         if (row && !inDrawer) { e.preventDefault(); openDrawer(row); } break;
       case "u":
-        if (row) { e.preventDefault(); window.open(row.dataset.source, "_blank", "noopener"); } break;
+        if (row) { e.preventDefault(); openOutside(row.dataset.source); } break;
       case "x":
         if (row) {
           var f = row.querySelector("form[data-reject]");

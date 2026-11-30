@@ -129,13 +129,13 @@ if (-not $MiseAJour) {
 # ---------------------------------------------------------------- 7. Raccourcis et demarrage
 Step "7/7 Raccourcis et demarrage"
 $sh = New-Object -ComObject WScript.Shell
-$ico = if (Test-Path "$PSScriptRoot\jobhunter.ico") { "$PSScriptRoot\jobhunter.ico" } else { "" }
+$ico = @("$PSScriptRoot\jobhunter.ico", "$PSScriptRoot\app\api\static\jobhunter.ico") | Where-Object { Test-Path $_ } | Select-Object -First 1
 function Link($path, $arguments, $style) {
     $l = $sh.CreateShortcut($path); $l.TargetPath = "$PSScriptRoot\demarrer.bat"; $l.Arguments = $arguments
     $l.WorkingDirectory = $PSScriptRoot; $l.WindowStyle = $style; if ($ico) { $l.IconLocation = $ico }; $l.Save()
 }
 $desk = [Environment]::GetFolderPath("Desktop")
-if (-not (Test-Path "$desk\JobHunter.lnk")) { Link "$desk\JobHunter.lnk" "" 7; Write-Host "Raccourci JobHunter cree sur le bureau" }
+Link "$desk\JobHunter.lnk" "" 7; Write-Host "Raccourci JobHunter sur le bureau (ouvre la fenetre JobHunter)"
 # Demarre avec Windows, sans ouvrir le navigateur : les alertes, relances et le compte rendu tournent tout seuls
 Link "$([Environment]::GetFolderPath('Startup'))\JobHunter.lnk" "--silencieux" 7
 Write-Host "JobHunter demarrera avec Windows (en arriere-plan)"
