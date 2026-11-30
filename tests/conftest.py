@@ -11,6 +11,14 @@ atexit.register(shutil.rmtree, _TMP, ignore_errors=True)  # ménage à la fin, s
 os.environ["DATA_DIR"] = str(_TMP)
 os.environ["DATABASE_URL"] = f"sqlite:///{_TMP / 'test.db'}"
 os.environ.pop("HOST_DATABASE_URL", None)
+# Jamais tes vraies clés pendant les tests : ni appel à l'IA, ni email, ni Discord/Telegram.
+# Les réglages viennent d'un .env vide propre aux tests (ton .env n'est ni lu ni modifié).
+for _k in ("MISTRAL_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GMAIL_ADDRESS",
+           "GMAIL_APP_PASSWORD", "DISCORD_WEBHOOK_URL", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "LLM_PROVIDER"):
+    os.environ.pop(_k, None)
+(_TMP / ".env").write_text("", encoding="utf-8")
+import app.config as _config  # noqa: E402
+_config.ENV_PATH = _TMP / ".env"
 # Tâches de fond coupées : un clic dans le dashboard ne lance ni IA, ni navigateur, ni email pendant les tests
 os.environ["JOBHUNTER_RUNTIME"] = "off"
 # Les tests utilisent toujours le profil d'exemple, jamais ton vrai profil_maitre.json

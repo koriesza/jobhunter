@@ -1,7 +1,9 @@
 """Lance JobHunter : dashboard + tâches de fond + planning, en un seul programme (plus de Docker).
 
-    .venv\\Scripts\\pythonw.exe -m app.run          (sans fenêtre : ce que fait demarrer.bat)
-    .venv\\Scripts\\python.exe  -m app.run          (avec les journaux à l'écran)
+    .venv\\Scripts\\python.exe -m app.run          (moteur seul, journaux à l'écran : pour dépanner)
+
+D'habitude on passe par le programme de bureau (JobHunter.exe → app.desktop), qui lance ce même
+moteur avec la fenêtre et l'icône près de l'horloge.
 
 Le dashboard écoute sur http://localhost:8765 (ton PC seulement). Les journaux vont dans data/jobhunter.log.
 Si JobHunter tourne déjà, le second lancement s'arrête tout de suite.
@@ -39,6 +41,32 @@ def setup_logging(console: bool) -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
+def prepare() -> None:
+    """Réglages communs à app.run et au programme de bureau (app.desktop), avant de lancer le serveur."""
+    os.environ["JOBHUNTER_RUNTIME"] = "threads"
+    if sys.platform == "win32":
+        # Chromium (PDF, formulaires) est lancé depuis des threads : il lui faut la boucle « Proactor » de Windows
+        asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())  # type: ignore[attr-defined]
+
+
+def build_server(port: int = PORT):
+    import uvicorn
+    return uvicorn.Server(uvicorn.Config("app.api.main:app", host=HOST, port=port, log_config=None, access_log=False))
+
+
+def write_pid() -> None:
+    from app.config import get_settings
+    (get_settings().data_dir / "jobhunter.pid").write_text(str(os.getpid()), encoding="utf-8")
+
+
+def remove_pid() -> None:
+    from app.config import get_settings
+    try:
+        (get_settings().data_dir / "jobhunter.pid").unlink()
+    except OSError:
+        pass
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Lance JobHunter")
     ap.add_argument("--port", type=int, default=PORT)
@@ -46,23 +74,13 @@ def main(argv: list[str] | None = None) -> int:
     if port_busy(args.port):
         print(f"JobHunter (ou un autre programme) écoute déjà sur le port {args.port}.")
         return 0
-    os.environ["JOBHUNTER_RUNTIME"] = "threads"
     setup_logging(console=sys.stdout is not None and "pythonw" not in os.path.basename(sys.executable).lower())
-    if sys.platform == "win32":
-        # Chromium (PDF, formulaires) est lancé depuis des threads : il lui faut la boucle « Proactor » de Windows
-        asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())  # type: ignore[attr-defined]
-
-    from app.config import get_settings
-    pid_file = get_settings().data_dir / "jobhunter.pid"
-    pid_file.write_text(str(os.getpid()), encoding="utf-8")
+    prepare()
+    write_pid()
     try:
-        import uvicorn
-        uvicorn.run("app.api.main:app", host=HOST, port=args.port, log_config=None, access_log=False)
+        build_server(args.port).run()
     finally:
-        try:
-            pid_file.unlink()
-        except OSError:
-            pass
+        remove_pid()
     return 0
 
 

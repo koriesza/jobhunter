@@ -20,8 +20,9 @@ Quatre agents qui ne se parlent qu'à travers la base de données. Chaque offre 
              └──────────────────────────────────────────────────────▶ APPLIED      ┘
 ```
 
-Pas de Docker : un environnement Python (`.venv`), Chromium et un fichier SQLite. JobHunter démarre avec
-Windows, sans fenêtre, et le dashboard est sur http://localhost:8765.
+Pas de Docker : un environnement Python (`.venv`), Chromium et un fichier SQLite. JobHunter est un programme
+de bureau : sa propre fenêtre, une icône près de l'horloge et des notifications Windows. Il démarre avec Windows
+(icône seulement) et continue de travailler fenêtre fermée.
 
 ## Installation (nouvel utilisateur)
 
@@ -76,7 +77,9 @@ et/ou les pages carrières et coupe la rédaction et le pilote automatique.
 
 | Fichier | Rôle |
 |---|---|
-| `demarrer.bat` (icône du bureau) | lance JobHunter en arrière-plan s'il ne tourne pas, puis ouvre le dashboard |
+| `JobHunter.exe` (icône du bureau) | ouvre la fenêtre JobHunter ; lance le moteur s'il ne tourne pas |
+| icône près de l'horloge | clic : ouvrir · clic droit : ouvrir dans le navigateur, **Quitter JobHunter** |
+| `demarrer.bat` | comme `JobHunter.exe` ; `--navigateur` pour un onglet du navigateur, `--cache` sans fenêtre |
 | `arreter.bat` · `redemarrer.bat` | arrête ou relance JobHunter |
 | `installer.bat` | installation ou réparation (ne touche pas à tes données) |
 | `mettre_a_jour.bat` | dernière version depuis GitHub, nouvelles bibliothèques, relance |
@@ -228,6 +231,7 @@ crédible, elle apparaît **« à compléter »** dans « À traiter ». Sur sa 
 ```
 jobhunter/
 ├── installer.bat · setup.ps1   installation (Python via uv, Chromium, raccourcis, transfert depuis Docker)
+├── JobHunter.exe                petit lanceur (source dans lanceur/) : .venv\Scripts\pythonw.exe -m app.desktop
 ├── demarrer.bat · arreter.bat · redemarrer.bat · mettre_a_jour.bat
 ├── requirements.txt
 ├── .env.example
@@ -236,6 +240,8 @@ jobhunter/
 │   └── profil_maitre.example.json
 ├── app/
 │   ├── run.py                  lancement : dashboard + tâches de fond + planning
+│   ├── desktop.py              programme de bureau : fenêtre (WebView2), icône près de l'horloge
+│   ├── bureau.py               lien moteur ↔ bureau : bulles Windows regroupées, relance
 │   ├── config.py · db.py · models.py · schemas.py · profile.py · notify.py · migration.py
 │   ├── llm.py                  client multi-fournisseurs + validation + retry
 │   ├── prompts/                scorer_system.md · cv_system.md · letter_system.md · answers_system.md

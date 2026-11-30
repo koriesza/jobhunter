@@ -295,9 +295,23 @@ async def ouvrir_lien(request: Request):
 
 @app.get("/sante")
 def sante():
-    """Utilisé par demarrer.bat pour savoir si JobHunter tourne déjà."""
+    """Utilisé au lancement pour savoir si JobHunter tourne déjà (et s'il a sa fenêtre de bureau)."""
+    from app import bureau
     from app.worker import runtime
-    return {"ok": True, "app": "jobhunter", "taches": runtime.mode()}
+    return {"ok": True, "app": "jobhunter", "taches": runtime.mode(), "bureau": bureau.active()}
+
+
+@app.post("/bureau/afficher", status_code=204)
+def bureau_afficher(request: Request):
+    """Relancer JobHunter alors qu'il tourne déjà (icône du bureau) : on montre la fenêtre existante."""
+    from fastapi.responses import Response
+    from app import bureau
+    origin = request.headers.get("origin") or ""
+    if origin and not origin.startswith(("http://localhost:", "http://127.0.0.1:")):
+        raise HTTPException(403, "Demande refusée")
+    if not bureau.show():
+        raise HTTPException(409, "Pas de fenêtre de bureau")
+    return Response(status_code=204)
 
 
 @app.get("/wiki")

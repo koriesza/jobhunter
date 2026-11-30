@@ -76,7 +76,7 @@ FEATURES: list[Feature] = [
             off_effect="tu suis tout depuis le dashboard."),
     Feature("notifications", ("fonctionnalites", "notifications"), True,
             "Notifications",
-            "Te prévient (Discord, Telegram ou email) des offres qualifiées, des brouillons prêts et des envois.",
+            "Te prévient (bulle Windows, Discord, Telegram ou email) des offres qualifiées, des brouillons prêts, des envois et des réponses.",
             needs="notif",
             off_effect="tout reste visible sur le dashboard, rien n'est envoyé."),
 ]

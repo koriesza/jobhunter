@@ -20,6 +20,11 @@ httpx>=0.27
 # --- Navigateur : formulaires, pages carrières, PDF des CV et lettres ---
 playwright>=1.49
 
+# --- Programme de bureau : fenêtre native (WebView2, intégré à Windows) et icône près de l'horloge ---
+pywebview>=5.3
+pystray>=0.19
+pillow>=10
+
 # --- Lecture des PDF (contrôle ATS) ---
 pypdf>=4.0
 

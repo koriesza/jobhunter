@@ -1,4 +1,4 @@
-"""Notifications Discord / Telegram (optionnelles : rien n'est envoyé si non configuré)."""
+"""Notifications : bulle Windows (programme de bureau ouvert), puis Discord / Telegram / email si configurés."""
 from __future__ import annotations
 
 import logging
@@ -15,6 +15,8 @@ def notify(text: str) -> None:
     if not features.enabled("notifications"):
         log.info("NOTIF (coupées dans Réglages) %s", text.replace("\n", " | ")[:200])
         return
+    from app import bureau
+    bureau.toast(text)   # bulle Windows en bas à droite (sans effet hors du programme de bureau)
     s = get_settings()
     try:
         if s.discord_webhook_url:

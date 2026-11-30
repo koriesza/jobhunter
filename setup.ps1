@@ -134,15 +134,26 @@ if (-not $MiseAJour) {
 Step "7/7 Raccourcis et demarrage"
 $sh = New-Object -ComObject WScript.Shell
 $ico = @("$PSScriptRoot\jobhunter.ico", "$PSScriptRoot\app\api\static\jobhunter.ico") | Where-Object { Test-Path $_ } | Select-Object -First 1
-function Link($path, $arguments, $style) {
-    $l = $sh.CreateShortcut($path); $l.TargetPath = "$PSScriptRoot\demarrer.bat"; $l.Arguments = $arguments
-    $l.WorkingDirectory = $PSScriptRoot; $l.WindowStyle = $style; if ($ico) { $l.IconLocation = $ico }; $l.Save()
+# JobHunter.exe lance la fenetre et l'icone pres de l'horloge ; sans lui, on passe directement par pythonw
+$exe = "$PSScriptRoot\JobHunter.exe"
+$pyw = "$PSScriptRoot\.venv\Scripts\pythonw.exe"
+function Link($path, $arguments) {
+    $l = $sh.CreateShortcut($path)
+    if (Test-Path $exe) { $l.TargetPath = $exe; $l.Arguments = $arguments }
+    else { $l.TargetPath = $pyw; $l.Arguments = ("-m app.desktop " + $arguments).Trim() }
+    $l.WorkingDirectory = $PSScriptRoot; $l.WindowStyle = 1; $l.Description = "JobHunter"
+    if ($ico) { $l.IconLocation = $ico }; $l.Save()
 }
 $desk = [Environment]::GetFolderPath("Desktop")
-Link "$desk\JobHunter.lnk" "" 7; Write-Host "Raccourci JobHunter sur le bureau (ouvre la fenetre JobHunter)"
-# Demarre avec Windows, sans ouvrir le navigateur : les alertes, relances et le compte rendu tournent tout seuls
-Link "$([Environment]::GetFolderPath('Startup'))\JobHunter.lnk" "--silencieux" 7
-Write-Host "JobHunter demarrera avec Windows (en arriere-plan)"
+Link "$desk\JobHunter.lnk" ""; Write-Host "Raccourci JobHunter sur le bureau (ouvre la fenetre JobHunter)"
+# Menu Demarrer (JobHunter-Setup.exe a deja son dossier JobHunter dans le menu : pas de doublon)
+$progs = [Environment]::GetFolderPath("Programs")
+if (Test-Path "$progs\JobHunter\JobHunter.lnk") { Link "$progs\JobHunter\JobHunter.lnk" "" }
+else { Link "$progs\JobHunter.lnk" "" }
+Write-Host "JobHunter ajoute au menu Demarrer"
+# Demarre avec Windows, sans fenetre : icone pres de l'horloge, alertes, relances et compte rendu tournent tout seuls
+Link "$([Environment]::GetFolderPath('Startup'))\JobHunter.lnk" "--cache"
+Write-Host "JobHunter demarrera avec Windows (icone pres de l'horloge)"
 $busy = Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($busy) {
     $p = (Get-Process -Id $busy.OwningProcess -ErrorAction SilentlyContinue).ProcessName
@@ -155,9 +166,10 @@ if ($ok) { Write-Host "INSTALLATION TERMINEE : http://localhost:8765" -Foregroun
 else { Write-Host "INSTALLATION INCOMPLETE : voir les lignes ECHEC ci-dessus (copie dans setup.log)" -ForegroundColor Red }
 Write-Host @"
 
-JobHunter tourne en arriere-plan (plus besoin de Docker) et se relance a chaque demarrage de Windows.
-  - Ouvrir : icone JobHunter du bureau (ou http://localhost:8765)
-  - Arreter : arreter.bat ; relancer : redemarrer.bat
+JobHunter tourne (plus besoin de Docker) et se relance a chaque demarrage de Windows.
+  - Ouvrir : icone JobHunter du bureau ou du menu Demarrer, ou clic sur l'icone pres de l'horloge
+  - Fermer la fenetre ne coupe pas JobHunter. Pour l'arreter : clic droit sur l'icone pres de l'horloge > Quitter
+  - Relancer : redemarrer.bat
   - Au premier lancement, l'assistant de demarrage te guide (IA, Gmail, recherche, profil).
 "@
 Stop-Transcript | Out-Null

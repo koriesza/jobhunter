@@ -50,14 +50,17 @@ def _features_context(c: dict, p: dict) -> list[dict]:
     gmail = bool(s.gmail_address and s.gmail_app_password)
     llm_key = {"mistral": s.mistral_api_key, "gemini": s.gemini_api_key, "openai": s.openai_api_key,
                "anthropic": s.anthropic_api_key, "ollama": "local"}.get(s.llm_provider)
+    from app import bureau
     notif = bool(s.discord_webhook_url or (s.telegram_bot_token and s.telegram_chat_id)
-                 or (s.notify_by_email and gmail))
+                 or (s.notify_by_email and gmail) or bureau.active())
     profil = R.profil_path().exists() and p.get("valide") is True
     needs = {   # (prérequis rempli, texte si OK, texte et onglet si manquant)
         "gmail": (gmail, f"Gmail connecté ({s.gmail_address})", "Gmail pas encore connecté", "connexions"),
         "llm": (bool(llm_key), f"IA : {s.llm_provider}", f"Clé API {s.llm_provider} manquante", "connexions"),
         "profil": (profil, "Profil validé", "Profil pas encore validé : rien ne partira seul", "profil"),
-        "notif": (notif, "Canal configuré", "Aucun canal (Discord, Telegram ou Gmail)", "connexions"),
+        "notif": (notif, "Bulles Windows" if bureau.active() and notif and not (s.discord_webhook_url or s.telegram_bot_token
+                  or (s.notify_by_email and gmail)) else "Canal configuré",
+                  "Aucun canal (Discord, Telegram ou Gmail)", "connexions"),
     }
     out = []
     for f in F.FEATURES:
@@ -222,6 +225,10 @@ def _test_notif() -> str:
     s = get_settings()
     text = "Test JobHunter : si tu lis ceci, les notifications fonctionnent."
     sent = []
+    from app import bureau
+    if bureau.active():
+        bureau.toast(text)
+        sent.append("bulle Windows")
     if s.discord_webhook_url:
         httpx.post(s.discord_webhook_url, json={"content": text}, timeout=10).raise_for_status()
         sent.append("Discord")
@@ -229,7 +236,7 @@ def _test_notif() -> str:
         httpx.post(f"https://api.telegram.org/bot{s.telegram_bot_token}/sendMessage",
                    json={"chat_id": s.telegram_chat_id, "text": text}, timeout=10).raise_for_status()
         sent.append("Telegram")
-    if not sent and s.notify_by_email and s.gmail_address and s.gmail_app_password:
+    if not [x for x in sent if x != "bulle Windows"] and s.notify_by_email and s.gmail_address and s.gmail_app_password:
         from app.mailer import build_message, send
         send(build_message(s.gmail_address, "[JobHunter] Test des notifications", text, sender_name="JobHunter"))
         sent.append(f"email ({s.gmail_address})")
