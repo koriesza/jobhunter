@@ -453,6 +453,7 @@ body:has(.drawer[open]) { overflow: hidden; }
   border: 1px solid var(--line); border-radius: var(--r-md);
 }
 .callout + .callout { margin-block-start: var(--s-2); }
+.maj-banner { padding-block-end: 0; }
 .callout > .icon { margin-block-start: 2px; color: var(--ic); }
 .callout strong { font-weight: 600; }
 .callout .body { min-width: 0; overflow-wrap: anywhere; }
@@ -731,7 +732,7 @@ label .tag { margin-inline-start: 4px; font-weight: 500; }
 .env-grid > .field + .field { margin-block-start: 0; }
 .env-grid .del { margin-block-start: var(--s-1); }
 .env-wide { grid-column: 1 / -1; }
-.test-btns { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-block-start: var(--s-3); }
+.test-btns { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin-block-start: var(--s-3); }
 .test-btns form { margin: 0; }
 .panel-after p + p { margin-block-start: var(--s-3); }
 

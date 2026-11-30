@@ -117,11 +117,20 @@ def reglages(request: Request, ok: Optional[str] = None, refiltrees: Optional[in
     flash = None
     if ok in SAVED:
         flash = {"tone": "done", "section": ok, "text": SAVED[ok]}
+    if ok == "maj":
+        from app import maj
+        m = maj.info()
+        if m["erreur"]:
+            flash = {"tone": "stop", "section": "maj", "text": f"Vérification impossible : {m['erreur']}. Réessaie plus tard."}
+        elif m["disponible"]:
+            flash = {"tone": "done", "section": "maj", "text": f"JobHunter {m['derniere']} est disponible (tu as la {m['actuelle']})."}
+        else:
+            flash = {"tone": "done", "section": "maj", "text": f"JobHunter est à jour ({m['actuelle']})."}
     if refiltrees is not None:
         flash = {"tone": "done", "section": "recherche",
                  "text": f"Filtres réappliqués : {refiltrees} offre{'s' if refiltrees > 1 else ''} écartée"
                          f"{'s' if refiltrees > 1 else ''} repart{'ent' if refiltrees > 1 else ''} dans le pipeline."}
-    section = {"criteres_brut": "avance", "profil_brut": "avance", "restaure": "avance",
+    section = {"criteres_brut": "avance", "profil_brut": "avance", "restaure": "avance", "maj": "avance",
                "compte_rendu_email": "envoi", "compte_rendu_notification": "envoi"}.get(
         ok or "", ok or ("recherche" if refiltrees is not None else "fonctionnalites"))
     if flash and (ok or "").startswith("compte_rendu"):

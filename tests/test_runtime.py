@@ -63,7 +63,7 @@ def test_mode_off_ne_lance_rien(monkeypatch):
 
 def test_planning_complet():
     noms = [j.name for j in runtime.jobs()]
-    assert "collecte quotidienne" in noms and "compte rendu" in noms and len(noms) == 8
+    assert "collecte quotidienne" in noms and "compte rendu" in noms and "mises à jour" in noms and len(noms) == 9
     prochains = runtime.next_runs(datetime(2026, 12, 1, 7, 0, tzinfo=PARIS))
     assert prochains["collecte quotidienne"].strftime("%H:%M") == "07:40"
 

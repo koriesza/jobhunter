@@ -172,6 +172,14 @@ def recap_tick() -> Optional[str]:
 
 
 @task
+def maj_tick() -> dict:
+    """Nouvelle version de JobHunter sur GitHub ? (au plus une vérification toutes les 20 h)"""
+    from app import maj
+    maj.check()
+    return maj.info()
+
+
+@task
 def spontaneous_tick() -> int:
     """Candidatures spontanées : nouvelles cibles qualifiées, puis rédaction comme pour une offre."""
     from app.agents.spontaneous import run_spontaneous

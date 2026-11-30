@@ -101,6 +101,17 @@ REPLY_LABELS = {"accuse_reception": "accusé de réception", "refus": "refus", "
 templates.env.globals["REPLY_LABELS"] = REPLY_LABELS
 from app import features as _features  # noqa: E402
 templates.env.globals["feature"] = _features.enabled
+
+
+def _maj_info():
+    from app import maj
+    try:
+        return maj.info()
+    except Exception:   # le bandeau de mise à jour ne doit jamais casser une page
+        return None
+
+
+templates.env.globals["maj_info"] = _maj_info
 A_COMPLETER = "A_COMPLETER"          # pseudo-statut du filtre : rejetée sur un extrait, en attente du texte complet
 A_COMPLETER_JOURS = 30
 
@@ -298,7 +309,33 @@ def sante():
     """Utilisé au lancement pour savoir si JobHunter tourne déjà (et s'il a sa fenêtre de bureau)."""
     from app import bureau
     from app.worker import runtime
-    return {"ok": True, "app": "jobhunter", "taches": runtime.mode(), "bureau": bureau.active()}
+    from app import __version__
+    return {"ok": True, "app": "jobhunter", "version": __version__, "taches": runtime.mode(), "bureau": bureau.active()}
+
+
+def _same_origin(request: Request) -> None:
+    origin = request.headers.get("origin") or request.headers.get("referer") or ""
+    host = request.url.netloc
+    if not (origin.startswith(f"http://{host}") or origin.startswith(("http://localhost:", "http://127.0.0.1:"))):
+        raise HTTPException(403, "Demande refusée")
+
+
+@app.post("/maj/verifier")
+def maj_verifier(request: Request):
+    """Bouton « Vérifier les mises à jour » (Réglages → Avancé)."""
+    from app import maj
+    _same_origin(request)
+    maj.check(force=True)
+    return RedirectResponse("/reglages?ok=maj#avance", status_code=303)
+
+
+@app.post("/maj/installer")
+def maj_installer(request: Request):
+    """Bouton « Mettre à jour » : télécharge le Setup, le lance, et JobHunter se rouvre tout seul."""
+    from app import maj
+    _same_origin(request)
+    version = maj.install()
+    return templates.TemplateResponse(request, "maj.html", {"version": version, "hide_maj": True})
 
 
 @app.post("/bureau/afficher", status_code=204)

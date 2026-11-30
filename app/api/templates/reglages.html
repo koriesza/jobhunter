@@ -507,7 +507,26 @@
   {# ═════════════ AVANCÉ ═════════════ #}
   <section class="tab-panel" id="avance" aria-labelledby="h-avance">
     <h2 class="sr-only" id="h-avance">Avancé</h2>
-    {{ flash_for('avance') }}{{ flash_for('criteres_brut') }}{{ flash_for('profil_brut') }}{{ flash_for('restaure') }}
+    {{ flash_for('avance') }}{{ flash_for('criteres_brut') }}{{ flash_for('profil_brut') }}{{ flash_for('restaure') }}{{ flash_for('maj') }}
+    {% set m = maj_info() %}
+    {% if m %}
+    <div class="panel">
+      <h2>Version <span class="meta">JobHunter {{ m.actuelle }}</span></h2>
+      {% if m.disponible %}
+      <p>La version <strong>{{ m.derniere }}</strong> est disponible{% if m.resume %} : {{ m.resume }}{% endif %}.</p>
+      {% elif m.derniere %}
+      <p class="muted">À jour. JobHunter vérifie tout seul une fois par jour s’il existe une nouvelle version, et te prévient.</p>
+      {% else %}
+      <p class="muted">JobHunter vérifie tout seul une fois par jour s’il existe une nouvelle version, et te prévient.</p>
+      {% endif %}
+      {% if m.git %}<p class="hint">Installation suivie avec git : les mises à jour s’installent avec <code>mettre_a_jour.bat</code>.</p>{% endif %}
+      <div class="test-btns">
+        {% if m.installable %}<form method="post" action="/maj/installer"><button class="btn btn-primary" type="submit">{{ ui.icon('refresh') }}Mettre à jour vers {{ m.derniere }}</button></form>{% endif %}
+        <form method="post" action="/maj/verifier"><button class="btn" type="submit">{{ ui.icon('search') }}Vérifier maintenant</button></form>
+        <a class="btn btn-quiet" href="{{ m.page }}" target="_blank" rel="noopener">{{ ui.icon('external') }}Toutes les versions</a>
+      </div>
+    </div>
+    {% endif %}
     <form method="post" action="/reglages/avance/criteres" class="panel" data-dirty-form>
       <h2>criteres.yaml en entier</h2>
       <p class="muted">Pour les réglages absents des autres onglets. Vérifié avant d’être écrit : un fichier cassé est refusé.</p>

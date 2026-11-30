@@ -135,6 +135,7 @@ def jobs() -> list[Job]:
         Job("relances", T.relances_tick, every(30), set(range(8, 20))),
         Job("compte rendu", T.recap_tick, every(10)),
         Job("candidatures spontanées", T.spontaneous_tick, {20}, {8}, catch_up=True),
+        Job("mises à jour", T.maj_tick, {50}),            # chaque heure ; GitHub n'est interrogé qu'une fois par 20 h
     ]
 
 

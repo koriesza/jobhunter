@@ -46,6 +46,26 @@
   </nav>
   {% block topbar %}{% endblock %}
 </header>
+{% set maj = maj_info() %}
+{% if maj and maj.disponible and not hide_maj %}
+<div class="page maj-banner">
+  <div class="callout" data-tone="flight" role="status">
+    <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>
+    <div class="body">
+      <strong>JobHunter {{ maj.derniere }} est disponible</strong> <span class="muted">(tu as la {{ maj.actuelle }})</span>
+      {% if maj.resume %}<p>{{ maj.resume }}</p>{% endif %}
+      <div class="actions">
+        {% if maj.installable %}
+        <form method="post" action="/maj/installer"><button class="btn btn-primary" type="submit">Mettre à jour maintenant</button></form>
+        {% elif maj.git %}
+        <p>Lance <code>mettre_a_jour.bat</code> dans le dossier de JobHunter.</p>
+        {% endif %}
+        <a class="btn btn-quiet" href="{{ maj.page }}" target="_blank" rel="noopener">Voir les nouveautés</a>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
 <main class="page">{% block content %}{% endblock %}</main>
 {% block drawer %}{% endblock %}
 <script>

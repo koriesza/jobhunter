@@ -29,7 +29,9 @@ de bureau : sa propre fenêtre, une icône près de l'horloge et des notificatio
 Il te faut Windows 10 ou 11, environ 1 Go libre et Internet pendant l'installation. Pas de Docker.
 
 1. Récupère JobHunter, au choix :
-   * **`JobHunter-Setup.exe`** : double-clic, il installe tout dans ton dossier utilisateur et crée l'icône du bureau ;
+   * **`JobHunter-Setup.exe`** (page [Releases](https://github.com/koriesza/jobhunter/releases)) : double-clic, il
+     installe tout dans ton dossier utilisateur et crée l'icône du bureau. Windows peut afficher « Windows a protégé
+     votre ordinateur » (programme non signé) : « Informations complémentaires » → « Exécuter quand même » ;
    * **GitHub** : bouton « Code » → « Download ZIP » (ou `git clone`), puis dézippe **hors de OneDrive**
      (par exemple `C:\jobhunter`) et double-clique sur **`installer.bat`**.
 2. L'installation (3 à 5 min) installe Python dans `.venv` (via [uv](https://docs.astral.sh/uv/), sans toucher au
@@ -46,8 +48,16 @@ Il te faut Windows 10 ou 11, environ 1 Go libre et Internet pendant l'installati
 Tes données perso (`.env`, `config\criteres.yaml`, `config\profil_maitre.json`, `data\`) restent sur ton PC :
 elles ne sont jamais envoyées sur GitHub (`.gitignore`) et ne sont pas touchées par les mises à jour.
 
-**Mettre à jour** : `mettre_a_jour.bat` (installation depuis GitHub) récupère la dernière version et relance
-JobHunter ; avec le Setup, réinstalle le nouveau `JobHunter-Setup.exe` par-dessus.
+**Mettre à jour** : JobHunter vérifie chaque jour s'il existe une nouvelle version. Si oui, un bandeau
+« JobHunter X est disponible » et une notification te préviennent : clique sur **« Mettre à jour maintenant »**.
+Il télécharge le Setup de la release, vérifie son empreinte, se ferme, s'installe (nouvelles bibliothèques
+comprises) et se rouvre, en 1 à 3 minutes, sans toucher à tes données. Réglages → Avancé → « Version » pour
+vérifier à la main. Installation faite avec git : `mettre_a_jour.bat`.
+
+**Publier une nouvelle version** (développeur) : publie d'abord le code, puis double-clic sur
+`installateur\publier_version.bat`. Il demande le numéro (ex. 2.3.1) et ouvre le Bloc-notes pour les nouveautés,
+enregistre la version, construit `JobHunter-Setup.exe` (installe NSIS la première fois) et crée la release
+GitHub. Les JobHunter installés la proposent dans la journée.
 
 **Ensuite, tout se règle dans le dashboard, onglet « Réglages »** (http://localhost:8765/reglages) : postes, lieux,
 contrats, poids de notation, sources, pilote automatique, profil complet (expériences et réalisations comprises),
@@ -82,7 +92,9 @@ et/ou les pages carrières et coupe la rédaction et le pilote automatique.
 | `demarrer.bat` | comme `JobHunter.exe` ; `--navigateur` pour un onglet du navigateur, `--cache` sans fenêtre |
 | `arreter.bat` · `redemarrer.bat` | arrête ou relance JobHunter |
 | `installer.bat` | installation ou réparation (ne touche pas à tes données) |
-| `mettre_a_jour.bat` | dernière version depuis GitHub, nouvelles bibliothèques, relance |
+| bandeau « Mettre à jour » | nouvelle version en un clic (installation par le Setup) |
+| `mettre_a_jour.bat` | installation suivie avec git : dernière version, nouvelles bibliothèques, relance |
+| `installateur\publier_version.bat` | développeur : publie une nouvelle version (Setup + release GitHub) |
 | `agent4_offres_approuvees.bat` | Agent 4 : Chromium visible, pré-remplit les offres validées, tu cliques Envoyer |
 
 Journaux : `data\jobhunter.log` (programme), `setup.log` (installation).
@@ -232,6 +244,7 @@ crédible, elle apparaît **« à compléter »** dans « À traiter ». Sur sa 
 jobhunter/
 ├── installer.bat · setup.ps1   installation (Python via uv, Chromium, raccourcis, transfert depuis Docker)
 ├── JobHunter.exe                petit lanceur (source dans lanceur/) : .venv\Scripts\pythonw.exe -m app.desktop
+├── installateur/               Setup (NSIS), sa construction, publier_version.bat
 ├── demarrer.bat · arreter.bat · redemarrer.bat · mettre_a_jour.bat
 ├── requirements.txt
 ├── .env.example
@@ -242,6 +255,7 @@ jobhunter/
 │   ├── run.py                  lancement : dashboard + tâches de fond + planning
 │   ├── desktop.py              programme de bureau : fenêtre (WebView2), icône près de l'horloge
 │   ├── bureau.py               lien moteur ↔ bureau : bulles Windows regroupées, relance
+│   ├── maj.py                  mises à jour : release GitHub, téléchargement vérifié, Setup silencieux
 │   ├── config.py · db.py · models.py · schemas.py · profile.py · notify.py · migration.py
 │   ├── llm.py                  client multi-fournisseurs + validation + retry
 │   ├── prompts/                scorer_system.md · cv_system.md · letter_system.md · answers_system.md

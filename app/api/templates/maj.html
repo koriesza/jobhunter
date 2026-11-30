@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% set hide_maj = true %}
+{% block title %}Mise à jour · JobHunter{% endblock %}
+{% block content %}
+<div class="panel" style="max-width: 640px; margin-inline: auto">
+  <h2>{{ ui.icon('refresh') }}Mise à jour vers JobHunter {{ version }}</h2>
+  <p>Le téléchargement est fait et vérifié. L’installation démarre :</p>
+  <ol class="stack" style="padding-inline-start: 1.2em">
+    <li>JobHunter va se fermer dans quelques secondes.</li>
+    <li>Une petite fenêtre installe la nouvelle version (1 à 3 minutes, laisse-la finir).</li>
+    <li>JobHunter se rouvre tout seul, à jour.</li>
+  </ol>
+  <p class="hint">Tes réglages, ton profil et tes candidatures ne sont pas touchés. Si JobHunter ne se rouvre pas, clique sur son icône sur le bureau.</p>
+</div>
+{% endblock %}
