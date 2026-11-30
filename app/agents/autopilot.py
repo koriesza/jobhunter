@@ -2,7 +2,7 @@
 
 Réglages : section `envoi_automatique` de config/criteres.yaml.
 
-Cycle (tâche Celery toutes les 10 min) :
+Cycle (tâche de fond toutes les 10 min, app/worker/runtime.py) :
   1. Les brouillons DRAFT_READY assez bien notés, sans signal d'alerte, avec un canal d'envoi
      utilisable, sont approuvés automatiquement (plafond quotidien respecté) et programmés après
      un délai d'annulation. Tu reçois une notification avec le lien pour annuler.
@@ -23,12 +23,12 @@ import tempfile
 from datetime import datetime, time as dtime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
-from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app import urls
 from app.config import get_settings, load_criteres
 from app.models import Application, Offer, OfferStatus
 
@@ -43,6 +43,11 @@ DEFAULTS: dict[str, Any] = {
     "actif": False, "score_min": 85, "max_par_jour": 5, "delai_annulation_minutes": 120,
     "cocher_consentements": False, "canaux": ["email", "formulaire"], "heures": [9, 18],
     "jours_ouvres_seulement": True, "refuser_si_red_flags": True,
+    # Délivrabilité (app/suivi.py) : plafond d'emails qui monte chaque semaine, envois étalés
+    "montee_en_charge": {"actif": True, "depart": 5, "hausse_par_semaine": 5},
+    "espacement_minutes": 15,
+    # Une seule candidature par entreprise sur cette période (0 = pas de limite)
+    "delai_meme_entreprise_jours": 60,
 }
 
 
@@ -80,7 +85,7 @@ def channel_for(offer: Offer, c: dict) -> Optional[str]:
     if ats in FORM_ATS:
         return "formulaire"
     url = offer.apply_url or ""
-    host = urlparse(url).netloc.lower()
+    host = urls.host(url)
     if url.startswith("http") and ats not in PLATFORM_ATS and not any(h in host for h in PLATFORM_HOSTS):
         return "formulaire"   # page carrière d'entreprise : adaptateur générique
     return None
@@ -102,7 +107,9 @@ def auto_count_today(db: Session, now: Optional[datetime] = None) -> int:
 
 
 def maybe_auto_approve(db: Session, offer: Offer, c: Optional[dict] = None, now: Optional[datetime] = None) -> str:
-    """Retourne : 'off', 'profil_exemple', 'score', 'red_flags', 'manuel', 'plafond' ou le canal ('email'/'formulaire')."""
+    """Retourne : 'off', 'profil_exemple', 'score', 'red_flags', 'ats', 'date_limite', 'meme_entreprise', 'manuel',
+    'rebond', 'plafond' ou le canal ('email'/'formulaire')."""
+    from app import suivi
     c = c or config()
     now = now or utcnow()
     if not c["actif"]:
@@ -120,10 +127,23 @@ def maybe_auto_approve(db: Session, offer: Offer, c: Optional[dict] = None, now:
     if rep and (rep.get("score", 0) < int(ats_cfg.get("score_min_envoi_auto", 70))
                 or rep.get("ai_decision") == "rejete"):
         return "ats"
+    if suivi.deadline_passed(offer, now):
+        return "date_limite"
+    if offer.source == "spontanee":
+        from app.agents.spontaneous import config as spont_config
+        if not spont_config().get("envoi_automatique"):
+            return "spontanee_manuelle"           # relue et approuvée par toi (réglage Sources → Spontanées)
+    days = int(c.get("delai_meme_entreprise_jours") or 0)
+    if days and suivi.recent_applications_same_company(db, offer, days):
+        return "meme_entreprise"
     ch = channel_for(offer, c)
     if ch is None:
         return "manuel"
+    if ch == "email" and suivi.address_bounced(db, offer.contact_email):
+        return "rebond"
     if auto_count_today(db, now) >= c["max_par_jour"]:
+        return "plafond"
+    if ch == "email" and suivi.email_budget_left(db, c, now) <= 0:
         return "plafond"
     app = offer.application
     app.channel = ch
@@ -158,7 +178,8 @@ def send_by_email(offer: Offer) -> str:
 
     d = _applicant(offer)
     a = offer.application
-    body = f"Bonjour,\n\n{a.short_message}\n\nCordialement,\n{d.full_name}\n{d.phone}\n{d.linkedin}".rstrip()
+    spontaneous = (a.letter_json or {}).get("kind") == "spontane"
+    body = mailer.candidature_body(a.short_message or "", d.full_name, d.phone, d.linkedin, a.langue, complete=spontaneous)
     msg = mailer.build_message(
         offer.contact_email, a.email_subject or f"Candidature : {offer.title}", body,
         [p for p in (d.cv_path, d.letter_path) if p and Path(p).exists()],
@@ -168,14 +189,17 @@ def send_by_email(offer: Offer) -> str:
 
 
 def send_by_form(offer: Offer, c: dict, headless: bool = True) -> tuple[str, dict, Optional[Path]]:
-    from app.agents.executor import fill_and_wait
+    from app.agents.executor import fill_and_wait, make_answerer
+    from app.profile import get_profile
 
     d = _applicant(offer)
+    answerer = make_answerer(offer, get_profile(), "auto")
     out_dir = d.cv_path.parent if d.cv_path else get_settings().output_dir
     with tempfile.TemporaryDirectory(prefix="jh_auto_") as profile_dir:
         outcome, report, shot = fill_and_wait(
             offer.apply_url or offer.url, d, ats_type=offer.ats_type, mode="auto", headless=headless,
             check_consents=bool(c["cocher_consentements"]), screenshot_dir=out_dir, user_data_dir=Path(profile_dir),
+            answerer=answerer,
         )
     return outcome, report.as_dict(), shot
 
@@ -183,12 +207,22 @@ def send_by_form(offer: Offer, c: dict, headless: bool = True) -> tuple[str, dic
 def send_one(db: Session, offer: Offer, c: dict, notify=None) -> str:
     from app.notify import notify as default_notify, offer_link
 
+    from app import suivi
+
     notify = notify or default_notify
     a = offer.application
     label = f"{offer.title} — {offer.company}"
+    if suivi.deadline_passed(offer):
+        a.auto_send_at = None
+        a.send_log = "Non envoyée : la date limite de candidature est dépassée."
+        db.flush()
+        return "date_limite"
     try:
         if a.channel == "email":
+            if suivi.address_bounced(db, offer.contact_email):
+                raise RuntimeError(f"l'adresse {offer.contact_email} a déjà renvoyé un email en erreur (rebond)")
             mid = send_by_email(offer)
+            suivi.record_sent(db, offer.id, offer.contact_email, a.email_subject or f"Candidature : {offer.title}", mid)
             a.send_log = f"Email envoyé à {offer.contact_email} ({mid})"
             outcome, shot, report = "submitted", None, {}
         else:
@@ -239,6 +273,20 @@ def consider(db: Session, offer: Offer, c: Optional[dict] = None, now: Optional[
         offer.application.send_log = f"Contrôle ATS insuffisant pour un envoi automatique ({r.get('score')}/100, tri IA : {r.get('ai_decision')})"
         notify(f"🔎 CV sous le seuil ATS ({r.get('score')}/100, tri IA : {r.get('ai_decision') or 'n/a'}) : "
                f"{offer.title} — {offer.company}\nÀ relire avant envoi : {offer_link(offer.id)}")
+    elif res == "meme_entreprise":
+        from app import suivi
+        others = suivi.recent_applications_same_company(db, offer, int(c.get("delai_meme_entreprise_jours") or 0))
+        names = ", ".join(f"« {o.title} »" for o in others[:3])
+        offer.application.send_log = (f"Déjà une candidature récente chez {offer.company} ({names}) : pas d'envoi "
+                                      "automatique. Approuve-la toi-même si tu veux vraiment postuler une seconde fois.")
+        notify(f"🔁 Déjà candidat chez {offer.company} ({names}) : {offer.title} reste en attente de ta décision\n"
+               f"{offer_link(offer.id)}")
+    elif res == "date_limite":
+        offer.application.send_log = "Date limite de candidature dépassée : pas d'envoi automatique."
+    elif res == "rebond":
+        offer.application.send_log = (f"L'adresse {offer.contact_email} a déjà renvoyé un email en erreur : "
+                                      "trouve une autre façon de postuler.")
+        notify(f"📭 Adresse invalide pour {offer.title} — {offer.company} (rebond déjà reçu)\n{offer_link(offer.id)}")
     elif res == "manuel":
         offer.application.send_log = "Plateforme à compte candidat : à envoyer toi-même"
         notify(f"🖐️ À envoyer toi-même ({offer.score.total}/100) : {offer.title} — {offer.company}\n"
@@ -248,7 +296,7 @@ def consider(db: Session, offer: Offer, c: Optional[dict] = None, now: Optional[
 
 
 def tick(db: Session, now: Optional[datetime] = None, notify=None) -> dict:
-    """Une passe du pilote : approbations puis envois échus. Appelé toutes les 10 min par Celery."""
+    """Une passe du pilote : approbations puis envois échus. Appelé toutes les 10 min par le planning."""
     from app.notify import notify as default_notify, offer_link
 
     notify = notify or default_notify
@@ -270,10 +318,18 @@ def tick(db: Session, now: Optional[datetime] = None, notify=None) -> dict:
     if not in_send_window(c, now):
         db.flush()
         return stats
+    from app import suivi
     due = db.scalars(select(Offer).join(Offer.application).where(
         Offer.status == OfferStatus.APPROVED, Application.auto_send_at.is_not(None), Application.auto_send_at <= now
-    )).all()
+    ).order_by(Application.auto_send_at)).all()
+    emails_this_tick = 0
     for offer in due:
+        if offer.application.channel == "email":
+            # étalement : un email par passage au plus, et un écart minimum entre deux emails
+            spread = int(c.get("espacement_minutes") or 0) > 0
+            if (spread and emails_this_tick) or not suivi.spacing_ok(db, c, now):
+                continue
+            emails_this_tick += 1
         out = send_one(db, offer, c, notify)
         stats["envoyees" if out == "submitted" else "bloquees"] += 1
     db.flush()

@@ -74,7 +74,7 @@ def test_lecture_alertes_bout_en_bout(session, monkeypatch):
     offers = {o.source: o for o in session.query(Offer).all()}
     assert offers["alerte_linkedin"].ats_type == "lever"                        # ATS repéré dans l'annonce
     assert offers["alerte_linkedin"].contact_email == "recrutement@breizh-auto.fr"
-    assert "Description partielle" in offers["alerte_indeed"].description
+    assert "ANNONCE COMPLÈTE INACCESSIBLE" in offers["alerte_indeed"].description
     assert offers["alerte_indeed"].title == "Consultant n8n"                     # repli sur le libellé de l'alerte
 
     # Même email relu : ignoré ; aucune page rouverte
@@ -86,3 +86,48 @@ def test_lecture_alertes_bout_en_bout(session, monkeypatch):
 def test_alertes_desactivees(session, monkeypatch):
     monkeypatch.setattr(alerts, "load_criteres", lambda: {"alertes_email": {"actif": False}})
     assert alerts.run_alert_sourcing(session, messages=[("x", "y", ALERT_HTML)]).emails == 0
+
+
+# ───────────── Pages bloquées (Cloudflare) et infos tirées de l'email ─────────────
+
+def test_contexte_email_indeed():
+    from app.agents.alerts import extract_job_links, _info_from_context
+    html = ('<a href="https://fr.indeed.com/rc/clk?jk=abc123def4567890">CRM Manager en CDD F/H</a>'
+            '<p>Avanci</p><p>Cesson-Sévigné (35)</p><p>De 32 000 € à 40 000 € par an</p>'
+            '<a href="https://fr.indeed.com/rc/clk?jk=fff123def4567890">Chef de projet SEO (H/F)</a><p>Dream me up</p>')
+    links = {l.anchor: l for l in extract_job_links(html, resolve=False)}
+    crm = links["CRM Manager en CDD F/H"]
+    assert "Avanci" in crm.context and "Chef de projet SEO" not in crm.context
+    assert _info_from_context(crm.context) == {"company": "Avanci", "location": "Cesson-Sévigné (35)"}
+
+
+def test_page_anti_robot_detectee():
+    from app.agents.alerts import is_blocked_page
+    assert is_blocked_page("", "Requête bloquée. Vous avez été bloqué(e). Votre Ray ID pour cette requête : a6")
+    assert is_blocked_page('<div id="cf-chl-widget"></div>', "")
+    assert not is_blocked_page("<html>", "Nous recrutons un responsable marketing digital. " * 80)
+
+
+def test_contexte_avec_espaces_insecables():
+    from app.agents.alerts import extract_job_links, _info_from_context
+    html = ('<h2> <a href="https://fr.indeed.com/rc/clk?jk=abc123def4567890">CRM Manager en CDD&nbsp;F/H</a></h2>'
+            '<p> Avanci­</p><p> Cesson-Sévigné&nbsp;(35)</p><p> De 32 000 €</p>')
+    link = extract_job_links(html, resolve=False)[0]
+    assert _info_from_context(link.context) == {"company": "Avanci", "location": "Cesson-Sévigné (35)"}
+
+
+def test_contexte_intitule_coupe_dans_le_html():
+    from app.agents.alerts import extract_job_links, _info_from_context
+    html = ('<h2>\r\n <a href="https://fr.indeed.com/rc/clk?jk=abc123def4567890" style="color:#2d2d2d">CRM Manager en\r\n CDD F/H</a>\r\n</h2>\r\n'
+            '<p style="margin:0">\r\nAvanci</p><p>Cesson-Sévigné (35)</p>')
+    link = extract_job_links(html, resolve=False)[0]
+    assert link.anchor == "CRM Manager en CDD F/H"
+    assert _info_from_context(link.context) == {"company": "Avanci", "location": "Cesson-Sévigné (35)"}
+
+
+def test_lien_mal_forme_ne_bloque_pas_la_collecte():
+    """Python 3.13 refuse « http://[… » (Invalid IPv6 URL) : une adresse cassée dans une page est ignorée."""
+    from app.agents.alerts import detect_apply_target, extract_job_links
+    assert detect_apply_target("Postuler : http://[cassé/x puis https://jobs.lever.co/kerlab/1 ou rh@kerlab.fr",
+                               '<a href="http://[oops">x</a>') == ("https://jobs.lever.co/kerlab/1", "lever", "rh@kerlab.fr")
+    assert extract_job_links('<a href="http://click.[x/abc">Growth Manager chez Kerlab</a>', resolve=False) == []

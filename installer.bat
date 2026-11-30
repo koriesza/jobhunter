@@ -1,4 +1,4 @@
 @echo off
-chcp 65001 >nul
+rem Installation ou reparation de JobHunter (Python, Chromium, configuration, raccourcis).
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup.ps1"
 pause

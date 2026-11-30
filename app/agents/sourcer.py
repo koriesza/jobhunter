@@ -1,13 +1,16 @@
 """Agent 1 — Sourcer : collecte + déduplication.
 
 Sources intégrées (toutes officielles ou publiques, sans contournement anti-bot) :
-  - API France Travail « Offres d'emploi v2 » (gratuite, compte sur francetravail.io)
-  - Pages carrières hébergées sur Greenhouse et Lever (API JSON publiques prévues pour ça)
+  - API France Travail « Offres d'emploi v2 » (retirée du libre-service : désactivée par défaut)
+  - Pages carrières hébergées sur Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Recruitee et
+    Teamtailor (API JSON / RSS publiques prévues pour ça, voir app/agents/ats_boards.py), avec
+    détection automatique de l'ATS à partir du nom de l'entreprise (`entreprises_cibles`)
   - Import manuel depuis le dashboard (URL + texte collé) pour LinkedIn, WTTJ, Indeed…
   - `fetch_page_text` : rendu Playwright d'une page carrière précise, à rythme humain
 
-Chaque offre passe par `upsert_offer` : rejet si (source, external_id) existe déjà, ou si une offre
-identique (même entreprise + titre + lieu normalisés) existe via une autre source.
+Chaque offre passe par `upsert_offer` : rejet si (source, external_id) existe déjà ; si la même annonce
+existe via une autre source (même entreprise, intitulé proche, lieu compatible), on garde une seule
+offre, la plus complète (app/agents/dedup.py).
 """
 from __future__ import annotations
 
@@ -69,13 +72,23 @@ def title_matches(title: str, c: dict) -> bool:
 
 
 def upsert_offer(db: Session, **fields) -> Optional[Offer]:
+    """Nouvelle offre -> l'offre créée. Doublon -> None, sauf si la nouvelle version a remplacé une
+    offre déjà notée avec moins d'infos : l'offre existante est alors renvoyée, pour être renotée."""
+    from app.agents import dedup
+
     if db.scalar(select(Offer.id).where(Offer.source == fields["source"], Offer.external_id == fields["external_id"])):
         return None
-    h = fields.pop("content_hash", None) or Offer.compute_hash(fields["company"], fields["title"], fields.get("location"))
-    if db.scalar(select(Offer.id).where(Offer.content_hash == h)):
-        log.info("Doublon inter-sources ignoré : %s — %s", fields["company"], fields["title"])
-        return None
-    offer = Offer(content_hash=h, **fields)
+    given = fields.pop("content_hash", None)   # fourni = entreprise inconnue : comparaison exacte seulement
+    h = given or Offer.compute_hash(fields["company"], fields["title"], fields.get("location"))
+    existing = dedup.find_duplicate(db, fields, h, fuzzy=given is None)
+    if existing is not None:
+        res = dedup.merge(existing, fields)
+        db.flush()
+        log.info("Doublon inter-sources (%s) : %s — %s déjà en base (offre %s)%s", fields["source"], fields["company"],
+                 fields["title"], existing.id, {"renoter": ", remplacée par la version complète",
+                                                "complete": ", infos ajoutées"}.get(res, ""))
+        return existing if res == "renoter" else None
+    offer = Offer(content_hash=h, other_sources=[], **fields)
     db.add(offer)
     db.flush()
     return offer
@@ -87,36 +100,34 @@ def polite_pause(a: float = 1.5, b: float = 4.0) -> None:
 
 # ───────────────────────── Sources ─────────────────────────
 
+def from_board(ats: str, slug: str, c: dict, company: Optional[str] = None) -> Iterable[dict]:
+    """Offres d'une page carrières d'ATS dont l'intitulé correspond aux postes visés."""
+    from app.agents import ats_boards
+
+    try:
+        board = ats_boards.fetch_board(ats, slug, want=lambda t: title_matches(t, c))
+    except ats_boards.BoardNotFound:
+        log.warning("Page carrières %s:%s introuvable (identifiant à vérifier dans criteres.yaml)", ats, slug)
+        return
+    for job in board.jobs:
+        title = job.get("title") or ""
+        if title_matches(title, c) and not title_excluded(title, c):
+            yield ats_boards.to_offer_fields(board, job, company=company)
+
+
+def title_excluded(title: str, c: dict) -> bool:
+    """Stage, alternance… (exclusions_titre) : inutile de stocker l'offre, le Scorer la rejetterait."""
+    from app.matching import norm
+    t = norm(title)
+    return any(re.search(rf"\b{re.escape(norm(w))}\b", t) for w in c.get("exclusions_titre", []) if norm(w))
+
+
 def from_greenhouse(board: str, c: dict) -> Iterable[dict]:
-    r = httpx.get(f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs", params={"content": "true"},
-                  headers={"User-Agent": UA}, timeout=30)
-    r.raise_for_status()
-    for j in r.json().get("jobs", []):
-        if not title_matches(j["title"], c):
-            continue
-        yield dict(
-            source="greenhouse", external_id=f"{board}:{j['id']}", url=j["absolute_url"], apply_url=j["absolute_url"],
-            ats_type="greenhouse", title=j["title"], company=board.replace("-", " ").title(),
-            location=(j.get("location") or {}).get("name"), description=html_to_text(j.get("content", "")),
-        )
+    return from_board("greenhouse", board, c)
 
 
 def from_lever(company: str, c: dict) -> Iterable[dict]:
-    r = httpx.get(f"https://api.lever.co/v0/postings/{company}", params={"mode": "json"},
-                  headers={"User-Agent": UA}, timeout=30)
-    r.raise_for_status()
-    for j in r.json():
-        if not title_matches(j["text"], c):
-            continue
-        lists = "\n".join(f"{l['text']}\n{html_to_text(l['content'])}" for l in j.get("lists", []))
-        cat = j.get("categories") or {}
-        yield dict(
-            source="lever", external_id=f"{company}:{j['id']}", url=j["hostedUrl"], apply_url=j.get("applyUrl"),
-            ats_type="lever", title=j["text"], company=company.replace("-", " ").title(),
-            location=cat.get("location"), contract_type=cat.get("commitment"),
-            remote_policy=j.get("workplaceType"),
-            description=f"{j.get('descriptionPlain', '')}\n\n{lists}\n\n{j.get('additionalPlain', '')}".strip(),
-        )
+    return from_board("lever", company, c)
 
 
 class FranceTravail:
@@ -185,9 +196,13 @@ def fetch_page_text(url: str) -> str:
 def run_sourcing(db: Session) -> list[int]:
     c = load_criteres()
     src = c.get("sourcing", {})
+    from app.agents.ats_boards import iter_targets
+
     batches: list[Iterable[dict]] = []
-    batches += [from_greenhouse(b, c) for b in src.get("greenhouse_boards", [])]
-    batches += [from_lever(co, c) for co in src.get("lever_companies", [])]
+    try:
+        batches += [from_board(ats, slug, c, company) for ats, slug, company in iter_targets(src)]
+    except Exception as e:  # noqa: BLE001  la détection ne doit jamais bloquer le reste du sourcing
+        log.warning("Détection des pages carrières interrompue : %s", e)
     if src.get("france_travail", {}).get("actif"):
         batches.append(FranceTravail().search(c))
 
@@ -201,7 +216,7 @@ def run_sourcing(db: Session) -> list[int]:
                 if offer:
                     new_ids.append(offer.id)
             polite_pause()
-        except httpx.HTTPError as e:
+        except (httpx.HTTPError, ValueError, KeyError) as e:
             log.warning("Source en échec, on continue : %s", e)
     db.commit()
     log.info("Sourcing terminé : %d nouvelles offres", len(new_ids))

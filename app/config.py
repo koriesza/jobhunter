@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -15,10 +14,9 @@ ROOT = Path(__file__).resolve().parent.parent
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ROOT / ".env", extra="ignore")
 
-    # Base : SQLite par défaut pour tester sans Docker
+    # Base : un fichier SQLite dans data/ (plus de serveur Postgres ni de Docker)
     database_url: str = f"sqlite:///{ROOT / 'data' / 'jobhunter.db'}"
-    host_database_url: str = ""   # Postgres du Docker vu depuis Windows (Agent 4)
-    redis_url: str = "redis://localhost:6379/0"
+    host_database_url: str = ""   # ancienne base Postgres de Docker : lue une seule fois, pour le transfert
     data_dir: Path = ROOT / "data"
     config_dir: Path = ROOT / "config"
 
@@ -32,6 +30,7 @@ class Settings(BaseSettings):
     mistral_api_key: str = ""
     gemini_api_key: str = ""
     anthropic_api_key: str = ""
+    openai_api_key: str = ""
     ollama_base_url: str = "http://localhost:11434"
 
     # Notifications
@@ -59,16 +58,36 @@ class Settings(BaseSettings):
         return p
 
 
-@lru_cache
+ENV_PATH = ROOT / ".env"
+_settings_cache: dict[str, Any] = {"stamp": None, "value": None}
+
+
+def _stamp(path: Path):
+    try:
+        st = path.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
 def get_settings() -> Settings:
-    return Settings()
+    """Relu automatiquement dès que .env change (onglet Réglages du dashboard) : aucun redémarrage."""
+    path = ENV_PATH
+    stamp = (str(path), _stamp(path))
+    if _settings_cache["value"] is None or stamp != _settings_cache["stamp"]:
+        _settings_cache["value"], _settings_cache["stamp"] = Settings(_env_file=path), stamp
+    return _settings_cache["value"]
+
+
+def _clear_settings() -> None:
+    _settings_cache["value"] = None
+
+
+get_settings.cache_clear = _clear_settings  # type: ignore[attr-defined]  (compatibilité avec l'ancien lru_cache)
 
 
 def load_criteres() -> dict[str, Any]:
-    """Charge criteres.yaml (tes critères, jamais envoyés sur GitHub), ou l'exemple s'il n'existe pas encore."""
     path = get_settings().config_dir / "criteres.yaml"
-    if not path.exists():
-        path = get_settings().config_dir / "criteres.example.yaml"
     with path.open(encoding="utf-8") as f:
         return yaml.safe_load(f)
 

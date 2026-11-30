@@ -1,0 +1,545 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Réglages — JobHunter{% endblock %}
+
+{% block topbar %}
+<div class="topbar-actions">
+  <a class="btn btn-quiet" href="/">{{ ui.icon('back') }}Toutes les offres</a>
+</div>
+{% endblock %}
+
+{# ───── Petits composants de formulaire ───── #}
+{% macro list_field(name, label, items, hint='', rows=5) -%}
+<div class="field">
+  <label for="f-{{ name }}">{{ label }}</label>
+  <textarea id="f-{{ name }}" name="{{ name }}" rows="{{ [rows, [(items or []) | length + 1, 14] | min] | max }}" class="list-input" spellcheck="false">{{ (items or []) | join('\n') }}</textarea>
+  <p class="hint">Un élément par ligne.{% if hint %} {{ hint }}{% endif %}</p>
+</div>
+{%- endmacro %}
+
+{% macro num(name, label, value, min=0, max=None, step=1, hint='', suffix='') -%}
+<div class="field">
+  <label for="f-{{ name }}">{{ label }}</label>
+  <div class="num-input">
+    <input type="number" id="f-{{ name }}" name="{{ name }}" value="{{ value if value is not none else '' }}" min="{{ min }}"{% if max is not none %} max="{{ max }}"{% endif %} step="{{ step }}" required inputmode="numeric">
+    {% if suffix %}<span class="muted">{{ suffix }}</span>{% endif %}
+  </div>
+  {% if hint %}<p class="hint">{{ hint }}</p>{% endif %}
+</div>
+{%- endmacro %}
+
+
+
+{% macro save_bar(label='Enregistrer') -%}
+<div class="save-bar">
+  <span class="save-state" data-save-state aria-live="polite"></span>
+  <button class="btn btn-primary" type="submit">{{ ui.icon('check') }}{{ label }}</button>
+</div>
+{%- endmacro %}
+
+{% macro flash_for(section) -%}
+{% if flash and flash.section == section %}
+<div class="callout" data-tone="{{ flash.tone }}" role="{{ 'alert' if flash.tone == 'stop' else 'status' }}">{{ ui.icon('check' if flash.tone == 'done' else 'alert') }}<p>{{ flash.text }}</p></div>
+{% endif %}
+{%- endmacro %}
+
+{% block content %}
+{% set loc = c.get('localisation') or {} %}
+{% set tt = c.get('teletravail') or {} %}
+{% set sal = c.get('salaire') or {} %}
+{% set sc = c.get('scoring') or {} %}
+{% set poids = sc.get('poids') or {} %}
+{% set al = c.get('alertes_email') or {} %}
+{% set src = c.get('sourcing') or {} %}
+{% set auto = c.get('envoi_automatique') or {} %}
+{% set heures = auto.get('heures') or [9, 18] %}
+{% set canaux = auto.get('canaux') or ['email', 'formulaire'] %}
+{% set ats = c.get('ats') or {} %}
+{% set sp = c.get('spontanees') or {} %}
+{% set ident = p.get('identite') or {} %}
+{% set comp = p.get('competences') or {} %}
+{% set pref = p.get('preferences_redaction') or {} %}
+
+<div class="reglages" data-active="{{ active }}">
+  <header class="wiki-head">
+    <h1>Réglages</h1>
+    <p class="muted">Tout ce que tu modifies ici est écrit dans tes fichiers (<code>criteres.yaml</code>, <code>profil_maitre.json</code>, <code>.env</code>) et pris en compte tout de suite, sans redémarrer. Une sauvegarde est faite avant chaque enregistrement.</p>
+  </header>
+
+  {% if c_error %}
+  <div class="callout" data-tone="stop">{{ ui.icon('alert') }}<p><b>criteres.yaml est illisible</b> : corrige-le dans l'onglet <a href="#avance">Avancé</a> ou restaure une sauvegarde. Erreur : <code>{{ c_error }}</code></p></div>
+  {% endif %}
+  {% if p_error %}
+  <div class="callout" data-tone="stop">{{ ui.icon('alert') }}<p><b>profil_maitre.json est illisible</b> : corrige-le dans l'onglet <a href="#avance">Avancé</a>. Erreur : <code>{{ p_error }}</code></p></div>
+  {% endif %}
+
+  <nav class="tabs" aria-label="Rubriques des réglages" data-tabs>
+    {% for id, label in sections %}
+    <a href="#{{ id }}" class="tab" data-tab="{{ id }}" {% if id == active %}aria-current="true"{% endif %}>{{ label }}<span class="tab-dot" aria-hidden="true"></span><span class="sr-only" data-dirty-sr></span></a>
+    {% endfor %}
+  </nav>
+
+  {# ═════════════ FONCTIONNALITÉS ═════════════ #}
+  <section class="tab-panel" id="fonctionnalites" aria-labelledby="h-fonctionnalites">
+    <h2 class="sr-only" id="h-fonctionnalites">Fonctionnalités</h2>
+    {{ flash_for('fonctionnalites') }}
+    <form method="post" action="/reglages/criteres/fonctionnalites" data-dirty-form>
+      <div class="panel">
+        <h2>Ce que JobHunter fait pour toi</h2>
+        <p class="muted">Active seulement ce dont tu as besoin. La notation des offres par l’IA reste toujours active : c’est elle qui trie ce que le reste traite.</p>
+        <ul class="feature-list">
+          {% for it in features %}
+          <li class="feature" data-on="{{ 'true' if it.on else 'false' }}">
+            {{ ui.switch('feat_' ~ it.f.key, it.f.title, it.on, it.f.description) }}
+            <p class="feature-meta">
+              {% if it.need_text %}
+              <span class="st" data-tone="{{ 'done' if it.need_ok else 'gate' }}">{{ it.need_text }}</span>
+              {% if not it.need_ok and it.need_tab %}<a href="#{{ it.need_tab }}">Régler</a>{% endif %}
+              {% endif %}
+              {% if it.f.off_effect %}<span class="hint feature-off">Coupée : {{ it.f.off_effect }}</span>{% endif %}
+            </p>
+          </li>
+          {% endfor %}
+        </ul>
+      </div>
+      {{ save_bar() }}
+    </form>
+  </section>
+
+  {# ═════════════ RECHERCHE ═════════════ #}
+  <section class="tab-panel" id="recherche" aria-labelledby="h-recherche">
+    <h2 class="sr-only" id="h-recherche">Recherche</h2>
+    {{ flash_for('recherche') }}
+    <form method="post" action="/reglages/criteres/recherche" data-dirty-form>
+      <div class="panel">
+        <h2>Postes visés</h2>
+        <div class="grid-2">
+          {{ list_field('postes_cibles', 'Postes cibles', c.get('postes_cibles'), 'Servent aux recherches et à la note « adéquation au poste ».', 6) }}
+          {{ list_field('titres_proches', 'Intitulés proches acceptés', c.get('titres_proches'), 'Variantes que tu acceptes aussi.', 6) }}
+        </div>
+        <div class="grid-2">
+          {{ list_field('exclusions_titre', 'Mots qui écartent une offre', c.get('exclusions_titre'), 'Cherchés dans le titre, sans IA (stage, alternance…).', 6) }}
+          {{ list_field('entreprises_exclues', 'Entreprises à ignorer', c.get('entreprises_exclues'), 'Anciens employeurs, concurrents…', 6) }}
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Lieu et télétravail</h2>
+        <div class="grid-2">
+          {{ list_field('villes', 'Villes visées', loc.get('villes'), 'Indiquées à l’IA pour la note de localisation.', 4) }}
+          {{ list_field('zones_acceptees', 'Zones acceptées (filtre sans IA)', loc.get('zones_acceptees'), 'Une offre dont le lieu ne contient aucun de ces mots, et qui ne parle pas de télétravail, est écartée avant l’IA. Mets villes, départements (« 35 ») et « remote ».', 8) }}
+        </div>
+        <div class="field-row">
+          {{ num('rayon_km', 'Rayon autour des villes', loc.get('rayon_km', 40), 0, 500, suffix='km', hint='Indicatif, pour l’IA.') }}
+          {{ num('tt_min', 'Télétravail minimum hors villes visées', tt.get('minimum_jours_par_semaine', 2), 0, 5, suffix='jours / sem.') }}
+          {{ num('salaire_min', 'Salaire minimum', sal.get('brut_annuel_min', 30000), 0, 500000, 1000, suffix='€ brut / an', hint='Écarte seulement les offres qui affichent un maximum plus bas.') }}
+        </div>
+        <div class="switches">
+          {{ ui.switch('full_remote_accepte', 'Full remote accepté', loc.get('full_remote_accepte', true)) }}
+          {{ ui.switch('presentiel_ville_cible', 'Présentiel accepté dans mes villes', tt.get('accepte_presentiel_si_ville_cible', true), 'Un poste 100 % sur site à Rennes ou Vannes reste valable.') }}
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Contrats</h2>
+        <table class="wiki-table contrats">
+          <thead><tr><th>Contrat</th><th>Accepté</th><th>Refusé</th><th>Indifférent</th></tr></thead>
+          <tbody>
+          {% for ct in contrats %}
+            <tr>
+              <th scope="row">{{ ct.nom }}</th>
+              {% for etat, lib in [('accepte', 'Accepté'), ('refuse', 'Refusé'), ('neutre', 'Indifférent')] %}
+              <td><input type="radio" name="contrat_{{ ct.nom }}" value="{{ etat }}" aria-label="{{ ct.nom }} : {{ lib }}" {% if ct.etat == etat %}checked{% endif %}></td>
+              {% endfor %}
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        <p class="hint">Refusé = offre écartée sans IA. Indifférent = l’IA juge.</p>
+      </div>
+      {{ save_bar() }}
+    </form>
+
+    <form method="post" action="/maintenance/refiltrer" class="panel panel-after">
+      <input type="hidden" name="retour" value="reglages">
+      <h2>Revoir les offres déjà écartées</h2>
+      <p class="muted">Les offres écartées avant ta modification ne sont pas revues d’elles-mêmes. Ce bouton revoit celles des 30 derniers jours écartées par un filtre sans IA (lieu, mots exclus, contrat, salaire) et les renvoie dans le pipeline si elles passent maintenant. Celles que tu as rejetées toi-même ne bougent pas.</p>
+      <p><button class="btn" type="submit">{{ ui.icon('refresh') }}Réappliquer les filtres aux offres écartées</button></p>
+    </form>
+  </section>
+
+  {# ═════════════ NOTATION ═════════════ #}
+  <section class="tab-panel" id="notation" aria-labelledby="h-notation">
+    <h2 class="sr-only" id="h-notation">Notation</h2>
+    {{ flash_for('notation') }}
+    <form method="post" action="/reglages/criteres/notation" data-dirty-form data-poids-form>
+      <div class="panel">
+        <h2>Seuil</h2>
+        {{ num('seuil', 'Note minimum pour rédiger CV et lettre', sc.get('seuil_acceptation', 70), 0, 100, suffix='/ 100', hint='En dessous, l’offre est rejetée. Plus bas = plus de brouillons à relire.') }}
+      </div>
+      <div class="panel">
+        <h2>Poids de chaque critère <span class="meta">total : <b class="num" data-poids-total>{{ poids.values() | sum }}</b> / 100</span></h2>
+        <p class="muted">L’IA donne une note sur 10 à chaque critère ; la note finale est calculée avec ces poids.</p>
+        <div class="field-row poids">
+          {% for key, label in poids_labels %}
+          {{ num('poids_' ~ key, label, poids.get(key, 0), 0, 100) }}
+          {% endfor %}
+        </div>
+        <p class="hint poids-warn" data-poids-warn {% if poids.values() | sum == 100 %}hidden{% endif %}>{{ ui.icon('alert') }} Le total doit faire exactement 100 pour enregistrer.</p>
+      </div>
+      {{ save_bar() }}
+    </form>
+  </section>
+
+  {# ═════════════ SOURCES ═════════════ #}
+  <section class="tab-panel" id="sources" aria-labelledby="h-sources">
+    <h2 class="sr-only" id="h-sources">Sources</h2>
+    {{ flash_for('sources') }}
+    <form method="post" action="/reglages/criteres/sources" data-dirty-form>
+      <div class="panel">
+        <h2>Alertes email</h2>
+        <div class="switches">{{ ui.switch('alertes_actif', 'Lire les alertes emploi dans Gmail', al.get('actif', true), 'Toutes les 2 h, de 7 h à 21 h. Lecture seule : rien n’est supprimé ni marqué comme lu.') }}</div>
+        <div class="grid-2">
+          {{ list_field('expediteurs', 'Sites dont les alertes sont lues', al.get('expediteurs'), 'Le domaine suffit : linkedin.com, indeed.com…', 6) }}
+          <div>
+            {{ num('alertes_jours', 'Emails lus sur les derniers', al.get('jours', 3), 1, 30, suffix='jours') }}
+            {{ num('alertes_max', 'Offres max par passage', al.get('max_offres_par_passage', 40), 1, 500) }}
+          </div>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>Pages carrières des entreprises</h2>
+        {% if not feature('pages_carrieres', c) %}<div class="callout" data-tone="gate">{{ ui.icon('alert') }}<p>Veille des pages carrières <b>coupée</b> (onglet <a href="#fonctionnalites">Fonctionnalités</a>) : cette liste n’est pas lue.</p></div>{% endif %}
+        {{ list_field('entreprises_cibles', 'Entreprises que tu vises', src.get('entreprises_cibles'), 'Le nom (« Doctolib ») ou l’adresse de la page carrières. JobHunter trouve seul l’ATS et lit leurs offres chaque matin.', 8) }}
+        <div class="switches">
+          {{ ui.switch('suivre_detectees', 'Suivre aussi les entreprises vues dans mes alertes', src.get('suivre_entreprises_detectees', true)) }}
+          {{ ui.switch('completer_partielles', 'Compléter les extraits Indeed avec l’annonce chez l’employeur', src.get('completer_offres_partielles', true)) }}
+        </div>
+        {{ num('max_par_source', 'Offres max par source et par passage', src.get('max_offres_par_source', 50), 1, 1000) }}
+        <details class="more">
+          <summary>Identifiants d’ATS connus (facultatif)</summary>
+          <div class="grid-3">
+            {{ list_field('ats_boards', 'ATS au format ats:identifiant', src.get('ats_boards'), 'ex. ashby:alan, teamtailor:kerlab', 4) }}
+            {{ list_field('greenhouse_boards', 'Greenhouse', src.get('greenhouse_boards'), 'ex. doctolib', 4) }}
+            {{ list_field('lever_companies', 'Lever', src.get('lever_companies'), 'ex. qonto', 4) }}
+          </div>
+        </details>
+      </div>
+      <div class="panel">
+        <h2>Candidatures spontanées</h2>
+        {% if not feature('spontanees', c) %}<div class="callout" data-tone="gate">{{ ui.icon('alert') }}<p>Candidatures spontanées <b>coupées</b> (onglet <a href="#fonctionnalites">Fonctionnalités</a>) : ces réglages ne servent pas encore.</p></div>{% endif %}
+        <p class="muted">Pour les structures qui n’ont rien publié. Deux conditions sans exception : une raison précise de leur écrire, prouvée par une phrase de leur site, et une adresse générique publiée sur leur site (recrutement@, jobs@, contact@…). Jamais d’adresse devinée, jamais deux fois la même structure.</p>
+        <div class="grid-2">
+          {{ list_field('spont_entreprises', 'Structures à qui tu veux écrire', sp.get('entreprises'), 'Le nom ou l’adresse du site.', 6) }}
+          {{ list_field('spont_villes', 'Villes', sp.get('villes'), 'Vide = les villes de l’onglet Recherche.', 4) }}
+          {{ list_field('spont_secteurs', 'Secteurs', sp.get('secteurs'), 'ex. automatisation IA, SaaS, e-commerce', 4) }}
+          {{ list_field('spont_types', 'Types de structures', sp.get('types_structures', ['start-ups', 'PME tech', 'agences marketing et growth']), 'ex. start-ups, agences, PME', 4) }}
+        </div>
+        <div class="field-row">
+          <div class="field"><label for="f-spont_poste">Poste visé</label><input type="text" id="f-spont_poste" name="spont_poste" value="{{ sp.get('poste_vise', '') }}" placeholder="Vide = ton 1er poste cible"></div>
+          {{ num('spont_max', 'Nouvelles cibles par jour', sp.get('max_par_jour', 3), 0, 30) }}
+          {{ num('spont_note', 'Note minimum', sp.get('note_min', 4), 1, 5, suffix='/ 5') }}
+        </div>
+        <div class="switches">
+          {{ ui.switch('spont_decouverte', 'L’IA propose aussi des structures', sp.get('decouverte_ia', true), 'Chaque site proposé est ouvert et vérifié : une structure inventée est écartée.') }}
+          {{ ui.switch('spont_auto', 'Le pilote automatique peut les envoyer seul', sp.get('envoi_automatique', false), 'Sinon, tu relis et approuves chaque email.') }}
+        </div>
+      </div>
+      {{ save_bar() }}
+    </form>
+    <form method="post" action="/sourcing/run" class="panel panel-after">
+      <h2>Lancer une recherche maintenant</h2>
+      <p class="muted">Sans attendre le passage de 7 h 40 : pages carrières et alertes, en arrière-plan.</p>
+      <p><button class="btn" type="submit">{{ ui.icon('play') }}Chercher des offres maintenant</button></p>
+    </form>
+  </section>
+
+  {# ═════════════ ENVOI ═════════════ #}
+  <section class="tab-panel" id="envoi" aria-labelledby="h-envoi">
+    <h2 class="sr-only" id="h-envoi">Envoi</h2>
+    {{ flash_for('envoi') }}
+    {% if auto.get('actif') and not p.get('valide') %}
+    <div class="callout" data-tone="gate">{{ ui.icon('alert') }}<p>Le pilote automatique est activé mais <b>bloqué</b> tant que ton profil n’est pas validé (onglet <a href="#profil">Profil</a>).</p></div>
+    {% endif %}
+    <form method="post" action="/compte-rendu/envoyer" class="panel panel-after" style="display:flex;gap:var(--s-3);align-items:center;flex-wrap:wrap">
+      <span class="muted">Compte rendu du matin :</span>
+      <a class="btn btn-sm btn-quiet" href="/compte-rendu" target="_blank">{{ ui.icon('external') }}Aperçu</a>
+      <button class="btn btn-sm" type="submit">{{ ui.icon('send') }}L’envoyer maintenant</button>
+    </form>
+    <form method="post" action="/reglages/criteres/envoi" data-dirty-form>
+      <div class="panel">
+        <h2>Pilote automatique</h2>
+        <div class="switches">{{ ui.switch('auto_actif', 'Envoyer seul les meilleures candidatures', auto.get('actif', false), 'Tu es prévenu avant chaque départ et tu peux annuler depuis le dashboard.') }}</div>
+        <div class="field-row">
+          {{ num('auto_score_min', 'Note minimum', auto.get('score_min', 85), 0, 100, suffix='/ 100') }}
+          {{ num('auto_max', 'Envois max par jour', auto.get('max_par_jour', 5), 0, 100) }}
+          {{ num('auto_delai', 'Délai pour annuler', auto.get('delai_annulation_minutes', 120), 0, 1440, suffix='min') }}
+          {{ num('heure_debut', 'Envoie à partir de', heures[0], 0, 23, suffix='h') }}
+          {{ num('heure_fin', 'Jusqu’à', heures[1], 1, 24, suffix='h') }}
+        </div>
+        <fieldset class="field inline-checks">
+          <legend class="label">Canaux autorisés</legend>
+          <label><input type="checkbox" name="canal_email" value="1" {% if 'email' in canaux %}checked{% endif %}> Email (offre avec adresse de contact)</label>
+          <label><input type="checkbox" name="canal_formulaire" value="1" {% if 'formulaire' in canaux %}checked{% endif %}> Formulaire d’ATS (Greenhouse, Lever, Ashby…)</label>
+        </fieldset>
+        <div class="switches">
+          {{ ui.switch('auto_ouvres', 'Jours ouvrés seulement', auto.get('jours_ouvres_seulement', true)) }}
+          {{ ui.switch('auto_red_flags', 'Garder en validation manuelle les offres avec un signal d’alerte', auto.get('refuser_si_red_flags', true)) }}
+          {{ ui.switch('auto_consentements', 'Cocher les cases de consentement RGPD obligatoires', auto.get('cocher_consentements', false), 'Sans ça, presque aucun formulaire ne peut partir seul.') }}
+        </div>
+      </div>
+      {% set ramp = auto.get('montee_en_charge') or {} %}
+      <div class="panel">
+        <h2>Délivrabilité des emails</h2>
+        <p class="muted">Une adresse qui envoie soudain beaucoup d’emails semblables finit en spam. Candidatures, relances et spontanées partagent le même plafond.</p>
+        <div class="switches">{{ ui.switch('ramp_actif', 'Monter le volume progressivement', ramp.get('actif', true), 'Le plafond démarre bas et monte chaque semaine jusqu’à « Envois max par jour ». Il est divisé par deux si plus de 10 % des emails reviennent en erreur.') }}</div>
+        <div class="field-row">
+          {{ num('ramp_depart', 'Emails par jour la 1re semaine', ramp.get('depart', 5), 1, 100) }}
+          {{ num('ramp_hausse', 'Hausse par semaine', ramp.get('hausse_par_semaine', 5), 0, 100, suffix='/ jour') }}
+          {{ num('espacement', 'Écart minimum entre deux emails', auto.get('espacement_minutes', 15), 0, 240, suffix='min') }}
+          {{ num('delai_entreprise', 'Une seule candidature par entreprise sur', auto.get('delai_meme_entreprise_jours', 60), 0, 730, suffix='jours', hint='0 = pas de limite. Une deuxième candidature au même endroit reste en validation manuelle.') }}
+        </div>
+      </div>
+      <div class="panel">
+        <h2>Relance et compte rendu</h2>
+        <p class="muted">Interrupteurs dans l’onglet <a href="#fonctionnalites">Fonctionnalités</a>.</p>
+        <div class="field-row">
+          {{ num('relance_delai', 'Relance unique après', (c.get('relances') or {}).get('delai_jours', 7), 3, 60, suffix='jours sans réponse') }}
+          <div class="field">
+            <label for="f-recap_heure">Heure du compte rendu</label>
+            <input type="text" id="f-recap_heure" name="recap_heure" value="{{ (c.get('compte_rendu') or {}).get('heure', '7:50') }}" pattern="\d{1,2}[:h]?\d{0,2}" inputmode="numeric" required>
+            <p class="hint">Chaque matin, même s’il ne s’est rien passé.</p>
+          </div>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>Contrôle ATS du CV</h2>
+        {{ num('ats_min', 'Score ATS minimum pour un envoi automatique', ats.get('score_min_envoi_auto', 70), 0, 100, suffix='/ 100') }}
+        <div class="switches">{{ ui.switch('ats_tri_ia', 'Simuler le premier tri IA d’un recruteur', ats.get('tri_ia', true), 'Un CV « rejeté » par ce tri ne part jamais seul.') }}</div>
+      </div>
+      {{ save_bar() }}
+    </form>
+  </section>
+
+  {# ═════════════ PROFIL ═════════════ #}
+  <section class="tab-panel" id="profil" aria-labelledby="h-profil">
+    <h2 class="sr-only" id="h-profil">Profil</h2>
+    {{ flash_for('profil') }}
+    {% if profil_is_example %}
+    <div class="callout" data-tone="gate">{{ ui.icon('alert') }}<p>Tu vois le profil d’exemple. En enregistrant, il devient ton <code>profil_maitre.json</code>.</p></div>
+    {% endif %}
+    {% if p %}
+    <form method="post" action="/reglages/profil" data-dirty-form>
+      <div class="panel{% if not p.get('valide') %} panel-gate{% endif %}">
+        <h2>Validation</h2>
+        <div class="switches">{{ ui.switch('valide', 'Profil relu et validé', p.get('valide') is sameas true, 'C’est ce qui débloque l’envoi automatique. Coche seulement après avoir tout relu : les CV et lettres n’utilisent que ce qui est écrit ici.') }}</div>
+        {% if p.get('_a_completer') %}
+        <p class="label" style="margin-block-start: var(--s-3)">Encore à compléter</p>
+        <ul class="todo">{% for t in p.get('_a_completer') %}<li>{{ t }}</li>{% endfor %}</ul>
+        {% endif %}
+      </div>
+
+      <div class="panel">
+        <h2>Identité</h2>
+        <div class="field-row">
+          {% for k, lib, typ in [('prenom','Prénom','text'),('nom','Nom','text'),('email','Email','email'),('telephone','Téléphone','tel'),('ville','Ville','text'),('linkedin','LinkedIn','url'),('portfolio','Site ou portfolio','url')] %}
+          <div class="field"><label for="id-{{ k }}">{{ lib }}</label><input type="{{ typ }}" id="id-{{ k }}" name="id_{{ k }}" value="{{ ident.get(k, '') }}" {% if k in ('prenom','nom','email') %}required{% endif %} autocomplete="off"></div>
+          {% endfor %}
+        </div>
+        <div class="field-row">
+          <div class="field"><label for="id-naiss">Date de naissance</label><input type="date" id="id-naiss" name="id_date_naissance" value="{{ ident.get('date_naissance', '') }}"></div>
+        </div>
+        <div class="switches">{{ ui.switch('id_afficher_age', 'Afficher mon âge sur le CV', ident.get('afficher_age', true), 'Facultatif en France. Calculé à partir de la date de naissance, toujours à jour.') }}</div>
+        <div class="field"><label for="f-titre">Titre du CV</label><input type="text" id="f-titre" name="titre" value="{{ p.get('titre', '') }}" required></div>
+        <div class="field"><label for="f-resume">Résumé</label><textarea id="f-resume" name="resume" rows="4">{{ p.get('resume', '') }}</textarea></div>
+      </div>
+
+      <div class="panel">
+        <h2>Expériences <span class="meta">dans l’ordre où elles sont données à l’IA</span></h2>
+        <p class="muted">Chaque réalisation est une preuve que l’IA peut citer. Écris les chiffres exacts : un chiffre absent d’ici ne sera jamais inventé.</p>
+        <div class="cards" data-list="exp">
+          {% for e in p.get('experiences') or [] %}
+          {% set ei = loop.index0 %}
+          {% include "reglages_experience.html" %}
+          {% endfor %}
+        </div>
+        <button class="btn" type="button" data-add="exp">{{ ui.icon('plus') }}Ajouter une expérience</button>
+      </div>
+
+      <div class="panel">
+        <h2>Formations et langues</h2>
+        <div class="rows" data-list="form">
+          {% for x in p.get('formations') or [] %}
+          <div class="row-edit" data-item>
+            <input type="hidden" name="form-{{ loop.index0 }}-id" value="{{ x.id }}">
+            <div class="field"><label>Diplôme</label><input type="text" name="form-{{ loop.index0 }}-diplome" value="{{ x.diplome }}"></div>
+            <div class="field"><label>Établissement</label><input type="text" name="form-{{ loop.index0 }}-etablissement" value="{{ x.etablissement }}"></div>
+            <div class="field field-xs"><label>Année</label><input type="text" name="form-{{ loop.index0 }}-annee" value="{{ x.annee }}"></div>
+            <label class="del"><input type="checkbox" name="form-{{ loop.index0 }}-supprimer" value="1"> Supprimer</label>
+          </div>
+          {% endfor %}
+        </div>
+        <button class="btn btn-sm" type="button" data-add="form">{{ ui.icon('plus') }}Ajouter une formation</button>
+        <div class="rows" data-list="lang" style="margin-block-start: var(--s-4)">
+          {% for x in p.get('langues') or [] %}
+          <div class="row-edit" data-item>
+            <div class="field"><label>Langue</label><input type="text" name="lang-{{ loop.index0 }}-langue" value="{{ x.langue }}"></div>
+            <div class="field"><label>Niveau</label><input type="text" name="lang-{{ loop.index0 }}-niveau" value="{{ x.niveau }}"></div>
+            <label class="del"><input type="checkbox" name="lang-{{ loop.index0 }}-supprimer" value="1"> Supprimer</label>
+          </div>
+          {% endfor %}
+        </div>
+        <button class="btn btn-sm" type="button" data-add="lang">{{ ui.icon('plus') }}Ajouter une langue</button>
+      </div>
+
+      <div class="panel">
+        <h2>Compétences</h2>
+        <div class="grid-3">
+          {{ list_field('comp_hard', 'Compétences', comp.get('hard'), '', 10) }}
+          {{ list_field('comp_outils', 'Outils', comp.get('outils'), '', 10) }}
+          {{ list_field('comp_soft', 'Savoir-être', comp.get('soft'), '', 10) }}
+        </div>
+        {{ list_field('certifications', 'Certifications', p.get('certifications'), '', 3) }}
+        {{ list_field('centres_interet', 'Centres d’intérêt', p.get('centres_interet'), 'Facultatif : affichés en bas du CV.', 3) }}
+      </div>
+
+      <div class="panel">
+        <h2>Rédaction</h2>
+        <div class="field-row">
+          <div class="field"><label for="f-ton">Ton des lettres</label><input type="text" id="f-ton" name="pref_ton" value="{{ pref.get('ton', '') }}"></div>
+          {{ num('pref_longueur', 'Longueur max de la lettre', pref.get('longueur_lettre_mots_max', 250), 80, 800, 10, suffix='mots') }}
+          <div class="field">
+            <label for="f-langue">Langue des candidatures</label>
+            {% set lg = pref.get('langue_candidature', 'offre') %}
+            <select id="f-langue" name="pref_langue">
+              <option value="offre" {% if lg == 'offre' %}selected{% endif %}>Celle de l’annonce (anglais si l’offre est en anglais)</option>
+              <option value="fr" {% if lg == 'fr' %}selected{% endif %}>Toujours en français</option>
+              <option value="en" {% if lg == 'en' %}selected{% endif %}>Toujours en anglais</option>
+            </select>
+            <p class="hint">En anglais : lettre, message et CV traduits fidèlement (mêmes faits, mêmes chiffres).</p>
+          </div>
+        </div>
+        <div class="field">
+          <label for="f-lettre-ref">Lettre de référence (facultatif)</label>
+          <textarea id="f-lettre-ref" name="pref_lettre_reference" rows="8" spellcheck="true">{{ pref.get('lettre_reference', '') }}</textarea>
+          <p class="hint">Colle une lettre que tu aimes. L’IA en imite le ton et la structure, jamais le contenu : une phrase recopiée est refusée.</p>
+        </div>
+      </div>
+      {{ save_bar('Enregistrer le profil') }}
+    </form>
+
+    {# Modèles clonés par « Ajouter » (__I__ remplacé par un numéro unique) #}
+    <template data-tpl="exp">{% set e = {} %}{% set ei = '__I__' %}{% include "reglages_experience.html" %}</template>
+    <template data-tpl="real">{% set ei = '__I__' %}{% set r = {} %}{% set ri = '__J__' %}{% include "reglages_realisation.html" %}</template>
+    <template data-tpl="form">
+      <div class="row-edit" data-item>
+        <div class="field"><label>Diplôme</label><input type="text" name="form-__I__-diplome"></div>
+        <div class="field"><label>Établissement</label><input type="text" name="form-__I__-etablissement"></div>
+        <div class="field field-xs"><label>Année</label><input type="text" name="form-__I__-annee"></div>
+        <button class="icon-btn is-danger" type="button" data-remove aria-label="Retirer">{{ ui.icon('x') }}</button>
+      </div>
+    </template>
+    <template data-tpl="lang">
+      <div class="row-edit" data-item>
+        <div class="field"><label>Langue</label><input type="text" name="lang-__I__-langue"></div>
+        <div class="field"><label>Niveau</label><input type="text" name="lang-__I__-niveau"></div>
+        <button class="icon-btn is-danger" type="button" data-remove aria-label="Retirer">{{ ui.icon('x') }}</button>
+      </div>
+    </template>
+    {% endif %}
+  </section>
+
+  {# ═════════════ CONNEXIONS (.env) ═════════════ #}
+  <section class="tab-panel" id="connexions" aria-labelledby="h-connexions">
+    <h2 class="sr-only" id="h-connexions">Connexions</h2>
+    {{ flash_for('connexions') }}
+    <form method="post" action="/reglages/connexions" data-dirty-form autocomplete="off">
+      {% for group, keys in [
+          ('Intelligence artificielle', ['LLM_PROVIDER','LLM_MODEL_SCORER','LLM_MODEL_WRITER','LLM_FALLBACK_MODEL','MISTRAL_API_KEY','GEMINI_API_KEY','OPENAI_API_KEY','ANTHROPIC_API_KEY','OLLAMA_BASE_URL','LLM_TIMEOUT_S','LLM_MAX_RETRIES']),
+          ('Gmail', ['GMAIL_ADDRESS','GMAIL_APP_PASSWORD']),
+          ('Notifications', ['NOTIFY_BY_EMAIL','DISCORD_WEBHOOK_URL','TELEGRAM_BOT_TOKEN','TELEGRAM_CHAT_ID','DASHBOARD_URL'])] %}
+      <div class="panel">
+        <h2>{{ group }}</h2>
+        <div class="env-grid">
+        {% for f in env if f.key in keys %}
+          {% if f.kind == 'bool' %}
+          <div class="env-wide">{{ ui.switch(f.key, f.label, f.value, f.hint) }}</div>
+          {% elif f.kind == 'secret' %}
+          <div class="field">
+            <label for="env-{{ f.key }}">{{ f.label }} {% if f.filled %}<span class="tag tag-ok">remplie</span>{% else %}<span class="tag">vide</span>{% endif %}</label>
+            <input type="password" id="env-{{ f.key }}" name="{{ f.key }}" value="" placeholder="{{ '•••••••• (laisser vide pour garder)' if f.filled else 'Colle la valeur ici' }}" autocomplete="new-password" spellcheck="false">
+            {% if f.filled %}<label class="del"><input type="checkbox" name="clear_{{ f.key }}" value="1"> Effacer</label>{% endif %}
+            {% if f.hint %}<p class="hint">{{ f.hint }}</p>{% endif %}
+          </div>
+          {% elif f.kind == 'select' %}
+          <div class="field">
+            <label for="env-{{ f.key }}">{{ f.label }}</label>
+            <select id="env-{{ f.key }}" name="{{ f.key }}">
+              {% for o in f.options %}<option value="{{ o }}" {% if o == f.value %}selected{% endif %}>{{ o }}</option>{% endfor %}
+            </select>
+            {% if f.hint %}<p class="hint">{{ f.hint }}</p>{% endif %}
+          </div>
+          {% else %}
+          <div class="field">
+            <label for="env-{{ f.key }}">{{ f.label }}</label>
+            <input type="{{ 'number' if f.kind in ('int','float') else 'email' if f.key == 'GMAIL_ADDRESS' else 'text' }}" id="env-{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}" {% if f.kind == 'float' %}step="any"{% endif %} spellcheck="false">
+            {% if f.hint %}<p class="hint">{{ f.hint }}</p>{% endif %}
+          </div>
+          {% endif %}
+        {% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+      <p class="hint">Les clés et mots de passe ne sont jamais réaffichés. Tes offres et candidatures sont dans <code>data\jobhunter.db</code>, sur ton PC.</p>
+      {{ save_bar() }}
+    </form>
+    <div class="panel panel-after">
+      <h2>Tester</h2>
+      <p class="muted">Enregistre d’abord, puis vérifie que tout répond.</p>
+      <div class="test-btns">
+        <form method="post" action="/reglages/tester/llm"><button class="btn" type="submit">{{ ui.icon('play') }}Tester l’IA</button></form>
+        <form method="post" action="/reglages/tester/gmail"><button class="btn" type="submit">{{ ui.icon('play') }}Tester Gmail</button></form>
+        <form method="post" action="/reglages/tester/notif"><button class="btn" type="submit">{{ ui.icon('send') }}Envoyer une notification de test</button></form>
+      </div>
+    </div>
+  </section>
+
+  {# ═════════════ AVANCÉ ═════════════ #}
+  <section class="tab-panel" id="avance" aria-labelledby="h-avance">
+    <h2 class="sr-only" id="h-avance">Avancé</h2>
+    {{ flash_for('avance') }}{{ flash_for('criteres_brut') }}{{ flash_for('profil_brut') }}{{ flash_for('restaure') }}
+    <form method="post" action="/reglages/avance/criteres" class="panel" data-dirty-form>
+      <h2>criteres.yaml en entier</h2>
+      <p class="muted">Pour les réglages absents des autres onglets. Vérifié avant d’être écrit : un fichier cassé est refusé.</p>
+      <textarea name="contenu" rows="22" class="code" spellcheck="false" aria-label="Contenu de criteres.yaml">{{ criteres_text }}</textarea>
+      {{ save_bar('Enregistrer criteres.yaml') }}
+    </form>
+    <form method="post" action="/reglages/avance/profil" class="panel" data-dirty-form>
+      <h2>profil_maitre.json en entier</h2>
+      <p class="muted">Identifiants des réalisations, tags, notes <code>_a_completer</code>… Le profil est vérifié avant d’être écrit.</p>
+      <textarea name="contenu" rows="22" class="code" spellcheck="false" aria-label="Contenu de profil_maitre.json">{{ profil_text }}</textarea>
+      {{ save_bar('Enregistrer le profil') }}
+    </form>
+    <div class="panel">
+      <h2>Sauvegardes <span class="meta">30 dernières versions de chaque fichier, dans <code>data\sauvegardes_reglages</code></span></h2>
+      {% if backups %}
+      <table class="wiki-table">
+        <thead><tr><th>Fichier</th><th>Version du</th><th></th></tr></thead>
+        <tbody>
+        {% for b in backups %}
+          <tr>
+            <td><code>{{ b.nom }}</code></td>
+            <td class="num">{{ b.quand.strftime('%d/%m/%Y à %H:%M:%S') }}</td>
+            <td style="text-align: end"><form method="post" action="/reglages/restaurer"><input type="hidden" name="fichier" value="{{ b.fichier }}"><button class="btn btn-sm" type="submit">{{ ui.icon('refresh') }}Restaurer</button></form></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      <p class="hint">Restaurer remet le fichier dans cet état (la version actuelle est elle-même sauvegardée avant).</p>
+      {% else %}
+      <p class="muted">Aucune pour l’instant : la première sera faite au premier enregistrement.</p>
+      {% endif %}
+    </div>
+  </section>
+</div>
+{% endblock %}

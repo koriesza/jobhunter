@@ -1,0 +1,15 @@
+{# Une réalisation (variables : r, ri, ei) #}
+{% import "macros.html" as ui %}
+<div class="real" data-item>
+  <input type="hidden" name="exp-{{ ei }}-r-{{ ri }}-id" value="{{ r.get('id', '') }}">
+  <span class="real-id" title="Identifiant utilisé par l’IA pour citer cette preuve">{{ r.get('id') or 'nouv.' }}</span>
+  <div class="real-body">
+    <textarea name="exp-{{ ei }}-r-{{ ri }}-texte" rows="2" aria-label="Réalisation">{{ r.get('texte', '') }}</textarea>
+    <input type="text" name="exp-{{ ei }}-r-{{ ri }}-tags" value="{{ (r.get('tags') or []) | join(', ') }}" placeholder="Tags séparés par des virgules" aria-label="Tags">
+  </div>
+  {% if r.get('id') %}
+  <label class="del"><input type="checkbox" name="exp-{{ ei }}-r-{{ ri }}-supprimer" value="1"> Suppr.</label>
+  {% else %}
+  <button class="icon-btn is-danger" type="button" data-remove aria-label="Retirer cette réalisation">{{ ui.icon('x') }}</button>
+  {% endif %}
+</div>

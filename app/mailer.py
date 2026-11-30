@@ -33,6 +33,17 @@ def build_message(to: str, subject: str, body: str, attachments: list[Path] = ()
     return msg
 
 
+def candidature_body(message: str, full_name: str, phone: str = "", linkedin: str = "", lang: Optional[str] = "fr",
+                     complete: bool = False) -> str:
+    """Corps d'un email de candidature. `complete` : le message contient déjà salutation et formule de fin
+    (mail de candidature spontanée) ; on n'ajoute que la signature."""
+    sign = "\n".join(x for x in (full_name, phone, linkedin) if x)
+    if complete:
+        return f"{message.strip()}\n\n{sign}".rstrip()
+    hello, bye = ("Hello,", "Kind regards,") if lang == "en" else ("Bonjour,", "Cordialement,")
+    return f"{hello}\n\n{message.strip()}\n\n{bye}\n{sign}".rstrip()
+
+
 def send(msg: EmailMessage) -> str:
     s = get_settings()
     if not (s.gmail_address and s.gmail_app_password):

@@ -14,19 +14,28 @@ from app.models import Base
 
 
 def _database_url() -> str:
-    # 1. Dans Docker : DATABASE_URL est fixé par docker-compose (postgres://…@db:5432)
-    # 2. Sur Windows (Agent 4) : HOST_DATABASE_URL du .env (postgres://…@localhost:5432)
-    # 3. Sinon : SQLite locale dans data/ (tests, essais sans Docker)
-    s = get_settings()
-    return os.environ.get("DATABASE_URL") or s.host_database_url or s.database_url
+    # Un simple fichier : data/jobhunter.db (SQLite). DATABASE_URL permet d'en choisir un autre (tests).
+    return os.environ.get("DATABASE_URL") or get_settings().database_url
 
 
 _url = _database_url()
 engine = create_engine(
     _url,
     pool_pre_ping=True,
-    connect_args={"check_same_thread": False} if _url.startswith("sqlite") else {},
+    connect_args={"check_same_thread": False, "timeout": 30} if _url.startswith("sqlite") else {},
 )
+
+if _url.startswith("sqlite"):
+    from sqlalchemy import event
+
+    @event.listens_for(engine, "connect")
+    def _sqlite_pragmas(dbapi_conn, _record):
+        """WAL : le dashboard, les tâches de fond et l'Agent 4 lisent et écrivent en même temps sans se bloquer."""
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA journal_mode=WAL")
+        cur.execute("PRAGMA busy_timeout=30000")
+        cur.execute("PRAGMA synchronous=NORMAL")
+        cur.close()
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
 

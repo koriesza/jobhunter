@@ -34,6 +34,16 @@ FULL_REMOTE_WORDS = ("full remote", "full-remote", "fully remote", "100% remote"
                      "remote first", "remote-first", "entierement a distance")
 
 
+# Lieu ou politique affichés en télétravail total : « France (À distance) » (LinkedIn), « Remote », « Télétravail »,
+# « full_remote ». Un lieu marqué hybride ne compte pas (l'hybride à Paris reste à Paris).
+REMOTE_LOCATION = re.compile(r"(?<![a-z])(a distance|remote|teletravail|telecommute)(?![a-z])")
+
+
+def _remote_location(offer) -> bool:
+    s = _norm(f"{offer.location or ''} {offer.remote_policy or ''}")
+    return bool(REMOTE_LOCATION.search(s)) and "hybrid" not in s
+
+
 def _norm(s: str | None) -> str:
     s = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode().lower()
     return re.sub(r"\s+", " ", s)
@@ -58,6 +68,7 @@ class ScorerAgent:
         self.profile = profile or get_profile()
         self.llm = llm or LLMClient(model=get_settings().llm_model_scorer)
         self.threshold = int(self.c["scoring"]["seuil_acceptation"])
+        self.complete_threshold = int(self.c["scoring"].get("seuil_a_completer", 50))
         self.weights: dict[str, int] = self.c["scoring"]["poids"]
         if sum(self.weights.values()) != 100:
             raise ValueError(f"Les poids de scoring doivent totaliser 100 (actuel : {sum(self.weights.values())})")
@@ -86,7 +97,8 @@ class ScorerAgent:
             zones = [_norm(str(z)) for z in loc.get("zones_acceptees", loc.get("villes", []))]
             haystack = _norm(f"{offer.location} {offer.remote_policy or ''}")
             in_zone = any(re.search(rf"(?<![a-z0-9]){re.escape(z)}(?![a-z0-9])", haystack) for z in zones)
-            full_remote = any(w in _norm(offer.description) for w in FULL_REMOTE_WORDS)
+            full_remote = (any(w in _norm(offer.description) for w in FULL_REMOTE_WORDS)
+                           or _remote_location(offer))
             if not in_zone and not (loc.get("full_remote_accepte") and full_remote):
                 return f"Localisation hors zone sans télétravail ({offer.location})"
         return None
@@ -153,6 +165,13 @@ class ScorerAgent:
             return f"Salaire max détecté dans le texte ({res.infos_extraites.salaire_max} €) < minimum"
         return None
 
+    def worth_completing(self, offer: Offer, res: ScoringResult, total: int) -> bool:
+        """Offre d'alerte partielle (intitulé seul, sans l'annonce) sous le seuil, mais bien placée :
+        la note ne reflète pas l'annonce, on la garde « à compléter » au lieu de la perdre dans les rejets."""
+        from app.agents.dedup import is_partial
+        return (is_partial(offer.description) and total >= self.complete_threshold
+                and res.localisation_teletravail.note > 0 and res.adequation_poste.note > 3)
+
     # ───────────── 5. Orchestration ─────────────
 
     def score_offer(self, session: Session, offer: Offer) -> ScoreOutcome:
@@ -186,6 +205,14 @@ class ScorerAgent:
         offer_text = _norm(f"{offer.title} {offer.description}")
         res.mots_cles_ats = [k for k in res.mots_cles_ats if _norm(k.terme) in offer_text] or res.mots_cles_ats
 
+        # Signaux détectés en Python (consignes cachées, arnaques) : ajoutés même si l'IA ne les a pas vus
+        from app.safety import red_flags as text_red_flags
+        known = " ".join(_norm(f) for f in res.red_flags)
+        for flag in text_red_flags(f"{offer.title}\n{offer.description}"):
+            key = _norm(flag.split(":")[0])
+            if key not in known:
+                res.red_flags.append(flag)
+
         total = self.compute_total(res)
         reason = self.post_filters(res)
 
@@ -195,6 +222,9 @@ class ScorerAgent:
         offer.salary_max = offer.salary_max or ie.salaire_max
         offer.remote_policy = offer.remote_policy or (None if ie.teletravail == "non_precise" else ie.teletravail)
         offer.contract_type = offer.contract_type or ie.contrat
+        if not offer.deadline and ie.date_limite:
+            from app.suivi import parse_deadline
+            offer.deadline = parse_deadline(ie.date_limite)
 
         offer.score = Score(
             total=total,
@@ -209,7 +239,62 @@ class ScorerAgent:
         offer.set_status(OfferStatus.SCORED, f"score {total}")
         accepted = reason is None and total >= self.threshold
         if not accepted:
-            offer.set_status(OfferStatus.REJECTED, reason or f"score {total} < seuil {self.threshold}")
+            note = reason or f"score {total} < seuil {self.threshold}"
+            if reason is None and self.worth_completing(offer, res, total):
+                note += f" {A_COMPLETER_TAG}"
+            offer.set_status(OfferStatus.REJECTED, note)
         session.flush()
         log.info("Offre %s : %s/100 -> %s", offer.id, total, "OK" if accepted else "rejet")
         return ScoreOutcome(total, accepted, reason, res)
+
+
+A_COMPLETER_TAG = "— à compléter (annonce partielle)"
+
+
+def is_a_completer(offer: Offer) -> bool:
+    """Rejetée par le Scorer sur un simple extrait d'alerte, en attente du texte complet de l'annonce."""
+    if offer.status != OfferStatus.REJECTED or offer.application is not None:
+        return False
+    last = next((h for h in reversed(offer.history) if h.to_status == OfferStatus.REJECTED), None)
+    return bool(last and A_COMPLETER_TAG in (last.note or ""))
+
+
+def refilter_rejected(db, days: int = 30) -> list[int]:
+    """Après un changement de criteres.yaml : les offres récentes écartées par un filtre dur qui le passent
+    désormais repartent en notation ; celles dont la note atteint le nouveau seuil passent en rédaction.
+    Jamais une offre que tu as rejetée toi-même, ni une offre avec une candidature."""
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import select
+
+    from app.models import Score
+
+    import re as _re
+
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    offers = db.scalars(select(Offer).join(Score).where(
+        Offer.status == OfferStatus.REJECTED, Offer.scraped_at >= since)).all()
+    if not offers:
+        return []
+    agent = ScorerAgent.__new__(ScorerAgent)      # filtres durs seulement : pas besoin de client LLM
+    agent.c = load_criteres()
+    threshold = int(agent.c["scoring"]["seuil_acceptation"])
+    reopened = []
+    for o in offers:
+        last = next((h for h in reversed(o.history) if h.to_status == OfferStatus.REJECTED), None)
+        if o.application is not None or last is None:
+            continue
+        if o.score.model == "filtre_dur" and last.note == (o.score.hard_filter_reason or "")[:500]:
+            # 1. Écartée par un filtre sans IA qui passe désormais : notation complète
+            if agent.hard_filters(o) is None:
+                o.score = None
+                o.set_status(OfferStatus.SCRAPED, "critères modifiés : nouvelle analyse", force=True)
+                reopened.append(o.id)
+        elif _re.match(r"score \d+ < seuil", last.note or "") and not o.score.hard_filter_reason \
+                and o.score.total >= threshold:
+            # 2. Note sous l'ancien seuil mais au-dessus du nouveau : rédaction de la candidature
+            o.set_status(OfferStatus.SCORED, f"seuil abaissé à {threshold} : candidature à rédiger", force=True)
+            reopened.append(o.id)
+    db.flush()
+    log.info("Filtres réappliqués : %d offres renotées sur %d écartées", len(reopened), len(offers))
+    return reopened

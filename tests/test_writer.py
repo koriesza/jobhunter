@@ -117,3 +117,15 @@ def test_experience_facultative_omissible(session, offer):
     cv["experiences"] = cv["experiences"][1:]                 # exp_ecom omise
     errors = WriterAgent(llm=FakeLLM([]), profile=prof)._cv_validator(TailoredCV.model_validate(cv))
     assert not any("manquantes" in e for e in errors)
+
+
+def test_entreprise_inconnue_pas_exigee_dans_la_lettre(session, offer):
+    """Alerte sans nom d'employeur : la lettre ne peut pas le citer, et l'IA ne doit pas en inventer un."""
+    _scored(session, offer)
+    offer.company = "Entreprise non précisée"
+    w = WriterAgent(llm=FakeLLM([]))
+    letter = copy.deepcopy(GOOD_LETTER)
+    letter["paragraphes"] = [p.replace("Kerlab", "votre entreprise") for p in letter["paragraphes"]]
+    from app.schemas import CoverLetter, TailoredCV
+    assert not any("ne nomme pas" in e for e in w._letter_validator_for(offer)(CoverLetter.model_validate(letter)))
+    assert "n'invente aucun nom" in w._letter_user_prompt(offer, TailoredCV.model_validate(GOOD_CV))

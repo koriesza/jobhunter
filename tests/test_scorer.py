@@ -55,9 +55,11 @@ def test_mots_cles_inventes_rejetes(session, offer):
 
 @pytest.mark.parametrize("title,location,desc,expected", [
     ("Stage Growth", "Rennes", "…", "Titre exclu"),
-    ("Growth Manager", "Paris 9e", "Poste sur site uniquement.", "Localisation hors zone"),
+    ("Growth Manager", "Lyon 3e", "Poste sur site uniquement.", "Localisation hors zone"),
     ("Growth Manager", "Paris 9e", "Full remote possible depuis toute la France.", None),
     ("Growth Manager", "Saint-Grégoire (35)", "Sur site.", None),
+    ("Growth Manager", "France (À distance)", "", None),                         # lieu LinkedIn, annonce vide
+    ("Growth Manager", "Lyon (Hybride)", "", "Localisation hors zone"),
 ])
 def test_filtres_durs(session, title, location, desc, expected):
     o = Offer(source="t", external_id=title + location, url="u", title=title, company="X",

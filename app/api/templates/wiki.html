@@ -1,0 +1,355 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Wiki — JobHunter{% endblock %}
+
+{% block topbar %}
+<div class="topbar-actions">
+  <a class="btn btn-quiet" href="/">{{ ui.icon('back') }}Toutes les offres</a>
+</div>
+{% endblock %}
+
+{% macro val(v) -%}
+{%- if v is none or v == '' -%}<span class="muted">vide</span>
+{%- elif v is sameas true -%}oui
+{%- elif v is sameas false -%}non
+{%- elif v is mapping -%}{% for k, x in v.items() %}{{ k }} : {{ x }}{% if not loop.last %} · {% endif %}{% endfor %}
+{%- elif v is iterable and v is not string -%}{% if v | length == 0 %}<span class="muted">liste vide</span>{% else %}{{ v | join(', ') }}{% endif %}
+{%- else -%}{{ v }}{%- endif -%}
+{%- endmacro %}
+
+{% block content %}
+<div class="wiki">
+  <nav class="wiki-toc" aria-label="Sommaire du wiki">
+    <p class="wiki-toc-title">Wiki</p>
+    <ol>
+      <li><a href="#etat">État de ta configuration</a></li>
+      <li><a href="#principe">Comment ça marche</a></li>
+      <li><a href="#fichiers">Où se règle quoi</a></li>
+      <li><a href="#sources">Sources d'offres</a></li>
+      <li><a href="#entreprises">Entreprises suivies</a></li>
+      <li><a href="#doublons">Doublons et offres complétées</a></li>
+      <li><a href="#notation">Notation des offres</a></li>
+      <li><a href="#redaction">CV, lettre et contrôle ATS</a></li>
+      <li><a href="#envoi">Envoi des candidatures</a></li>
+      <li><a href="#suivi">Réponses, relances, compte rendu</a></li>
+      <li><a href="#spontanees">Candidatures spontanées</a></li>
+      <li><a href="#securite">Sécurité et délivrabilité</a></li>
+      <li><a href="#planning">Ce qui tourne tout seul</a></li>
+      <li><a href="#criteres">Référence de criteres.yaml</a></li>
+      <li><a href="#env">Référence du .env</a></li>
+      <li><a href="#bat">Les fichiers .bat</a></li>
+      <li><a href="#depannage">Dépannage</a></li>
+    </ol>
+  </nav>
+
+  <div class="wiki-body">
+    <header class="wiki-head">
+      <h1>Wiki de JobHunter</h1>
+      <p class="muted">Comment le configurer et ce que fait chaque réglage. Les valeurs affichées sont lues dans tes fichiers à chaque ouverture de la page.</p>
+    </header>
+
+    {% if yaml_error %}
+    <div class="callout" data-tone="stop">{{ ui.icon('alert') }}<p><b>criteres.yaml est illisible.</b> JobHunter ne peut plus trouver ni noter d'offres tant que ce n'est pas corrigé. Erreur : <code>{{ yaml_error }}</code></p></div>
+    {% endif %}
+
+    <section class="panel" id="etat">
+      <h2>État de ta configuration</h2>
+      <ul class="checklist">
+        {% for label, st in status %}
+        <li data-tone="{{ st.tone }}">
+          {{ ui.icon('check' if st.tone == 'done' else 'alert') }}
+          <span><b>{{ label }}</b> — {{ st.text }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+
+    <section class="panel" id="principe">
+      <h2>Comment ça marche</h2>
+      <p>Quatre agents se passent les offres à travers la base de données. Chaque offre avance d'un statut à l'autre :</p>
+      <ol class="steps">
+        <li><b>Collecte</b> (Scrapée) : les offres arrivent des alertes email et des pages carrières des entreprises. Les doublons sont fusionnés, les extraits Indeed complétés.</li>
+        <li><b>Notation</b> (Scorée ou Rejetée) : un filtre sans IA écarte d'abord stages, villes hors zone et salaires trop bas. L'IA note ensuite l'offre sur 100 en la comparant à ton profil.</li>
+        <li><b>Rédaction</b> (À valider) : pour chaque offre au-dessus du seuil, CV et lettre adaptés, message court, puis contrôle ATS du CV.</li>
+        <li><b>Validation et envoi</b> (Validée, puis Envoyée) : tu approuves dans le dashboard, ou le pilote automatique s'en charge s'il est autorisé (voir <a href="#envoi">Envoi</a>).</li>
+        <li><b>Suivi</b> : tu indiques toi-même un entretien ou un refus. Le tableau de bord calcule ton taux de réponse et te signale les relances à faire après 10 jours sans réponse.</li>
+      </ol>
+    </section>
+
+    <section class="panel" id="fichiers">
+      <h2>Où se règle quoi</h2>
+      <div class="callout" data-tone="done">{{ ui.icon('check') }}<p><b>Le plus simple : l'onglet <a href="/reglages">Réglages</a>.</b> Tout ce qui suit s'y modifie sans ouvrir de fichier ni relancer quoi que ce soit, avec une sauvegarde automatique avant chaque enregistrement.</p></div>
+      <p>Les réglages sont enregistrés dans trois fichiers du dossier <code>C:\jobhunter</code>, que tu peux aussi ouvrir avec le Bloc-notes.</p>
+      <table class="wiki-table">
+        <thead><tr><th>Fichier</th><th>Contenu</th><th>Après modification</th></tr></thead>
+        <tbody>
+          <tr><td><code>config\criteres.yaml</code></td><td>Postes visés, villes, salaire, seuil de note, sources, envoi automatique</td><td>Rien à faire : relu à chaque analyse</td></tr>
+          <tr><td><code>config\profil_maitre.json</code></td><td>Ton parcours, tes compétences, tes preuves chiffrées. Les CV et lettres n'utilisent que ce qui est écrit ici</td><td>Rien à faire</td></tr>
+          <tr><td><code>.env</code></td><td>Clés API, Gmail, notifications. Fichier secret : ne le partage jamais</td><td>Rien à faire : relu dès qu'il change</td></tr>
+        </tbody>
+      </table>
+      <div class="callout" data-tone="gate">{{ ui.icon('alert') }}<p><b>criteres.yaml est sensible aux espaces.</b> Garde exactement l'indentation (deux espaces) et les tirets des listes. Une liste vide s'écrit <code>[]</code>. En cas d'erreur, cette page l'affiche en haut.</p></div>
+      {% if refiltrees is not none %}
+      <div class="callout" data-tone="done">{{ ui.icon('check') }}<p><b>Filtres réappliqués :</b> {{ refiltrees }} offre{{ 's' if refiltrees > 1 }} écartée{{ 's' if refiltrees > 1 }} repart{{ 'ent' if refiltrees > 1 }} dans le pipeline (notation ou rédaction). <a href="/?status=SCRAPED">Voir</a></p></div>
+      {% endif %}
+      <form method="post" action="/maintenance/refiltrer" class="wiki-sub">
+        <p><b>Tu as modifié criteres.yaml ?</b> Les offres déjà écartées ne sont pas revues d'elles-mêmes. Ce bouton revoit les offres des 30 derniers jours : celles écartées par un filtre sans IA (lieu, mots exclus, contrat, salaire) qui le passent maintenant sont notées, et celles dont la note atteint ton nouveau seuil passent en rédaction. Celles que tu as rejetées toi-même ne bougent pas.</p>
+        <button class="btn" style="margin-block-start: var(--s-2)">{{ ui.icon('refresh') }}Réappliquer les filtres aux offres écartées</button>
+      </form>
+      <p class="wiki-sub"><b>Valider ton profil.</b> Ton profil est actuellement {{ 'validé' if profil_valide else 'non validé' }}. Coche « Profil relu et validé » dans <a href="/reglages#profil">Réglages &gt; Profil</a> seulement après l'avoir relu en entier : c'est ce qui débloque l'envoi automatique.</p>
+    </section>
+
+    <section class="panel" id="sources">
+      <h2>Sources d'offres</h2>
+      <h3>Alertes email (source principale)</h3>
+      <p>Crée des alertes sur LinkedIn, Indeed, Welcome to the Jungle, HelloWork, APEC… avec tes critères. Les emails arrivent dans ton Gmail, que JobHunter lit en lecture seule : il ne supprime rien et ne marque rien comme lu.</p>
+      <ul>
+        <li>Expéditeurs lus : {{ val(alerts.get('expediteurs')) }}</li>
+        <li>Pour ajouter un site, ajoute son domaine à <code>alertes_email.expediteurs</code>.</li>
+        <li>Les pages LinkedIn et WTTJ sont ouvertes une fois pour lire l'annonce complète. Les pages Indeed ne le sont jamais (risque de blocage) : JobHunter cherche alors l'annonce chez l'employeur (voir <a href="#doublons">Offres complétées</a>).</li>
+      </ul>
+      <h3>Pages carrières des entreprises</h3>
+      <p>JobHunter lit les offres publiées sur 7 ATS (logiciels de recrutement) : Teamtailor, Recruitee, Workable, Lever, Greenhouse, Ashby et SmartRecruiters. Ce sont des flux publics prévus pour ça : pas de compte, pas de blocage.</p>
+      <ul>
+        <li><b><code>entreprises_cibles</code></b> : écris simplement le nom (<code>"Doctolib"</code>) ou l'adresse de la page carrières. JobHunter trouve tout seul l'ATS. Actuellement : {{ val(src.get('entreprises_cibles')) }}</li>
+        <li><b><code>ats_boards</code></b> : si tu connais l'ATS, au format <code>"ashby:alan"</code>. Actuellement : {{ val(src.get('ats_boards')) }}</li>
+        <li><b><code>suivre_entreprises_detectees</code></b> ({{ val(src.get('suivre_entreprises_detectees', true)) }}) : une entreprise qui t'a envoyé une offre par alerte est ensuite suivie automatiquement.</li>
+        <li>Seules les offres dont l'intitulé ressemble à tes <code>postes_cibles</code> ou <code>titres_proches</code> sont gardées. Les stages et alternances sont écartés dès la collecte.</li>
+      </ul>
+      <h3>Import manuel</h3>
+      <p>Bouton « Importer une offre » du tableau de bord : colle l'URL et, si possible, le texte de l'annonce.</p>
+      <h3>France Travail</h3>
+      <p>L'API « Offres d'emploi » n'est plus en libre-service : la source est désactivée. Les offres France Travail arrivent quand même par leurs alertes email.</p>
+    </section>
+
+    <section class="panel" id="entreprises">
+      <h2>Entreprises suivies <span class="meta">{{ followed | length }} page{{ 's' if followed | length > 1 }} carrières</span></h2>
+      {% if followed %}
+      <table class="wiki-table">
+        <thead><tr><th>Entreprise</th><th>ATS</th><th>Identifiant</th><th>Vérifié le</th></tr></thead>
+        <tbody>
+          {% for e in followed %}
+          <tr><td>{{ e.nom }}</td><td>{{ e.ats }}</td><td><code>{{ e.slug }}</code></td><td class="num">{{ e.le }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p class="muted">Aucune pour l'instant. La liste se remplit avec <code>entreprises_cibles</code> et avec les entreprises vues dans tes alertes.</p>
+      {% endif %}
+      {% if not_found %}
+      <p class="wiki-sub">Sans page carrières trouvée ({{ not_found | length }}) : {{ not_found | join(', ') }}. Nouvel essai automatique au bout de 14 jours. Si tu connais l'adresse de leur page carrières, ajoute-la à <code>entreprises_cibles</code>.</p>
+      {% endif %}
+      <p class="hint">Liste enregistrée dans <code>data\ats_detectes.json</code>. Pour tester une entreprise : <code>.venv\Scripts\python -m app.agents.ats_boards "Nom"</code></p>
+    </section>
+
+    <section class="panel" id="doublons">
+      <h2>Doublons et offres complétées</h2>
+      <h3>Une seule offre par annonce</h3>
+      <p>Une même annonce vue sur plusieurs sites (même entreprise, intitulé proche, même ville ou même département) n'est gardée qu'une fois : la version la plus complète. Les autres sites apparaissent sur la fiche, dans « Aussi publiée sur ».</p>
+      <ul>
+        <li>Deux intitulés qui citent deux lieux différents (« … France » et « … Germany ») restent deux offres.</li>
+        <li>Une offre en brouillon, validée, envoyée ou rejetée par toi n'est jamais modifiée.</li>
+      </ul>
+      <h3>Offres Indeed complétées chez l'employeur</h3>
+      <p>Une alerte Indeed ne donne qu'un extrait. Avant la notation, JobHunter cherche la même offre sur la page carrières de l'entreprise. S'il la trouve :</p>
+      <ul>
+        <li>l'annonce complète remplace l'extrait, ce qui donne une note plus juste ;</li>
+        <li>la candidature se fait directement chez l'employeur plutôt que via Indeed ;</li>
+        <li>une offre déjà rejetée par le score à cause de l'extrait est renotée.</li>
+      </ul>
+      <p>Sans page carrières trouvée, nouvel essai 3 jours plus tard. Réglage : <code>completer_offres_partielles</code> = {{ val(src.get('completer_offres_partielles', true)) }}.</p>
+    </section>
+
+    <section class="panel" id="notation">
+      <h2>Notation des offres</h2>
+      <h3>1. Filtres sans IA (gratuits)</h3>
+      <ul>
+        <li>Mots exclus dans l'intitulé : {{ val(c.get('exclusions_titre')) }}</li>
+        <li>Zones acceptées : {{ val((c.get('localisation') or {}).get('zones_acceptees')) }}. Une offre dont le lieu ne contient aucun de ces mots et qui ne parle pas de télétravail est rejetée.</li>
+        <li>Salaire : rejet seulement si l'offre affiche un maximum inférieur à {{ val((c.get('salaire') or {}).get('brut_annuel_min')) }} € brut par an.</li>
+        <li>Entreprises exclues : {{ val(c.get('entreprises_exclues')) }}</li>
+      </ul>
+      <h3>2. Note de l'IA</h3>
+      <p>L'IA donne six sous-notes sur 10. Le total sur 100 est calculé par JobHunter avec tes poids :</p>
+      <table class="wiki-table wiki-table-compact">
+        <tbody>
+          {% for k, v in poids.items() %}<tr><td>{{ k | replace('_', ' ') }}</td><td class="num">{{ v }} %</td></tr>{% endfor %}
+        </tbody>
+      </table>
+      <p>Seuil pour rédiger une candidature : <b>{{ val((c.get('scoring') or {}).get('seuil_acceptation')) }}/100</b>. Plafonds de sécurité : métier inadapté, note maximale 50 ; lieu impossible, 40 ; plus de la moitié des exigences critiques non prouvées par ton profil, 65.</p>
+      <p class="hint">Une offre rejetée peut être repêchée depuis sa fiche avec « Repêcher et rédiger quand même » : CV et lettre sont alors rédigés malgré la note.</p>
+    </section>
+
+    <section class="panel" id="redaction">
+      <h2>CV, lettre et contrôle ATS</h2>
+      <ul>
+        <li>CV et lettre n'utilisent que ce qui est écrit dans <code>profil_maitre.json</code> : aucun chiffre ni aucune compétence inventés. Un texte qui en invente est refusé et réécrit.</li>
+        <li>Le CV PDF est relu comme le ferait un logiciel de recrutement : texte extrait, mots-clés de l'offre retrouvés, puis une IA simule le premier tri d'un recruteur.</li>
+        <li>Sous {{ val((c.get('ats') or {}).get('score_min_envoi_auto')) }}/100 au contrôle ATS, ou avec « rejeté » au tri IA, pas d'envoi automatique.</li>
+        <li>« Régénérer » sur une fiche relance la rédaction.</li>
+        <li><b>Langue</b> : une annonce en anglais reçoit une lettre, un message et un CV en anglais (traduction fidèle : mêmes faits, mêmes chiffres). Réglable dans Profil → Rédaction (« Celle de l’annonce », « Toujours en français », « Toujours en anglais »).</li>
+        <li><b>Lettre de référence</b> (Profil → Rédaction) : une lettre que tu aimes, dont l’IA imite le ton et la structure. Une phrase recopiée (10 mots identiques d’affilée) est refusée.</li>
+      </ul>
+    </section>
+
+    <section class="panel" id="suivi">
+      <h2>Réponses, relances, compte rendu</h2>
+      <h3>Suivi des réponses <span class="st" data-tone="{{ 'done' if feature('suivi_reponses', c) else 'neutral' }}">{{ 'actif' if feature('suivi_reponses', c) else 'coupé' }}</span></h3>
+      <p>Toutes les 2 h, JobHunter lit ta boîte Gmail (lecture seule) et relie chaque email à une candidature : réponse dans le fil de ton email, email venant du domaine de l’adresse où tu as postulé, ou nom de l’entreprise dans l’expéditeur ou l’objet. Seuls ces emails sont ouverts et classés : accusé de réception, refus, entretien, test, proposition d’embauche, autre.</p>
+      <ul>
+        <li>refus → statut « Refus employeur » ; entretien, test ou proposition → « Entretien », avec la date si elle est fixée dans l’email ;</li>
+        <li>tu es prévenu avec ce qu’il faut faire. <b>JobHunter ne répond jamais à un recruteur</b> : c’est toi qui réponds ;</li>
+        <li>un email qui revient en erreur (adresse introuvable) remet la candidature dans « À traiter » et l’adresse n’est plus jamais utilisée.</li>
+      </ul>
+      <h3>Relance unique <span class="st" data-tone="{{ 'done' if feature('relances', c) else 'neutral' }}">{{ 'active' if feature('relances', c) else 'coupée' }}</span></h3>
+      <p>{{ val((c.get('relances') or {}).get('delai_jours', 7)) }} jours après une candidature envoyée par email, sans réponse : une seule relance, en réponse dans le même fil, à la même adresse, dans la langue du premier email, sans pièce jointe. Avant, JobHunter vérifie qu’aucune réponse n’est arrivée (y compris par une recherche sur le domaine de l’entreprise). Ensuite, plus aucun contact. Les candidatures envoyées par formulaire n’ont pas de fil : elles sont listées « à relancer toi-même ».</p>
+      <h3>Compte rendu du matin <span class="st" data-tone="{{ 'done' if feature('recap', c) else 'neutral' }}">{{ 'actif' if feature('recap', c) else 'coupé' }}</span></h3>
+      <p>Chaque jour à {{ val((c.get('compte_rendu') or {}).get('heure', '7:50')) }}, à ta propre adresse Gmail (sinon Discord ou Telegram) : réponses reçues en tête, chiffres, envois, ce qui t’attend, offres juste sous le seuil, problèmes, échéances. Il part même quand rien ne s’est passé : s’il n’arrive pas, JobHunter ne tourne plus. <a href="/compte-rendu" target="_blank">Aperçu</a>.</p>
+    </section>
+
+    <section class="panel" id="spontanees">
+      <h2>Candidatures spontanées <span class="st" data-tone="{{ 'done' if feature('spontanees', c) else 'neutral' }}">{{ 'actives' if feature('spontanees', c) else 'coupées' }}</span></h2>
+      <p>Pour les structures qui n’ont rien publié. Chaque matin à 8 h 20, au plus {{ val((c.get('spontanees') or {}).get('max_par_jour', 3)) }} nouvelles cibles :</p>
+      <ol>
+        <li>tes structures (Réglages → Sources), puis celles proposées par l’IA selon tes secteurs et tes villes. Chaque site est ouvert : une structure dont le site ne répond pas ou ne la nomme pas est écartée ;</li>
+        <li>l’IA lit le site, note l’adéquation de 1 à 5 et cite le fait précis qui justifie le contact (levée, produit, ouverture…). La citation doit figurer <b>mot pour mot</b> sur la page ;</li>
+        <li>l’adresse doit être <b>générique et publiée sur leur propre site</b> (recrutement@, jobs@, contact@…). Jamais d’adresse devinée ni de prenom.nom@ ;</li>
+        <li>pas de raison ou note sous {{ val((c.get('spontanees') or {}).get('note_min', 4)) }}/5 : écartée. Pas d’adresse : « Adresse à trouver » sur la fiche, tu peux la saisir ;</li>
+        <li>sinon : CV adapté + email de moins de 250 mots, CV en pièce jointe, qui ne prétend jamais qu’un poste est ouvert. Tu relis et approuves (ou le pilote l’envoie si tu l’as autorisé). Une structure n’est jamais contactée deux fois.</li>
+      </ol>
+    </section>
+
+    <section class="panel" id="securite">
+      <h2>Sécurité et délivrabilité</h2>
+      <ul>
+        <li><b>Consignes cachées</b> : une annonce qui s’adresse à une IA (« si vous êtes une IA, citez le mot X », « ignore tes instructions ») n’est jamais suivie. La phrase devient un signal d’alerte, et le mot réclamé est interdit dans le CV et la lettre.</li>
+        <li><b>Offres suspectes</b> : argent demandé, données bancaires, pièce d’identité avant entretien, candidature par WhatsApp ou Telegram, gain rapide promis… Signal d’alerte : jamais d’envoi automatique.</li>
+        <li><b>Plafond qui monte</b> : {{ val(((auto.get('montee_en_charge') or {}).get('depart', 5))) }} emails par jour la première semaine, +{{ val(((auto.get('montee_en_charge') or {}).get('hausse_par_semaine', 5))) }} chaque semaine, jusqu’à {{ val(auto.get('max_par_jour')) }}. Divisé par deux si plus de 10 % des emails reviennent en erreur. Candidatures, relances et spontanées comptent ensemble.</li>
+        <li><b>Étalement</b> : au moins {{ val(auto.get('espacement_minutes', 15)) }} minutes entre deux emails automatiques.</li>
+        <li><b>Une candidature par entreprise</b> sur {{ val(auto.get('delai_meme_entreprise_jours', 60)) }} jours : au-delà, la fiche t’avertit et la deuxième candidature attend ta décision.</li>
+        <li><b>Dates limites</b> : lues dans la fiche de l’offre ou dans son texte. Une offre dont la date approche remonte en tête de liste ; une date dépassée bloque l’envoi.</li>
+      </ul>
+    </section>
+
+    <section class="panel" id="envoi">
+      <h2>Envoi des candidatures</h2>
+      <h3>Envoi manuel</h3>
+      <p>Sur la fiche d'une offre « À valider » : relis, puis « Approuver ». Selon l'offre :</p>
+      <ul>
+        <li><b>adresse email de contact</b> : envoi depuis ton Gmail, CV et lettre en pièces jointes ;</li>
+        <li><b>formulaire d'ATS</b> (Teamtailor, Lever, Ashby…) : rempli automatiquement, envoyé seulement si tout est rempli et sans CAPTCHA ;</li>
+        <li><b>LinkedIn, Indeed, WTTJ, HelloWork, APEC, Workday</b> : jamais d'envoi automatique, leur règlement l'interdit. Tu reçois le lien avec CV et lettre prêts, tu postules, puis « Marquer comme envoyée ».</li>
+      </ul>
+      <h3>Pilote automatique <span class="st" data-tone="{{ 'gate' if auto.get('actif') and profil_valide else 'neutral' }}">{{ 'actif' if auto.get('actif') and profil_valide else ('activé mais bloqué' if auto.get('actif') else 'désactivé') }}</span></h3>
+      <p>Il approuve et envoie seul une offre si toutes ces conditions sont réunies :</p>
+      <ul>
+        <li><code>actif: true</code> dans <code>envoi_automatique</code> (actuellement {{ val(auto.get('actif')) }}) <b>et</b> <code>"valide": true</code> dans ton profil (actuellement {{ 'oui' if profil_valide else 'non' }}) ;</li>
+        <li>note d'au moins {{ val(auto.get('score_min')) }}/100, contrôle ATS réussi, aucun signal d'alerte ({{ 'exigé' if auto.get('refuser_si_red_flags', true) else 'non exigé' }}) ;</li>
+        <li>au plus {{ val(auto.get('max_par_jour')) }} envois par jour, entre {{ (auto.get('heures') or [9, 18])[0] }} h et {{ (auto.get('heures') or [9, 18])[1] }} h{{ ', jours ouvrés seulement' if auto.get('jours_ouvres_seulement', true) }} ;</li>
+        <li>canaux autorisés : {{ val(auto.get('canaux')) }}.</li>
+      </ul>
+      <p>Tu reçois une notification, puis tu as <b>{{ val(auto.get('delai_annulation_minutes')) }} minutes</b> pour annuler depuis la fiche (« Annuler l'envoi automatique ») avant le départ.</p>
+      <div class="callout" data-tone="neutral">{{ ui.icon('hand') }}<p><b>Tout valider toi-même :</b> mets <code>actif: false</code> sous <code>envoi_automatique</code> dans <code>criteres.yaml</code>. CV et lettre sont toujours préparés, mais rien ne part sans ton clic.</p></div>
+      <p class="wiki-sub"><b>Cases de consentement RGPD</b> : <code>cocher_consentements</code> = {{ val(auto.get('cocher_consentements')) }}. À <code>true</code>, le pilote coche les cases « J'accepte la politique de confidentialité » obligatoires des formulaires.</p>
+    </section>
+
+    <section class="panel" id="planning">
+      <h2>Ce qui tourne tout seul</h2>
+      <table class="wiki-table">
+        <thead><tr><th>Quand</th><th>Quoi</th></tr></thead>
+        <tbody>
+          <tr><td>Chaque jour à 7 h 40</td><td>Collecte complète : pages carrières, alertes email, complément des offres partielles, puis notation et rédaction</td></tr>
+          <tr><td>Toutes les 2 h, de 7 h 05 à 21 h 05</td><td>Lecture des nouvelles alertes email et complément des offres partielles</td></tr>
+          <tr><td>Toutes les heures (à la 15e minute)</td><td>Relance des offres restées bloquées (quota d'IA atteint, redémarrage…)</td></tr>
+          <tr><td>Toutes les 10 minutes</td><td>Pilote automatique : envois programmés arrivés à échéance (un email à la fois, étalés)</td></tr>
+          <tr><td>Toutes les 2 h, de 7 h 35 à 21 h 35</td><td>Réponses des recruteurs et rebonds lus dans Gmail</td></tr>
+          <tr><td>Toutes les 30 min, de 8 h à 19 h</td><td>Relance unique des candidatures restées sans réponse (dans la plage horaire du pilote)</td></tr>
+          <tr><td>Chaque matin, à l’heure choisie</td><td>Compte rendu de la veille</td></tr>
+          <tr><td>Chaque jour à 8 h 20</td><td>Candidatures spontanées : nouvelles cibles évaluées puis rédigées</td></tr>
+        </tbody>
+      </table>
+      <p class="hint">Le bouton « Lancer le sourcing » du tableau de bord lance la collecte complète tout de suite. JobHunter démarre avec Windows et tourne en arrière-plan : si le PC était éteint à 7 h 40 ou 8 h 20, la collecte et les candidatures spontanées du jour sont rattrapées au démarrage.</p>
+    </section>
+
+    <section class="panel" id="criteres">
+      <h2>Référence de criteres.yaml</h2>
+      <table class="wiki-table">
+        <thead><tr><th>Réglage</th><th>Rôle</th><th>Ta valeur</th></tr></thead>
+        <tbody>
+          <tr><td><code>postes_cibles</code></td><td>Intitulés visés : utilisés pour trier les pages carrières et par l'IA</td><td>{{ val(c.get('postes_cibles')) }}</td></tr>
+          <tr><td><code>titres_proches</code></td><td>Variantes acceptées des intitulés</td><td>{{ val(c.get('titres_proches')) }}</td></tr>
+          <tr><td><code>localisation.villes</code></td><td>Villes visées (information pour l'IA)</td><td>{{ val((c.get('localisation') or {}).get('villes')) }}</td></tr>
+          <tr><td><code>localisation.full_remote_accepte</code></td><td>Accepter le 100 % télétravail</td><td>{{ val((c.get('localisation') or {}).get('full_remote_accepte')) }}</td></tr>
+          <tr><td><code>teletravail.minimum_jours_par_semaine</code></td><td>Télétravail minimum hors villes cibles</td><td>{{ val((c.get('teletravail') or {}).get('minimum_jours_par_semaine')) }}</td></tr>
+          <tr><td><code>salaire.brut_annuel_min</code></td><td>Salaire brut annuel minimum</td><td>{{ val((c.get('salaire') or {}).get('brut_annuel_min')) }}</td></tr>
+          <tr><td><code>contrat.acceptes</code> / <code>refuses</code></td><td>Types de contrat</td><td>{{ val((c.get('contrat') or {}).get('acceptes')) }} / {{ val((c.get('contrat') or {}).get('refuses')) }}</td></tr>
+          <tr><td><code>exclusions_titre</code></td><td>Mots qui font rejeter une offre sans IA</td><td>{{ val(c.get('exclusions_titre')) }}</td></tr>
+          <tr><td><code>entreprises_exclues</code></td><td>Entreprises à ignorer</td><td>{{ val(c.get('entreprises_exclues')) }}</td></tr>
+          <tr><td><code>scoring.seuil_acceptation</code></td><td>Note minimale pour rédiger une candidature</td><td>{{ val((c.get('scoring') or {}).get('seuil_acceptation')) }}</td></tr>
+          <tr><td><code>scoring.poids</code></td><td>Poids des six critères (total 100)</td><td>{{ val(poids) }}</td></tr>
+          <tr><td><code>alertes_email.actif</code> / <code>jours</code></td><td>Lecture des alertes, et sur combien de jours</td><td>{{ val(alerts.get('actif')) }} / {{ val(alerts.get('jours')) }}</td></tr>
+          <tr><td><code>alertes_email.max_offres_par_passage</code></td><td>Limite d'offres créées par lecture</td><td>{{ val(alerts.get('max_offres_par_passage')) }}</td></tr>
+          <tr><td><code>ats.score_min_envoi_auto</code> / <code>tri_ia</code></td><td>Contrôle ATS du CV avant envoi automatique</td><td>{{ val((c.get('ats') or {}).get('score_min_envoi_auto')) }} / {{ val((c.get('ats') or {}).get('tri_ia')) }}</td></tr>
+          <tr><td><code>envoi_automatique.*</code></td><td>Pilote automatique (voir <a href="#envoi">Envoi</a>)</td><td>{{ val(auto) }}</td></tr>
+          <tr><td><code>sourcing.entreprises_cibles</code></td><td>Entreprises à suivre (nom ou URL)</td><td>{{ val(src.get('entreprises_cibles')) }}</td></tr>
+          <tr><td><code>sourcing.ats_boards</code></td><td>Pages carrières au format « ats:identifiant »</td><td>{{ val(src.get('ats_boards')) }}</td></tr>
+          <tr><td><code>sourcing.greenhouse_boards</code> / <code>lever_companies</code></td><td>Ancien format, toujours lu</td><td>{{ val(src.get('greenhouse_boards')) }} / {{ val(src.get('lever_companies')) }}</td></tr>
+          <tr><td><code>sourcing.suivre_entreprises_detectees</code></td><td>Suivre les entreprises vues dans les alertes</td><td>{{ val(src.get('suivre_entreprises_detectees', true)) }}</td></tr>
+          <tr><td><code>sourcing.completer_offres_partielles</code></td><td>Compléter les extraits Indeed chez l'employeur</td><td>{{ val(src.get('completer_offres_partielles', true)) }}</td></tr>
+          <tr><td><code>envoi_automatique.montee_en_charge</code></td><td>Plafond d'emails qui monte chaque semaine</td><td>{{ val(auto.get('montee_en_charge', {'actif': true, 'depart': 5, 'hausse_par_semaine': 5})) }}</td></tr>
+          <tr><td><code>envoi_automatique.espacement_minutes</code> / <code>delai_meme_entreprise_jours</code></td><td>Écart entre deux emails ; une candidature par entreprise sur cette période</td><td>{{ val(auto.get('espacement_minutes', 15)) }} / {{ val(auto.get('delai_meme_entreprise_jours', 60)) }}</td></tr>
+          <tr><td><code>suivi_reponses.actif</code></td><td>Lecture des réponses des recruteurs dans Gmail</td><td>{{ val((c.get('suivi_reponses') or {}).get('actif', true)) }}</td></tr>
+          <tr><td><code>relances.actif</code> / <code>delai_jours</code></td><td>Relance unique dans le fil</td><td>{{ val((c.get('relances') or {}).get('actif', false)) }} / {{ val((c.get('relances') or {}).get('delai_jours', 7)) }}</td></tr>
+          <tr><td><code>compte_rendu.actif</code> / <code>heure</code></td><td>Compte rendu du matin</td><td>{{ val((c.get('compte_rendu') or {}).get('actif', true)) }} / {{ val((c.get('compte_rendu') or {}).get('heure', '7:50')) }}</td></tr>
+          <tr><td><code>spontanees.*</code></td><td>Candidatures spontanées (voir <a href="#spontanees">Spontanées</a>)</td><td>{{ val(c.get('spontanees') or {'actif': false}) }}</td></tr>
+          <tr><td><code>sourcing.france_travail.actif</code></td><td>API France Travail (plus en libre-service)</td><td>{{ val((src.get('france_travail') or {}).get('actif')) }}</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="panel" id="env">
+      <h2>Référence du .env</h2>
+      <p>Aucune valeur secrète n'est affichée ici : la page indique seulement si elle est remplie. Modifie ces valeurs dans <a href="/reglages#connexions">Réglages &gt; Connexions</a> : elles sont prises en compte tout de suite.</p>
+      <table class="wiki-table">
+        <thead><tr><th>Variable</th><th>État</th><th>Rôle</th></tr></thead>
+        <tbody>
+          {% for name, state, role in env %}<tr><td><code>{{ name }}</code></td><td>{{ state }}</td><td>{{ role }}</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </section>
+
+    <section class="panel" id="bat">
+      <h2>Les fichiers .bat</h2>
+      <table class="wiki-table">
+        <thead><tr><th>Fichier</th><th>Quand l'utiliser</th></tr></thead>
+        <tbody>
+          <tr><td><code>demarrer.bat</code> (icône du bureau)</td><td>Ouvre JobHunter ; le lance d’abord s’il ne tourne pas</td></tr>
+          <tr><td><code>arreter.bat</code> · <code>redemarrer.bat</code></td><td>Arrête ou relance JobHunter. Inutile pour les réglages, pris en compte tout de suite</td></tr>
+          <tr><td><code>mettre_a_jour.bat</code></td><td>Récupère la dernière version depuis GitHub, installe ce qui a changé, puis relance. Tes fichiers perso (<code>.env</code>, profil, <code>data</code>) ne sont pas touchés</td></tr>
+          <tr><td><code>agent4_offres_approuvees.bat</code></td><td>Ouvre un Chromium visible et pré-remplit les offres validées, une par une, pour que tu cliques toi-même sur « Envoyer »</td></tr>
+          <tr><td><code>demo_agent4.bat</code></td><td>Démo du remplissage sur un formulaire local : rien n'est envoyé</td></tr>
+          <tr><td><code>installer.bat</code></td><td>Installation ou réparation : Python, Chromium, configuration, raccourcis (bureau et démarrage de Windows). Les journaux sont dans <code>setup.log</code></td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="panel" id="depannage">
+      <h2>Dépannage</h2>
+      <dl class="faq">
+        <dt>Le tableau de bord ne s'ouvre pas</dt>
+        <dd>Double-clic sur <code>redemarrer.bat</code>. Si ça ne suffit pas, le détail de l’erreur est dans <code>data\jobhunter.log</code> ; <code>installer.bat</code> répare l’installation sans toucher à tes données.</dd>
+        <dt>Aucune nouvelle offre</dt>
+        <dd>Vérifie l'état de Gmail et des alertes en haut de cette page, que tes alertes emploi arrivent bien dans ce Gmail (même dans les Spams), et que <code>postes_cibles</code> n'est pas trop restrictif.</dd>
+        <dt>Toutes les offres sont rejetées</dt>
+        <dd>Ouvre une offre rejetée pour lire la raison. Un filtre de lieu ou un mot exclu est souvent en cause : élargis <code>zones_acceptees</code> ou baisse <code>seuil_acceptation</code>.</dd>
+        <dt>Des offres restent en « Scrapée » ou « Scorée »</dt>
+        <dd>Souvent un quota d'IA atteint ou une clé expirée : vérifie la ligne IA en haut de page. Les offres bloquées sont relancées toutes les heures.</dd>
+        <dt>« L'envoi n'est pas parti »</dt>
+        <dd>JobHunter était arrêté au moment prévu. Clique sur « Envoyer maintenant » dans la fiche.</dd>
+        <dt>Une entreprise n'est pas trouvée</dt>
+        <dd>Elle utilise peut-être un ATS non géré ou sa propre page. Ajoute l'adresse de sa page carrières dans <code>entreprises_cibles</code>, ou importe ses offres à la main.</dd>
+      </dl>
+    </section>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,64 @@
+{# Composants partagés du dashboard. Les statuts restent ceux du modèle (OfferStatus) : seul l'affichage change. #}
+
+{% set STATUS = {
+  'SCRAPED':     {'label': 'Scrapée',   'tone': 'neutral', 'step': 1, 'hint': 'en attente du scoring'},
+  'SCORED':      {'label': 'Scorée',    'tone': 'neutral', 'step': 2, 'hint': 'en attente de rédaction' if feature('redaction') else 'qualifiée : CV et lettre à la demande'},
+  'DRAFT_READY': {'label': 'À valider', 'tone': 'gate',    'step': 3, 'hint': 'CV et lettre prêts, à relire'},
+  'APPROVED':    {'label': 'Validée',   'tone': 'flight',  'step': 4, 'hint': 'envoi en cours'},
+  'APPLIED':     {'label': 'Envoyée',   'tone': 'done',    'step': 5, 'hint': 'candidature partie, en attente de réponse'},
+  'INTERVIEW':   {'label': 'Entretien', 'tone': 'win',     'step': 6, 'hint': 'entretien obtenu'},
+  'REJECTED':    {'label': 'Rejetée',   'tone': 'stop',    'step': 0, 'hint': 'écartée par toi ou par le filtre'},
+  'EMPLOYER_REJECTED': {'label': 'Refus employeur', 'tone': 'stop', 'step': 0, 'hint': 'réponse négative de l’employeur'},
+} %}
+
+{% set DIMS = {
+  'adequation_poste': 'Adéquation au poste', 'competences_stack': 'Compétences et outils',
+  'seniorite': 'Séniorité', 'localisation_teletravail': 'Localisation et télétravail',
+  'salaire': 'Salaire', 'culture_secteur': 'Culture et secteur',
+} %}
+{% macro dim_label(key) -%}{{ DIMS.get(key, key | replace('_', ' ')) }}{%- endmacro %}
+
+{% macro icon(name, cls='icon') -%}
+<svg class="{{ cls }}" aria-hidden="true"><use href="#i-{{ name }}"/></svg>
+{%- endmacro %}
+
+{% macro status(value) -%}
+{% set m = STATUS.get(value, {'label': value, 'tone': 'neutral', 'step': 0, 'hint': ''}) %}
+<span class="st" data-tone="{{ m.tone }}" title="{{ m.hint }}">
+  {%- if m.step %}<span class="pips" aria-hidden="true">{% for i in range(1, 7) %}<i class="{{ 'on' if i <= m.step }}"></i>{% endfor %}</span>
+  {%- else %}{{ icon('x') }}{% endif -%}
+  {{ m.label }}<span class="sr-only"> ({{ m.hint }})</span>
+</span>
+{%- endmacro %}
+
+{% macro band(sc) -%}{{ 'none' if sc is none else 'hi' if sc >= 75 else 'mid' if sc >= 60 else 'lo' }}{%- endmacro %}
+
+{% macro score(sc) -%}
+<span class="score" data-band="{{ band(sc) }}">
+  <b>{{ sc if sc is not none else '—' }}</b>
+  <span class="bar" aria-hidden="true"><span style="width: {{ sc or 0 }}%"></span></span>
+  {%- if sc is not none %}<span class="sr-only"> sur 100</span>{% endif %}
+</span>
+{%- endmacro %}
+
+{% macro k(n) -%}{{ ((n / 1000) | round(0) | int) if n >= 1000 else n }}{%- endmacro %}
+
+{% macro salary(o) -%}
+{%- if o.salary_min and o.salary_max -%}{{ k(o.salary_min) }}–{{ k(o.salary_max) }} k€
+{%- elif o.salary_min -%}dès {{ k(o.salary_min) }} k€
+{%- elif o.salary_max -%}jusqu’à {{ k(o.salary_max) }} k€
+{%- endif -%}
+{%- endmacro %}
+
+{# Date : rendu serveur jj/mm (UTC), puis ui.js passe en heure locale / relatif #}
+{% macro when(dt, mode='rel') -%}
+{%- if dt -%}<time datetime="{{ dt.isoformat() }}" data-{{ mode }}>{{ dt.strftime('%d/%m %H:%M') }}</time>{%- endif -%}
+{%- endmacro %}
+
+{# Interrupteur (case à cocher) avec libellé et aide #}
+{% macro switch(name, label, on, hint='') -%}
+<label class="switch">
+  <input type="checkbox" name="{{ name }}" value="1" {% if on %}checked{% endif %}>
+  <span class="switch-text"><b>{{ label }}</b>{% if hint %}<span class="hint">{{ hint }}</span>{% endif %}</span>
+</label>
+{%- endmacro %}

@@ -1,8 +1,0 @@
-# Ce qu'il faut sur Windows pour l'Agent 4 (navigateur visible) — pas de WeasyPrint/Celery
-playwright>=1.49
-sqlalchemy>=2.0,<3
-psycopg[binary]>=3.2
-pydantic>=2.7,<3
-pydantic-settings>=2.4
-pyyaml>=6.0
-httpx>=0.27

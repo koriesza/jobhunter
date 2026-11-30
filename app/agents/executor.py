@@ -1,6 +1,6 @@
 """Agent 4 — Exécuteur : pré-remplit le formulaire, puis S'ARRÊTE avant l'envoi.
 
-À lancer sur Windows (navigateur visible), pas dans Docker :
+À lancer sur Windows, avec un navigateur visible :
     python -m app.agents.executor --offer-id 12              # décision via dashboard (1 clic) ou clic direct dans la page
     python -m app.agents.executor --offer-id 12 --mode terminal
     python -m app.agents.executor --next                     # toutes les offres APPROVED, une par une
@@ -67,11 +67,16 @@ class FillReport:
     consents_checked: list[str] = field(default_factory=list)
     blocked: list[str] = field(default_factory=list)            # mode auto : raisons de non-envoi
     confirmed: Optional[bool] = None                            # mode auto : page de confirmation détectée
+    answered: dict[str, str] = field(default_factory=dict)      # questions personnalisées remplies (Répondeur)
+    to_review: list[str] = field(default_factory=list)          # réponses rédigées ou incertaines : à relire
+    questions: list[dict] = field(default_factory=list)         # détail question par question
+    remembered: int = 0                                         # réponses ajoutées à reponses_validees.json
 
     def as_dict(self) -> dict:
         return {"filled": self.filled, "uploaded": self.uploaded, "left_for_you": self.left_for_you,
                 "submit_found": self.submit_found, "consents_checked": self.consents_checked,
-                "blocked": self.blocked, "confirmed": self.confirmed}
+                "blocked": self.blocked, "confirmed": self.confirmed, "answered": self.answered,
+                "to_review": self.to_review, "questions": self.questions, "remembered": self.remembered}
 
 
 # ───────────────────────── Reconnaissance des champs ─────────────────────────
@@ -86,11 +91,14 @@ TEXT_PATTERNS: list[tuple[str, str]] = [
     ("last_name", r"(^|[^a-z])nom( de famille)?([^a-z]|$)(?!.*complet)|last.?name|family.?name|surname|\blname\b"),
     ("full_name", r"nom complet|full.?name|^name$|^nom$|votre nom|\bname\b"),
     ("current_company", r"entreprise actuelle|current (company|employer)|\borg\b|soci[eé]t[eé] actuelle"),
-    ("city", r"\bville\b|\bcity\b|localisation|location|lieu de r[eé]sidence"),
+    ("city", r"\bville\b|\bcity\b|\blocalisation\b|\blocation\b|lieu de r[eé]sidence"),   # pas « relocation »
 ]
 TEXTAREA_PATTERNS: list[tuple[str, str]] = [
     ("message", r"motivation|cover|lettre|message|pourquoi|why|additional|compl[eé]mentaire|comments?|pr[eé]sentez"),
 ]
+# Question précise (« Pourquoi Alan ? ») : confiée au Répondeur s'il est actif, plutôt que d'y coller le message générique
+SPECIFIC_QUESTION_RE = re.compile(r"pourquoi|why|motivations? (pour|a)|what leads|qu.est-ce qui|tell us|parlez-nous|decri|describe")
+GENERIC_MESSAGE_RE = re.compile(r"cover|lettre|additional|complementaire|comments?|^message|votre message")
 FILE_PATTERNS: list[tuple[str, str]] = [
     ("letter_path", r"lettre|cover"),
     ("cv_path", r"\bcv\b|resume|r[eé]sum[eé]|curriculum|cv_|_cv"),
@@ -141,6 +149,7 @@ class GenericAdapter:
     """Remplissage par heuristique (labels, name, id, placeholder). Marche sur la plupart des formulaires simples."""
     name = "generic"
     explicit: dict[str, str] = {}   # sélecteur CSS -> clé de donnée, prioritaire sur l'heuristique
+    defer_questions = False         # True quand le Répondeur passe derrière (questions précises laissées pour lui)
 
     def open_form(self, page: Page) -> None:
         pass
@@ -172,6 +181,9 @@ class GenericAdapter:
                 key = _match(desc, FILE_PATTERNS)
             elif info["tag"] == "textarea":
                 key = _match(desc, TEXTAREA_PATTERNS)
+                lab = _norm(info["label"] or desc)
+                if key and self.defer_questions and SPECIFIC_QUESTION_RE.search(lab) and not GENERIC_MESSAGE_RE.search(lab):
+                    continue
             else:
                 key = _match(desc, TEXT_PATTERNS)
 
@@ -203,6 +215,10 @@ class GenericAdapter:
                 return loc.first
         return None
 
+    def problems(self, page: Page, btn: Optional[Locator]) -> list[str]:
+        """Champs obligatoires encore vides (liste vide = prêt à partir)."""
+        return btn.evaluate(FORM_PROBLEMS_JS) if btn else ["bouton d'envoi introuvable"]
+
 
 class LeverAdapter(GenericAdapter):
     name = "lever"
@@ -232,12 +248,65 @@ class GreenhouseAdapter(GenericAdapter):
             page.wait_for_timeout(800)
 
 
+ASHBY_PROBLEMS_JS = """() => [...document.querySelectorAll(
+    '.ashby-application-form-field-entry, fieldset[class*="ashby-application-form-input"]')].filter(e => {
+  const t = e.querySelector('.ashby-application-form-question-title');
+  if (!t || !/_required_/.test(t.className)) return false;
+  const fields = [...e.querySelectorAll('input, textarea, select')]
+    .filter(f => !['hidden', 'radio', 'checkbox', 'file', 'submit', 'button'].includes((f.type || '').toLowerCase()));
+  if (fields.length) return !fields.some(f => (f.value || '').trim());
+  const btns = e.querySelectorAll('button[aria-pressed]');
+  if (btns.length) return ![...btns].some(b => b.getAttribute('aria-pressed') === 'true');
+  const files = [...e.querySelectorAll('input[type=file]')];
+  if (files.length) return !files.some(f => f.files && f.files.length) && !e.querySelector('[class*="filename"], [class*="fileName"], [class*="uploaded"]');
+  const opts = [...e.querySelectorAll('input[type=radio], input[type=checkbox]')];
+  return opts.length > 0 && !opts.some(o => o.checked);
+}).map(e => (e.querySelector('.ashby-application-form-question-title').innerText || '').trim().slice(0, 80))"""
+
+
+class AshbyAdapter(GenericAdapter):
+    """jobs.ashbyhq.com (Alan, Qonto, Pennylane, Doctolib, Lemlist…).
+
+    Particularités : pas de balise <form> (la validation du navigateur ne voit rien), boutons Oui/Non
+    à la place de cases, tous les boutons sont de type submit (« Upload file » serait pris pour l'envoi),
+    et un encart « Autofill from resume » qui réécrit les champs si on y dépose le CV."""
+    name = "ashby"
+    explicit = {"#_systemfield_name": "full_name", "#_systemfield_email": "email", "#_systemfield_resume": "cv_path"}
+
+    def open_form(self, page: Page) -> None:
+        base = page.url.split("?")[0].split("#")[0].rstrip("/")
+        if "ashbyhq.com" in base and not base.endswith("/application"):
+            page.goto(base + "/application", wait_until="domcontentloaded")
+        try:
+            page.wait_for_selector(".ashby-application-form-field-entry", timeout=15000)
+        except Exception:  # noqa: BLE001 — offre fermée ou page différente : le rapport le dira
+            log.warning("Formulaire Ashby introuvable sur %s", page.url)
+        page.evaluate("() => document.querySelectorAll('.ashby-application-form-autofill-pane input')"
+                      ".forEach(e => e.dataset.jh = '1')")
+
+    def fill(self, page: Page, data: ApplicantData) -> FillReport:
+        report = super().fill(page, data)
+        for label in page.evaluate(ASHBY_PROBLEMS_JS):
+            if not any(e.startswith(label) for e in report.left_for_you):
+                report.left_for_you.append(label)
+        return report
+
+    def submit_button(self, page: Page) -> Optional[Locator]:
+        loc = page.locator("button.ashby-application-form-submit-button")
+        return loc.first if loc.count() else None
+
+    def problems(self, page: Page, btn: Optional[Locator]) -> list[str]:
+        return page.evaluate(ASHBY_PROBLEMS_JS) if btn else ["bouton d'envoi introuvable"]
+
+
 def pick_adapter(url: str, ats_type: Optional[str] = None) -> GenericAdapter:
     u = url.lower()
     if ats_type == "lever" or "lever.co" in u:
         return LeverAdapter()
     if ats_type == "greenhouse" or "greenhouse.io" in u:
         return GreenhouseAdapter()
+    if ats_type == "ashby" or "ashbyhq.com" in u:
+        return AshbyAdapter()
     # Workday / WTTJ : comptes candidats et étapes multiples -> heuristique + finition manuelle
     return GenericAdapter()
 
@@ -257,12 +326,13 @@ BANNER_JS = """([msg]) => {
 
 WATCH_SUBMIT_JS = """() => {
   if (window.__jhWatching) return; window.__jhWatching = true;
-  document.addEventListener('submit', () => window.__jhSubmitted('submit'), true);
+  const values = () => { try { return window.__jhRead ? window.__jhRead() : null; } catch (e) { return null; } };
+  document.addEventListener('submit', () => window.__jhSubmitted('submit', values()), true);
   document.addEventListener('click', e => {
     const t = e.target.closest('button, input[type=submit]');
     if (!t || t.dataset.jobhunterSubmit !== '1') return;
     const f = t.form || t.closest('form');
-    if (!f || f.checkValidity()) window.__jhSubmitted('click');   // un clic bloqué par la validation ne compte pas
+    if (!f || f.checkValidity()) window.__jhSubmitted('click', values());   // un clic bloqué par la validation ne compte pas
   }, true);
 }"""
 
@@ -285,8 +355,9 @@ CONSENTS_JS = """btn => {
   return done;
 }"""
 
-CONFIRM_RE = re.compile(r"merci|thank you|candidature (a bien été |a été )?(envoy|reçu|transmis)|"
-                        r"application (has been )?(received|submitted|sent)|we.ve received", re.I)
+CONFIRM_RE = re.compile(r"merci|thank you|thanks for applying|candidature (a bien été |a été )?(envoy|reçu|transmis)|"
+                        r"application (has been |was )?(successfully )?(received|submitted|sent)|"
+                        r"submitted successfully|we.ve received", re.I)
 
 FORM_PROBLEMS_JS = """btn => {
   const f = btn.form || btn.closest('form');
@@ -312,6 +383,7 @@ def fill_and_wait(
     screenshot_dir: Optional[Path] = None,
     user_data_dir: Optional[Path] = None,
     check_consents: bool = False,
+    answerer=None,                               # app.agents.answerer.Answerer : questions personnalisées
 ) -> tuple[str, FillReport, Optional[Path]]:
     """Retourne (issue, rapport, capture) ; issue ∈ {"submitted", "cancelled", "timeout", "blocked"}.
 
@@ -320,7 +392,13 @@ def fill_and_wait(
     screenshot_dir = screenshot_dir or get_settings().output_dir
     user_data_dir = user_data_dir or get_settings().data_dir / "browser_profile"
     adapter = pick_adapter(url, ats_type)
-    submitted: dict[str, str] = {}
+    adapter.defer_questions = answerer is not None
+    submitted: dict = {}
+
+    def on_submit(how: str, values=None) -> None:
+        submitted.setdefault("how", how)
+        if values:
+            submitted.setdefault("values", values)
 
     with sync_playwright() as p:
         ctx = p.chromium.launch_persistent_context(
@@ -328,18 +406,22 @@ def fill_and_wait(
             viewport={"width": 1280, "height": 900},
         )
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
-        page.expose_function("__jhSubmitted", lambda how: submitted.setdefault("how", how))
+        page.expose_function("__jhSubmitted", on_submit)
         page.goto(url, wait_until="domcontentloaded")
         adapter.open_form(page)
         page.wait_for_load_state("domcontentloaded")
 
         report = adapter.fill(page, data)
+        # Pilote auto + CAPTCHA : l'envoi sera refusé de toute façon, inutile de payer le modèle
+        if answerer is not None and not (mode == "auto" and page.evaluate(CAPTCHA_JS)):
+            answerer.run(page, report)
         btn = adapter.submit_button(page)
         report.submit_found = btn is not None
         if btn:
             btn.evaluate("el => { el.dataset.jobhunterSubmit = '1'; el.style.outline = '4px solid #b42318'; "
                          "el.style.outlineOffset = '3px'; el.scrollIntoView({block: 'center'}); }")
         todo = f" | À compléter : {', '.join(report.left_for_you[:4])}" if report.left_for_you else ""
+        todo += f" | À relire : {', '.join(report.to_review[:3])}" if report.to_review else ""
         if mode != "auto":
             page.evaluate(BANNER_JS, [f"JobHunter : relis tout. Rien n'est envoyé sans toi.{todo}"])
         page.evaluate(WATCH_SUBMIT_JS)
@@ -350,10 +432,15 @@ def fill_and_wait(
             on_ready(report, before)
 
         if mode == "auto":
-            outcome = _auto_decision(page, btn, report, check_consents)
+            outcome = _auto_decision(page, btn, report, check_consents, adapter, submitted)
         else:
-            outcome = _wait_for_decision(page, btn, submitted, mode, poll_decision, timeout_s, on_blocked)
+            outcome = _wait_for_decision(page, btn, submitted, mode, poll_decision, timeout_s, on_blocked, adapter)
         shot: Optional[Path] = None
+        if outcome == "submitted" and answerer is not None:
+            try:
+                report.remembered = answerer.remember(submitted.get("values") or {}, human=mode != "auto")
+            except Exception:  # noqa: BLE001 — la mémoire ne doit jamais faire échouer un envoi
+                log.exception("Mémorisation des réponses impossible")
         if outcome == "submitted":
             page.wait_for_timeout(2500)  # laisse la page de confirmation s'afficher
             shot = screenshot_dir / f"submitted_{datetime.now():%Y%m%d_%H%M%S}.png"
@@ -366,7 +453,9 @@ def fill_and_wait(
     return outcome, report, shot
 
 
-def _auto_decision(page, btn, report: FillReport, check_consents: bool) -> str:
+def _auto_decision(page, btn, report: FillReport, check_consents: bool, adapter: Optional[GenericAdapter] = None,
+                   submitted: Optional[dict] = None) -> str:
+    adapter = adapter or GenericAdapter()
     if page.evaluate(CAPTCHA_JS):
         report.blocked.append("CAPTCHA présent (pas de contournement : à envoyer toi-même)")
         return "blocked"
@@ -375,22 +464,34 @@ def _auto_decision(page, btn, report: FillReport, check_consents: bool) -> str:
         return "blocked"
     if check_consents:
         report.consents_checked = btn.evaluate(CONSENTS_JS)
-    problems = btn.evaluate(FORM_PROBLEMS_JS)
+    problems = adapter.problems(page, btn)
     if problems:
         report.blocked += [f"champ requis non rempli : {p}" for p in problems]
         return "blocked"
+    if submitted is not None:
+        submitted.setdefault("values", _read_values(page))
     btn.click()
     return "submitted"
 
 
-def _wait_for_decision(page, btn, submitted, mode, poll_decision, timeout_s, on_blocked=None) -> str:
+def _read_values(page) -> dict:
+    try:
+        return page.evaluate("() => window.__jhRead ? window.__jhRead() : {}") or {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _wait_for_decision(page, btn, submitted, mode, poll_decision, timeout_s, on_blocked=None,
+                       adapter: Optional[GenericAdapter] = None) -> str:
+    adapter = adapter or GenericAdapter()
     if mode == "terminal":
         while True:
             answer = input("\n>>> Formulaire prêt. Vérifie dans le navigateur. Envoyer maintenant ? [o/N] ").strip().lower()
             if answer not in ("o", "oui", "y", "yes") or not btn:
                 return "submitted" if submitted else "cancelled"
-            problems = btn.evaluate(FORM_PROBLEMS_JS)
+            problems = adapter.problems(page, btn)
             if not problems:
+                submitted.setdefault("values", _read_values(page))
                 btn.click()
                 return "submitted"
             print(f"Pas envoyé : complète d'abord {problems}")
@@ -404,13 +505,14 @@ def _wait_for_decision(page, btn, submitted, mode, poll_decision, timeout_s, on_
             return "submitted"
         decision = poll_decision() if (poll_decision and mode == "dashboard") else None
         if decision == "confirm":
-            problems = btn.evaluate(FORM_PROBLEMS_JS) if btn else ["bouton d'envoi introuvable"]
+            problems = adapter.problems(page, btn)
             if problems:
                 # On ne clique pas sur un formulaire incomplet : on te le dit et on attend une nouvelle confirmation
                 if on_blocked:
                     on_blocked(problems)
                 print(f"Envoi bloqué, champs à compléter : {problems}")
             else:
+                submitted.setdefault("values", _read_values(page))
                 btn.click()
                 return "submitted"
         elif decision == "cancel":
@@ -438,6 +540,16 @@ def build_eml(to: str, subject: str, body: str, sender: str, attachments: list[P
 
 # ───────────────────────── Intégration base de données ─────────────────────────
 
+def make_answerer(offer, profile, mode: str):
+    """Répondeur pour les questions personnalisées, ou None s'il est désactivé dans criteres.yaml."""
+    from app.agents import answerer as ans
+
+    cfg = ans.config()
+    if not cfg.get("actif"):
+        return None
+    return ans.Answerer(ans.context_for_offer(offer, profile), mode=mode, cfg=cfg)
+
+
 def run_for_offer(offer_id: int, mode: str = "dashboard", headless: bool = False) -> str:
     from app.db import session_scope
     from app.models import Application, Offer, OfferStatus
@@ -457,6 +569,7 @@ def run_for_offer(offer_id: int, mode: str = "dashboard", headless: bool = False
         cv = s.data_dir / app.cv_pdf_path if app.cv_pdf_path else None
         letter = s.data_dir / app.letter_pdf_path if app.letter_pdf_path else None
         message, subject = app.short_message or "", app.email_subject or f"Candidature : {offer.title}"
+        lang, spontaneous = app.langue, (app.letter_json or {}).get("kind") == "spontane"
 
     ident = prof.identite
     current = next((e.entreprise for e in prof.experiences if not e.fin), "")
@@ -467,7 +580,8 @@ def run_for_offer(offer_id: int, mode: str = "dashboard", headless: bool = False
     )
 
     if ats == "email" or (email_to and not url):
-        body = f"Bonjour,\n\n{message}\n\nCordialement,\n{data.full_name}\n{data.phone}"
+        from app.mailer import candidature_body
+        body = candidature_body(message, data.full_name, data.phone, lang=lang, complete=spontaneous)
         eml = build_eml(email_to, subject, body, data.email, [p for p in (cv, letter) if p], cv.parent / "candidature.eml")
         notify(f"✉️ Brouillon email prêt : {title} — {company}\n{eml}\nOuvre-le, relis, envoie, puis marque « envoyée » : {offer_link(offer_id)}")
         print(f"Brouillon créé : {eml}  (double-clic pour l'ouvrir dans ton client mail)")
@@ -483,6 +597,10 @@ def run_for_offer(offer_id: int, mode: str = "dashboard", headless: bool = False
             a.filled_at = datetime.now(timezone.utc)
             a.fill_report = report.as_dict()
         todo = f"\nÀ compléter toi-même : {', '.join(report.left_for_you)}" if report.left_for_you else ""
+        if report.answered:
+            todo += f"\nQuestions remplies pour toi : {len(report.answered)}"
+        if report.to_review:
+            todo += f"\nÀ relire avant d'envoyer : {', '.join(report.to_review)}"
         notify(f"🟠 Formulaire pré-rempli : {title} — {company}{todo}\nConfirmer ou annuler : {offer_link(offer_id)}")
 
     def on_blocked(problems: list[str]) -> None:
@@ -491,11 +609,13 @@ def run_for_offer(offer_id: int, mode: str = "dashboard", headless: bool = False
         notify(f"⛔ Envoi bloqué ({title}) : complète d'abord {', '.join(problems)} dans le navigateur, puis reconfirme.")
 
     with session_scope() as db:
-        app_id = db.get(Offer, offer_id).application.id
+        offer = db.get(Offer, offer_id)
+        app_id = offer.application.id
+        answerer = make_answerer(offer, prof, mode)
 
     outcome, report, shot = fill_and_wait(
         url, data, ats_type=ats, mode=mode, poll_decision=poll, on_ready=on_ready, on_blocked=on_blocked,
-        screenshot_dir=cv.parent if cv else None, headless=headless,
+        screenshot_dir=cv.parent if cv else None, headless=headless, answerer=answerer,
     )
 
     with session_scope() as db:

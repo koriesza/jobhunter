@@ -1,0 +1,313 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Bienvenue — JobHunter{% endblock %}
+
+{% block topbar %}
+<div class="topbar-actions">
+  <form method="post" action="/bienvenue/terminer"><button class="btn btn-quiet" type="submit">Passer l’assistant</button></form>
+</div>
+{% endblock %}
+
+{% macro flash_box() -%}
+{% if flash %}
+<div class="callout" data-tone="{{ flash.tone }}" role="{{ 'alert' if flash.tone == 'stop' else 'status' }}">{{ ui.icon('check' if flash.tone == 'done' else 'alert') }}<p>{{ flash.text }}</p></div>
+{% endif %}
+{%- endmacro %}
+
+{% macro nav_bar(prev=None, submit=None, skip=None) -%}
+<div class="wz-nav">
+  {% if prev %}<a class="btn btn-quiet" href="/bienvenue?etape={{ prev }}">{{ ui.icon('back') }}Retour</a>{% endif %}
+  <span class="spacer"></span>
+  {% if skip %}<a class="btn btn-quiet" href="/bienvenue?etape={{ skip }}">Passer cette étape</a>{% endif %}
+  {% if submit %}<button class="btn btn-primary" type="submit">{{ submit }}</button>{% endif %}
+</div>
+{%- endmacro %}
+
+{% block content %}
+<div class="wizard">
+  <ol class="wz-steps" aria-label="Étapes de démarrage">
+    {% for id, label in steps %}
+    <li data-state="{{ 'done' if loop.index0 < step_index else 'current' if loop.index0 == step_index else 'todo' }}">
+      <a href="/bienvenue?etape={{ id }}" {% if id == step %}aria-current="step"{% endif %}><span class="wz-num">{{ loop.index }}</span>{{ label }}</a>
+    </li>
+    {% endfor %}
+  </ol>
+
+  {# ═════════════ 1. BIENVENUE ═════════════ #}
+  {% if step == 'accueil' %}
+  <header class="wz-head">
+    <h1>Bienvenue dans JobHunter</h1>
+    <p class="wz-lead">JobHunter cherche des offres pour toi, les note avec une IA selon tes critères, et prépare un CV et une lettre sur mesure pour les meilleures. En 10 minutes, cet assistant règle l’essentiel.</p>
+  </header>
+  <ol class="wz-flow" aria-label="Comment ça marche">
+    <li><b>1. Trouver</b><span>Tes alertes LinkedIn, Indeed… et les pages carrières des entreprises que tu vises.</span></li>
+    <li><b>2. Noter</b><span>L’IA note chaque offre sur 100 et écarte ce qui ne te correspond pas.</span></li>
+    <li><b>3. Préparer</b><span>CV et lettre rédigés à partir de ton vrai parcours, sans rien inventer.</span></li>
+    <li><b>4. Envoyer</b><span>Tu relis et tu valides. Ou, si tu l’actives, les meilleures partent seules.</span></li>
+  </ol>
+  {{ flash_box() }}
+  <form method="post" action="/bienvenue/fonctionnalites" class="panel">
+    <h2>Choisis ce que JobHunter fait pour toi</h2>
+    <p class="muted">Tu pourras tout changer plus tard dans Réglages → Fonctionnalités. Conseil : laisse le pilote automatique coupé la première semaine.</p>
+    <ul class="feature-list">
+      {% for it in features %}
+      <li class="feature" data-on="{{ 'true' if it.on else 'false' }}">
+        {{ ui.switch('feat_' ~ it.f.key, it.f.title, it.on, it.f.description) }}
+        {% if it.f.off_effect %}<p class="feature-meta"><span class="hint feature-off">Coupée : {{ it.f.off_effect }}</span></p>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {{ nav_bar(submit='Continuer') }}
+  </form>
+  {% endif %}
+
+  {# ═════════════ 2. IA ET GMAIL ═════════════ #}
+  {% if step == 'connexions' %}
+  <header class="wz-head">
+    <h1>Branche ton IA</h1>
+    <p class="wz-lead">C’est elle qui note les offres et rédige tes CV : c’est la seule étape obligatoire. Gemini et Mistral ont une offre gratuite pour commencer ; ChatGPT est payant à l’usage (quelques euros par mois).</p>
+  </header>
+  {{ flash_box() }}
+  {% if tested %}
+    {% for r in results %}
+    <div class="callout" data-tone="{{ 'done' if r.ok else 'stop' }}" role="status">{{ ui.icon('check' if r.ok else 'alert') }}<p>{{ r.text }}</p></div>
+    {% endfor %}
+    {% if results and results[0].ok %}
+    <div class="wz-nav wz-nav-top"><span class="spacer"></span><a class="btn btn-primary" href="/bienvenue?etape=recherche">Continuer</a></div>
+    {% endif %}
+  {% endif %}
+  <form method="post" action="/bienvenue/connexions" class="panel" autocomplete="off" data-provider-form>
+    <h2>Ton fournisseur d’IA</h2>
+    <fieldset class="wz-choices">
+      <legend class="sr-only">Fournisseur d’IA</legend>
+      {% for key, pv in providers.items() %}
+      <label class="wz-choice">
+        <input type="radio" name="provider" value="{{ key }}" {% if key == provider %}checked{% endif %}>
+        <span><b>{{ pv.label }}</b><span class="hint">{{ pv.how }} <a href="{{ pv.url }}" target="_blank" rel="noopener">Créer ma clé {{ ui.icon('external') }}</a></span></span>
+      </label>
+      {% endfor %}
+    </fieldset>
+    <div class="field">
+      {% set has_key = saved_keys.get(provider) %}
+      <label for="wz-key">Ta clé API <span class="tag tag-ok" data-key-saved {% if not has_key %}hidden{% endif %}>déjà enregistrée</span></label>
+      <input type="password" id="wz-key" name="api_key" placeholder="{{ 'Laisse vide pour garder la clé enregistrée' if has_key else 'Colle ta clé ici' }}" autocomplete="new-password" spellcheck="false" {% if not has_key %}required{% endif %}
+             data-saved='{{ saved_keys | tojson }}'>
+      <p class="hint">Elle ne s’affiche qu’une fois sur le site : copie-la tout de suite. Elle reste sur ton PC.</p>
+    </div>
+
+    <details class="more wz-more" {% if gmail_address %}open{% endif %}>
+      <summary>Gmail, pour lire tes alertes emploi et envoyer par email (facultatif)</summary>
+      <p class="muted">Il faut la validation en 2 étapes sur ton compte Google, puis un <b>mot de passe d’application</b> (16 lettres) créé sur <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">myaccount.google.com/apppasswords {{ ui.icon('external') }}</a>. Jamais ton vrai mot de passe Google. JobHunter ne supprime rien et ne marque rien comme lu.</p>
+      <div class="field-row">
+        <div class="field"><label for="wz-gmail">Adresse Gmail</label><input type="email" id="wz-gmail" name="gmail_address" value="{{ gmail_address }}" spellcheck="false"></div>
+        <div class="field"><label for="wz-gpwd">Mot de passe d’application {% if gmail_ok %}<span class="tag tag-ok">enregistré</span>{% endif %}</label><input type="password" id="wz-gpwd" name="gmail_app_password" placeholder="{{ 'Laisse vide pour le garder' if gmail_ok else 'xxxx xxxx xxxx xxxx' }}" autocomplete="new-password" spellcheck="false"></div>
+      </div>
+    </details>
+    {{ nav_bar(prev='accueil', submit='Enregistrer et tester', skip='recherche' if llm_ok else None) }}
+  </form>
+  {% endif %}
+
+  {# ═════════════ 3. RECHERCHE ═════════════ #}
+  {% if step == 'recherche' %}
+  <header class="wz-head">
+    <h1>Ce que tu cherches</h1>
+    <p class="wz-lead">L’IA note chaque offre par rapport à ces réponses. Le reste (mots à exclure, entreprises à ignorer, poids de la note…) s’affine plus tard dans Réglages → Recherche.</p>
+  </header>
+  {{ flash_box() }}
+  <form method="post" action="/bienvenue/recherche" class="panel">
+    <div class="grid-2">
+      <div class="field">
+        <label for="wz-postes">Postes visés</label>
+        <textarea id="wz-postes" name="postes_cibles" rows="5" class="list-input" required placeholder="Chef de projet digital&#10;Product Owner">{{ postes | join('\n') }}</textarea>
+        <p class="hint">Un intitulé par ligne, 2 à 5 au total.</p>
+      </div>
+      <div class="field">
+        <label for="wz-villes">Villes où tu acceptes de travailler</label>
+        <textarea id="wz-villes" name="villes" rows="5" class="list-input" placeholder="Rennes&#10;Cesson-Sévigné">{{ villes | join('\n') }}</textarea>
+        <p class="hint">Une par ligne. Ajoute les communes autour et ton département («&nbsp;Ille-et-Vilaine&nbsp;», «&nbsp;35&nbsp;») : une offre ailleurs est écartée, sauf si elle est en télétravail complet.</p>
+      </div>
+    </div>
+    <div class="field-row wz-row">
+      <div class="field">
+        <label for="wz-sal">Salaire minimum</label>
+        <div class="num-input"><input type="number" id="wz-sal" name="salaire_min" value="{{ salaire_min }}" min="0" max="500000" step="1000" inputmode="numeric"><span class="muted">€ brut / an</span></div>
+        <p class="hint">N’écarte que les offres qui affichent un maximum plus bas.</p>
+      </div>
+      <div class="switches">{{ ui.switch('full_remote', 'Full remote accepté', full_remote, 'Les offres 100 % à distance passent, où que soit l’entreprise.') }}</div>
+    </div>
+    <h2 class="wz-h2">Types de contrat</h2>
+    <table class="wiki-table contrats">
+      <thead><tr><th>Contrat</th><th>Accepté</th><th>Refusé</th><th>Indifférent</th></tr></thead>
+      <tbody>
+      {% for ct in contrats %}
+        <tr>
+          <th scope="row">{{ ct.nom }}</th>
+          {% for etat, lib in [('accepte', 'Accepté'), ('refuse', 'Refusé'), ('neutre', 'Indifférent')] %}
+          <td><input type="radio" name="contrat_{{ ct.nom }}" value="{{ etat }}" aria-label="{{ ct.nom }} : {{ lib }}" {% if ct.etat == etat %}checked{% endif %}></td>
+          {% endfor %}
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <p class="hint">Refusé = l’offre est écartée sans IA. Indifférent = l’IA juge au cas par cas.</p>
+    {{ nav_bar(prev='connexions', submit='Enregistrer et continuer') }}
+  </form>
+  {% endif %}
+
+  {# ═════════════ 4. PROFIL ═════════════ #}
+  {% if step == 'profil' %}
+  <header class="wz-head">
+    <h1>Ton profil</h1>
+    <p class="wz-lead">Tout ce qu’il faut pour tes CV : qui tu es, puis ton parcours. Les CV et lettres n’utilisent que ce qui est écrit ici, l’IA n’invente rien.</p>
+  </header>
+  {{ flash_box() }}
+  {% if imported %}
+  <div class="callout" data-tone="done" role="status">{{ ui.icon('check') }}<div class="body">
+    <p><b>Parcours importé</b> : {{ nb_exp }} expérience{{ 's' if nb_exp > 1 }} et {{ nb_real }} réalisation{{ 's' if nb_real > 1 }} rangées dans ton profil.</p>
+    {% if p.get('_a_completer') %}<ul class="todo">{% for t in p.get('_a_completer') %}<li>{{ t }}</li>{% endfor %}</ul>{% endif %}
+    <p><a href="/reglages#profil" target="_blank" rel="noopener">Relire et corriger mon profil {{ ui.icon('external') }}</a> (s’ouvre dans un nouvel onglet ; reviens ici ensuite).</p>
+  </div></div>
+  {% endif %}
+
+  {% if manquants %}
+  <div class="callout" data-tone="gate" style="margin-block-end: var(--s-4)">{{ ui.icon('alert') }}<div class="body">
+    <p><b>Pour un CV complet, il manque encore :</b></p>
+    <ul class="todo">
+      {% for quoi, ou in manquants %}
+      <li>{{ quoi }} — {% if ou == 'identite' %}<a href="#qui">ci-dessous</a>{% elif ou == 'parcours' %}<a href="#parcours">importe ton CV ou décris ton parcours</a>{% else %}<a href="/reglages#profil" target="_blank" rel="noopener">Réglages → Profil</a>{% endif %}</li>
+      {% endfor %}
+    </ul>
+  </div></div>
+  {% else %}
+  <div class="callout" data-tone="done" role="status" style="margin-block-end: var(--s-4)">{{ ui.icon('check') }}<p>Ton profil a tout ce qu’il faut pour un CV complet ({{ nb_exp }} expérience{{ 's' if nb_exp > 1 }}, {{ nb_real }} réalisation{{ 's' if nb_real > 1 }}). Tu peux encore l’affiner dans <a href="/reglages#profil" target="_blank" rel="noopener">Réglages → Profil</a>.</p></div>
+  {% endif %}
+
+  {# ── 1. Qui tu es : le haut du CV ── #}
+  <form method="post" action="/bienvenue/identite" class="panel" id="qui">
+    <h2>Qui tu es</h2>
+    <p class="muted">Ce qui figure en haut de chaque CV. Les champs marqués * sont obligatoires.</p>
+    <div class="field-row">
+      <div class="field"><label for="wz-prenom">Prénom *</label><input type="text" id="wz-prenom" name="prenom" value="{{ ident.get('prenom', '') }}" required autocomplete="given-name"></div>
+      <div class="field"><label for="wz-nom">Nom *</label><input type="text" id="wz-nom" name="nom" value="{{ ident.get('nom', '') }}" required autocomplete="family-name"></div>
+      <div class="field">
+        <label for="wz-naiss">Date de naissance</label>
+        <input type="date" id="wz-naiss" name="date_naissance" value="{{ ident.get('date_naissance', '') }}" autocomplete="bday">
+        <p class="hint">{% if age %}{{ age }} ans aujourd’hui. {% endif %}L’âge du CV est calculé et reste à jour.</p>
+      </div>
+    </div>
+    <div class="switches">{{ ui.switch('afficher_age', 'Afficher mon âge sur le CV', ident.get('afficher_age', true), 'Facultatif en France : beaucoup de CV ne l’indiquent pas.') }}</div>
+    <div class="field-row">
+      <div class="field"><label for="wz-email">Email *</label><input type="email" id="wz-email" name="email" value="{{ ident.get('email', '') or gmail_address }}" required autocomplete="email"><p class="hint">Mets ton Gmail : les réponses arrivent là où JobHunter les lit.</p></div>
+      <div class="field"><label for="wz-tel">Téléphone</label><input type="tel" id="wz-tel" name="telephone" value="{{ ident.get('telephone', '') }}" autocomplete="tel"></div>
+      <div class="field"><label for="wz-ville">Ville</label><input type="text" id="wz-ville" name="ville" value="{{ ident.get('ville', '') or (villes[0] if villes else '') }}" autocomplete="address-level2"></div>
+    </div>
+    <div class="field-row">
+      <div class="field"><label for="wz-li">LinkedIn</label><input type="url" id="wz-li" name="linkedin" value="{{ ident.get('linkedin', '') }}" placeholder="https://www.linkedin.com/in/…"></div>
+      <div class="field"><label for="wz-site">Site ou portfolio</label><input type="url" id="wz-site" name="portfolio" value="{{ ident.get('portfolio', '') }}" placeholder="https://…"></div>
+    </div>
+    <div class="field">
+      <label for="wz-titre">Titre du CV *</label>
+      <input type="text" id="wz-titre" name="titre" value="{{ p.get('titre', '') if not profil_example else (postes | join(' | ')) }}" required placeholder="ex. Automatisation IA | Marketing digital">
+      <p class="hint">La ligne sous ton nom : le métier que tu vises. Il est adapté à chaque offre quand c’est vrai.</p>
+    </div>
+    <div class="field-row">
+      <div class="field">
+        <label for="wz-lang">Langues</label>
+        <textarea id="wz-lang" name="langues" rows="3" placeholder="Français : langue maternelle&#10;Anglais : B2">{{ langues_txt }}</textarea>
+        <p class="hint">Une par ligne, avec le niveau après « : ».</p>
+      </div>
+      <div class="field">
+        <label for="wz-ci">Centres d’intérêt <span class="muted">(facultatif)</span></label>
+        <textarea id="wz-ci" name="centres_interet" rows="3" placeholder="Course à pied&#10;Bénévolat…">{{ (p.get('centres_interet') or []) | join('\n') if not profil_example }}</textarea>
+      </div>
+      {% set pb = rt.get('permis_b') %}
+      <fieldset class="field inline-checks">
+        <legend class="label">Permis B</legend>
+        <label><input type="radio" name="permis_b" value="oui" {% if pb is sameas true %}checked{% endif %}> Oui</label>
+        <label><input type="radio" name="permis_b" value="non" {% if pb is sameas false %}checked{% endif %}> Non</label>
+        <label><input type="radio" name="permis_b" value="" {% if pb is none %}checked{% endif %}> Ne pas l’indiquer</label>
+      </fieldset>
+    </div>
+    <div class="wz-nav"><span class="spacer"></span><button class="btn btn-primary" type="submit">{{ ui.icon('check') }}Enregistrer</button></div>
+  </form>
+
+  {# ── 2. Ton parcours : import du CV ou description libre ── #}
+  <form method="post" action="/bienvenue/cv" enctype="multipart/form-data" class="panel" id="parcours" data-busy="Lecture de ton parcours par l’IA… (jusqu’à 1 minute)">
+    <h2>Ton parcours</h2>
+    <p class="muted">Expériences, réalisations, formation, compétences. {% if nb_exp %}Un nouvel import remplace ton parcours actuel (une sauvegarde est faite avant) ; tes informations ci-dessus sont gardées.{% else %}Tes informations ci-dessus sont gardées.{% endif %}</p>
+    <div class="field">
+      <label for="wz-cv">Ton CV en PDF</label>
+      <input type="file" id="wz-cv" name="fichier" accept=".pdf,.txt,application/pdf,text/plain">
+      <p class="hint">Un PDF exporté depuis Word, Canva ou Google Docs. Un CV scanné en photo ne se lit pas : colle alors son texte ci-dessous.</p>
+    </div>
+    <div class="field">
+      <label for="wz-cvtxt">…ou colle le texte de ton CV, ou décris ton parcours avec tes mots</label>
+      <textarea id="wz-cvtxt" name="texte" rows="7" placeholder="Pas de CV à jour ? Écris en vrac : chaque poste (intitulé, entreprise, ville, dates), ce que tu y as fait avec des chiffres, tes diplômes (école, année), tes outils et compétences."></textarea>
+    </div>
+    <div class="wz-nav"><span class="spacer"></span><button class="btn btn-primary" type="submit">{{ ui.icon('file') }}Ranger mon parcours avec l’IA</button></div>
+  </form>
+
+  {% if not profil_example %}
+  <form method="post" action="/bienvenue/reponses" class="panel">
+    <h2>Les questions qui reviennent dans les formulaires</h2>
+    <p class="muted">Ces réponses ne sont jamais devinées par l’IA : laisse vide ce que tu ne veux pas dire, la question te sera posée.</p>
+    <div class="field-row">
+      <div class="field"><label for="wz-pmin">Prétentions minimum</label><div class="num-input"><input type="number" id="wz-pmin" name="pretentions_min" value="{{ rt.get('pretentions_min') or '' }}" min="0" step="1000" inputmode="numeric"><span class="muted">€ brut / an</span></div></div>
+      <div class="field"><label for="wz-pmax">Prétentions maximum</label><div class="num-input"><input type="number" id="wz-pmax" name="pretentions_max" value="{{ rt.get('pretentions_max') or '' }}" min="0" step="1000" inputmode="numeric"><span class="muted">€ brut / an</span></div></div>
+      <div class="field"><label for="wz-dispo">Disponible à partir du</label><input type="date" id="wz-dispo" name="disponibilite" value="{{ rt.get('disponibilite') or '' }}"></div>
+      <div class="field"><label for="wz-preavis">Préavis</label><input type="text" id="wz-preavis" name="preavis" value="{{ rt.get('preavis') or '' }}" placeholder="aucun, 1 mois…"></div>
+    </div>
+    <div class="field-row">
+      <div class="field"><label for="wz-tt">Télétravail souhaité</label><input type="text" id="wz-tt" name="teletravail_souhaite" value="{{ rt.get('teletravail_souhaite') or '' }}" placeholder="hybride, 2 jours par semaine"></div>
+      <div class="field"><label for="wz-mob">Mobilité</label><input type="text" id="wz-mob" name="mobilite" value="{{ rt.get('mobilite') or '' }}" placeholder="Rennes et alentours, ou full remote"></div>
+      {% set val = rt.get('autorisation_travail_france') %}
+      <fieldset class="field inline-checks">
+        <legend class="label">Autorisé à travailler en France</legend>
+        <label><input type="radio" name="autorisation" value="oui" {% if val is sameas true %}checked{% endif %}> Oui</label>
+        <label><input type="radio" name="autorisation" value="non" {% if val is sameas false %}checked{% endif %}> Non</label>
+        <label><input type="radio" name="autorisation" value="" {% if val is none %}checked{% endif %}> Ne pas répondre</label>
+      </fieldset>
+    </div>
+    {{ nav_bar(prev='recherche', submit='Enregistrer et continuer') }}
+  </form>
+  {% else %}
+  <div class="wz-nav"><a class="btn btn-quiet" href="/bienvenue?etape=recherche">{{ ui.icon('back') }}Retour</a><span class="spacer"></span><a class="btn btn-quiet" href="/reglages#profil">Je préfère remplir à la main</a></div>
+  {% endif %}
+  {% endif %}
+
+  {# ═════════════ 5. C'EST PRÊT ═════════════ #}
+  {% if step == 'fin' %}
+  <header class="wz-head">
+    <h1>C’est prêt</h1>
+    <p class="wz-lead">Voici où tu en es. Tout se modifie ensuite dans Réglages, et cet assistant reste accessible par le lien « Démarrage » en haut de page.</p>
+  </header>
+  <div class="panel">
+    <ul class="wz-check">
+      {% set items = [
+        (llm_ok, 'IA branchée (' ~ llm_provider ~ ')', 'IA pas encore branchée : rien ne peut être noté', 'connexions'),
+        (gmail_ok, 'Gmail connecté : tes alertes seront lues', 'Gmail non connecté : seules les pages carrières apportent des offres', 'connexions'),
+        (postes | length > 0, ('Poste visé : ' if postes | length == 1 else 'Postes visés : ') ~ (postes[:3] | join(', ')) ~ ('…' if postes | length > 3 else ''), 'Aucun poste visé : dis ce que tu cherches', 'recherche'),
+        (not profil_example, 'Profil rempli', 'Profil encore celui d’exemple : importe ton CV', 'profil'),
+        (not manquants, 'Tout ce qu’il faut pour un CV complet', 'Il manque ' ~ (manquants | map('first') | join(', ') | lower) ~ ' pour un CV complet', 'profil'),
+        (p.get('valide') is sameas true, 'Profil relu et validé', 'Profil pas encore validé : relis-le dans Réglages → Profil (nécessaire pour l’envoi automatique)', None),
+      ] %}
+      {% for ok, yes, no, back in items %}
+      <li data-ok="{{ 'true' if ok else 'false' }}">{{ ui.icon('check' if ok else 'alert') }}<span>{{ yes if ok else no }}</span>{% if not ok and back %} <a href="/bienvenue?etape={{ back }}">Régler</a>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    <h2 class="wz-h2">Et maintenant</h2>
+    <ol class="wz-next">
+      <li>Lance une première recherche : les offres arrivent sur le dashboard en quelques minutes, puis sont notées.</li>
+      <li>Chaque jour, ouvre JobHunter, relis les CV et lettres « À valider », puis approuve ou rejette.</li>
+      <li>Ajoute tes alertes LinkedIn, Indeed ou Welcome to the Jungle sur ton Gmail, et tes entreprises cibles dans Réglages → Sources.</li>
+    </ol>
+    <div class="wz-nav">
+      <a class="btn btn-quiet" href="/bienvenue?etape=profil">{{ ui.icon('back') }}Retour</a>
+      <span class="spacer"></span>
+      <form method="post" action="/bienvenue/terminer"><input type="hidden" name="vers" value="/reglages#profil"><button class="btn" type="submit">Relire mon profil</button></form>
+      <form method="post" action="/bienvenue/terminer"><input type="hidden" name="lancer" value="1"><button class="btn btn-primary" type="submit" {% if not llm_ok %}disabled title="Branche d’abord ton IA"{% endif %}>{{ ui.icon('play') }}Lancer ma première recherche</button></form>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,30 +1,25 @@
-# Critères de recherche — lus par le Sourcer (requêtes) et le Scorer (filtres + pondération)
-# ⚠️ EXEMPLE : installer.bat le copie en config/criteres.yaml (ton fichier, jamais envoyé sur GitHub).
-# Modifie config/criteres.yaml (pas ce fichier-ci) : postes, villes, zones, puis lance redemarrer.bat
+# Critères de recherche — EXEMPLE. Copié en criteres.yaml à l'installation : tout se règle ensuite
+# dans le dashboard, onglet Réglages (http://localhost:8765/reglages).
+# Lus par le Sourcer (requêtes) et le Scorer (filtres + pondération)
 
 postes_cibles:
-  - Chargé de communication          # <- tes intitulés de poste
-  - Chef de projet marketing
-
-# Variantes acceptées dans les titres (le Scorer s'en sert pour "adéquation du poste")
+  - Growth Manager
+  - Responsable Marketing Digital
 titres_proches:
-  - Responsable communication
-  - Chargé de marketing
-  - Marketing Manager
-
+  - Head of Growth
+  - Chargé de marketing digital
+  - Traffic Manager
 localisation:
-  villes: [Nantes]                 # <- tes villes
+  villes: [Rennes]
   rayon_km: 40              # informatif pour le LLM ; le filtre dur se fait sur les villes / remote
   full_remote_accepte: true
   pays: France
   # Filtre dur AVANT appel LLM : si la localisation de l'offre est connue, qu'elle ne contient
   # aucun de ces termes ET que l'offre ne parle pas de télétravail => rejet sans dépenser de tokens.
-  # Mets ta ville, les communes autour, ton département (nom ET numéro) ; garde remote/télétravail.
-  zones_acceptees: [Nantes, Saint-Herblain, Rezé, Orvault, Loire-Atlantique, "44",
-                    remote, télétravail, teletravail]
+  zones_acceptees: [Rennes, Cesson, Saint-Grégoire, Bruz, Saint-Jacques, Betton, Pacé, Thorigné, Chantepie, Ille-et-Vilaine, '35', remote, télétravail, teletravail, Anywhere in France, partout en France, toute la France] # = télétravail depuis la France
 
 teletravail:
-  minimum_jours_par_semaine: 2   # offre "100 % présentiel" hors de tes villes => rejet dur
+  minimum_jours_par_semaine: 2   # offre "100 % présentiel" hors Rennes/Vannes => rejet dur
   accepte_presentiel_si_ville_cible: true
 
 salaire:
@@ -42,12 +37,22 @@ exclusions_titre:
   - alternance
   - alternant
   - apprenti
+  # équivalents anglais (pages carrières des startups souvent en anglais)
+  - intern
+  - internship
+  - apprentice
+  - apprenticeship
+  - werkstudent
 
 # Entreprises à ignorer (anciens employeurs, concurrents, etc.)
 entreprises_exclues: []
 
 scoring:
-  seuil_acceptation: 75
+  seuil_acceptation: 70
+  # Offre partielle (alerte Indeed sans annonce complète) notée sous le seuil mais au moins à ce score,
+  # bien placée (lieu OK) et avec un intitulé crédible : gardée « à compléter » au lieu d'être oubliée.
+  # Colle le texte de l'annonce sur sa fiche : elle est renotée sur l'annonce complète.
+  seuil_a_completer: 50
   # Poids de chaque dimension (total = 100). Le score final est calculé en Python,
   # pas par le LLM, à partir des sous-notes 0-10 qu'il renvoie.
   poids:
@@ -57,6 +62,14 @@ scoring:
     localisation_teletravail: 15
     salaire: 10
     culture_secteur: 5
+
+# ───────────── Fonctionnalités activables (Réglages → Fonctionnalités) ─────────────
+# Les autres interrupteurs de cet onglet sont rangés dans leur rubrique : alertes_email.actif,
+# envoi_automatique.actif, questions_personnalisees.actif. Clé absente = activée.
+fonctionnalites:
+  pages_carrieres: true       # veille des pages carrières (ATS) chaque matin à 7 h 40
+  redaction: true             # CV + lettre rédigés seuls pour chaque offre qualifiée (sinon : bouton à la demande)
+  notifications: true         # Discord / Telegram / email
 
 # ───────────── Alertes emploi reçues par email (LinkedIn, WTTJ, Indeed, France Travail…) ─────────────
 alertes_email:
@@ -72,7 +85,7 @@ ats:
 
 # ───────────── Pilote automatique : envoi sans validation ─────────────
 envoi_automatique:
-  actif: false                # mets true seulement après avoir testé et passé "valide": true dans le profil
+  actif: false
   score_min: 85               # seules les offres très bien notées partent seules
   max_par_jour: 5             # plafond d'envois automatiques par jour
   delai_annulation_minutes: 120   # temps pour annuler depuis la notification avant le départ
@@ -83,13 +96,65 @@ envoi_automatique:
   # Coche à ta place les cases « J'accepte la politique de confidentialité / RGPD » obligatoires.
   # Sans ça, presque aucun formulaire ne peut partir seul. Mets false pour garder ce choix.
   cocher_consentements: true
+  # Délivrabilité : une adresse qui envoie soudain beaucoup d'emails semblables finit en spam.
+  # Plafond d'emails (candidatures + relances + spontanées) qui démarre bas et monte chaque semaine
+  # jusqu'à max_par_jour ; divisé par deux si plus de 10 % des emails reviennent en erreur.
+  montee_en_charge: {actif: true, depart: 5, hausse_par_semaine: 5}
+  espacement_minutes: 15          # écart minimum entre deux emails automatiques (pas de rafale)
+  delai_meme_entreprise_jours: 60 # une seule candidature par entreprise sur cette période (0 = pas de limite)
+
+# ───────────── Suivi après envoi (app/agents/inbox.py, relances.py, recap.py) ─────────────
+suivi_reponses:
+  actif: true                 # lit les réponses des recruteurs dans Gmail (lecture seule, jamais de réponse envoyée)
+  jours: 14
+relances:
+  actif: false                # relance UNIQUE, dans le même fil, des candidatures envoyées par email
+  delai_jours: 7
+compte_rendu:
+  actif: true                 # chaque matin, même s'il ne s'est rien passé
+  heure: "7:50"
+
+# ───────────── Candidatures spontanées (app/agents/spontaneous.py) ─────────────
+# Raison précise prouvée par une phrase du site + adresse générique publiée sur leur site, sinon pas d'envoi.
+spontanees:
+  actif: false
+  entreprises: []             # noms ou sites des structures à qui tu veux écrire
+  decouverte_ia: true         # l'IA propose aussi des structures (chaque site est ouvert et vérifié)
+  types_structures: [start-ups, PME tech, agences marketing et growth]
+  secteurs: []
+  villes: []                  # vide = localisation.villes
+  poste_vise: ""              # vide = premier poste de postes_cibles
+  max_par_jour: 3
+  note_min: 4                 # sur 5
+  envoi_automatique: false    # true = le pilote peut les envoyer seul (sinon tu relis et approuves)
+
+# ───────────── Questions personnalisées des formulaires (Répondeur) ─────────────
+# Tes réponses factuelles (prétentions, dispo, permis…) sont dans profil_maitre.json → reponses_types.
+# Ce qui n'y figure pas n'est jamais deviné : la question te revient.
+questions_personnalisees:
+  actif: true
+  # En pilote automatique, une réponse sous ce niveau de confiance (0-100) n'est pas saisie :
+  # la candidature reste pour toi. En mode visible, elle est saisie mais signalée « à relire ».
+  seuil_confiance: 70
+  modele: ""                 # vide = LLM_MODEL_WRITER du .env
 
 sourcing:
   # Pages carrières sur ATS publics (API JSON officielles, aucun contournement nécessaire)
   greenhouse_boards: []      # ex: ["doctolib"]  -> boards-api.greenhouse.io/v1/boards/doctolib/jobs
   lever_companies: []        # ex: ["qonto"]     -> api.lever.co/v0/postings/qonto
+  # Autres ATS, au format « ats:identifiant » : ashby, workable, smartrecruiters, recruitee, teamtailor
+  ats_boards: []             # ex: ["teamtailor:kerlab", "recruitee:bunq", "ashby:alan"]
+  # Entreprises que tu vises : nom ou adresse de leur page carrières. JobHunter trouve tout seul leur ATS
+  # (Teamtailor, Recruitee, Workable, Lever, Greenhouse, Ashby, SmartRecruiters) et lit leurs offres chaque jour.
+  entreprises_cibles: []
+  # Une entreprise qui t'a envoyé une offre (alerte Indeed, LinkedIn…) et dont la page carrières est trouvée
+  # est suivie automatiquement ensuite (liste dans data/ats_detectes.json).
+  suivre_entreprises_detectees: true
+  # Offres partielles (alertes Indeed…) : on cherche l'annonce complète sur le site de l'employeur
+  # pour mieux la noter et postuler directement chez lui plutôt que via Indeed.
+  completer_offres_partielles: true
   france_travail:
     actif: false   # API Offres d'emploi retirée du libre-service (accès sur demande)
-    mots_cles: ["communication", "marketing"]
-    departements: ["44"]
+    mots_cles: ["marketing digital", "growth", "partenariats", "automatisation IA"]
+    departements: ["35", "56"]   # Ille-et-Vilaine, Morbihan
   max_offres_par_source: 50

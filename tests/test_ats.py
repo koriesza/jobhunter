@@ -141,6 +141,6 @@ def test_competences_dedoublonnees_et_titre_honnete(session, offer):
 
 
 def test_mot_court_pas_de_faux_positif():
-    assert ats.proven_in_profile("SQL", ats._norm("MonProjet (FastAPI, SQLite)")) is False
+    assert ats.proven_in_profile("SQL", ats._norm("QuestBoard (FastAPI, SQLite)")) is False
     assert ats.proven_in_profile("API", ats._norm("connexion par API Twitch")) is True
     assert ats.proven_in_profile("Python", ats._norm("développé en Python")) is True

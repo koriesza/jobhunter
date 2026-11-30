@@ -1,5 +1,10 @@
-* text=auto
+# Les .bat et .ps1 doivent garder des fins de ligne Windows (sinon cmd.exe peut mal lire les étiquettes)
 *.bat text eol=crlf
 *.ps1 text eol=crlf
-*.sh  text eol=lf
+# Lus dans les conteneurs Linux
+Dockerfile text eol=lf
+*.sh text eol=lf
+*.yml text eol=lf
+*.py text eol=lf
+*.ico binary
 *.pdf binary

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fr">
+<html lang="{{ lang or 'fr' }}">
 <head>
   <meta charset="utf-8">
   <title>Lettre {{ p.identite.prenom }} {{ p.identite.nom }} — {{ offer.company }}</title>
@@ -17,8 +17,12 @@
     {% if offer.location %}{{ offer.location }}{% endif %}
   </div>
 
+  {% if lang == 'en' %}
+  <div class="meta">{{ p.identite.ville or "" }}{% if p.identite.ville %}, {% endif %}{{ date_fr }}</div>
+  {% else %}
   <div class="meta">{{ p.identite.ville or "" }}{% if p.identite.ville %}, le {% endif %}{{ date_fr }}</div>
-  <div class="object">Objet : {{ l.objet }}</div>
+  {% endif %}
+  <div class="object">{{ L.subject }} {{ l.objet }}</div>
 
   <p>{{ l.salutation }}</p>
   {% for para in l.paragraphes %}<p>{{ para }}</p>{% endfor %}

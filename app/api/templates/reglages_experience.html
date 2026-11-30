@@ -1,0 +1,40 @@
+{# Une expérience du profil (variables : e = l'expérience, ei = son index dans le formulaire) #}
+{% import "macros.html" as ui %}
+<fieldset class="card" data-item data-exp="{{ ei }}">
+  <legend class="card-head">
+    <span class="card-title">{{ e.get('poste') or 'Nouvelle expérience' }}{% if e.get('entreprise') %} <span class="muted">— {{ e.get('entreprise') }}</span>{% endif %}</span>
+  </legend>
+  <div class="card-tools">
+    <button class="icon-btn" type="button" data-move="-1" aria-label="Monter">{{ ui.icon('up') }}</button>
+    <button class="icon-btn" type="button" data-move="1" aria-label="Descendre">{{ ui.icon('down') }}</button>
+    {% if e.get('id') %}
+    <label class="del"><input type="checkbox" name="exp-{{ ei }}-supprimer" value="1"> Supprimer</label>
+    {% else %}
+    <button class="icon-btn is-danger" type="button" data-remove aria-label="Retirer cette expérience">{{ ui.icon('x') }}</button>
+    {% endif %}
+  </div>
+  <input type="hidden" name="exp-{{ ei }}-id" value="{{ e.get('id', '') }}">
+  <div class="field-row">
+    <div class="field"><label>Poste</label><input type="text" name="exp-{{ ei }}-poste" value="{{ e.get('poste', '') }}"></div>
+    <div class="field"><label>Entreprise</label><input type="text" name="exp-{{ ei }}-entreprise" value="{{ e.get('entreprise', '') }}"></div>
+    <div class="field"><label>Lieu</label><input type="text" name="exp-{{ ei }}-lieu" value="{{ e.get('lieu', '') }}"></div>
+    <div class="field field-xs"><label>Début</label><input type="text" name="exp-{{ ei }}-debut" value="{{ e.get('debut', '') }}" placeholder="2024-09"></div>
+    <div class="field field-xs"><label>Fin</label><input type="text" name="exp-{{ ei }}-fin" value="{{ e.get('fin') or '' }}" placeholder="vide = en cours"></div>
+  </div>
+  <div class="field"><label>Contexte</label><textarea name="exp-{{ ei }}-contexte" rows="2">{{ e.get('contexte', '') }}</textarea></div>
+  <div class="field">
+    <span class="label">Réalisations</span>
+    <div class="reals" data-list="real" data-exp-index="{{ ei }}">
+      {% for r in e.get('realisations') or [] %}{% set ri = loop.index0 %}{% include "reglages_realisation.html" %}{% endfor %}
+    </div>
+    <button class="btn btn-sm" type="button" data-add="real">{{ ui.icon('plus') }}Ajouter une réalisation</button>
+  </div>
+  <div class="field-row">
+    <div class="field">
+      <label>Compétences de ce poste</label>
+      <textarea name="exp-{{ ei }}-competences" rows="3" class="list-input" spellcheck="false">{{ (e.get('competences') or []) | join('\n') }}</textarea>
+      <p class="hint">Une par ligne.</p>
+    </div>
+    <div class="field">{{ ui.switch('exp-' ~ ei ~ '-facultative', 'Facultative', e.get('facultative'), 'Job étudiant, etc. : le rédacteur peut l’omettre du CV.') }}</div>
+  </div>
+</fieldset>

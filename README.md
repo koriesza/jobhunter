@@ -1,164 +1,107 @@
-# JobHunter
+# JobHunter : pipeline de candidatures multi-agents (local)
 
-Un assistant de recherche d'emploi qui tourne **sur ton PC Windows**. Il fait quatre choses :
+Quatre agents qui ne se parlent qu'à travers la base de données. Chaque offre avance d'un statut
+à l'autre, et rien n'est envoyé sans deux validations de ta part.
 
-1. **Il trouve les offres.** Il lit les alertes emploi que LinkedIn, Indeed, APEC, HelloWork, France Travail ou Welcome to the Jungle t'envoient par email.
-2. **Il les note sur 100** selon tes critères (poste, ville, télétravail, salaire, compétences) et écarte celles qui ne collent pas.
-3. **Il rédige un CV et une lettre sur mesure en PDF** pour chaque bonne offre. Il n'utilise que ce qui est écrit dans ton profil : aucun chiffre ni outil inventé. Il vérifie aussi que le CV passe les logiciels de tri des recruteurs (ATS).
-4. **Il postule** (par email, ou en remplissant le formulaire de candidature), après ta validation dans un tableau de bord. Tu peux aussi activer un mode automatique encadré.
-
-Tout reste chez toi. Seuls les textes des offres et de ton profil passent par l'IA choisie (Gemini par défaut, gratuit).
-
----
-
-## Ce qu'il te faut
-
-| Quoi | Où | Durée |
-|---|---|---|
-| Windows 10/11 | — | — |
-| **Docker Desktop** | https://www.docker.com/products/docker-desktop/ (installe, redémarre, ouvre-le une fois et accepte les conditions) | 10 min |
-| **Python 3.12** (pour l'agent qui remplit les formulaires) | https://www.python.org/downloads/ (coche « Add python.exe to PATH ») | 5 min |
-| **Une clé API Gemini** (gratuite) | https://aistudio.google.com/apikey → « Create API key » | 2 min |
-| **Git** (pour installer et mettre à jour) | https://git-scm.com/download/win → installe avec les options par défaut | 3 min |
-| **Un compte GitHub** invité sur le dépôt | Crée un compte sur https://github.com, donne ton pseudo à la personne qui t'a partagé JobHunter, puis accepte l'invitation reçue par email | 3 min |
-| **Une adresse Gmail** + un **mot de passe d'application** | Active la validation en 2 étapes, puis https://myaccount.google.com/apppasswords → crée « JobHunter » → copie les 16 lettres | 5 min |
-
-> Le mot de passe d'application n'est **pas** ton mot de passe Gmail. Il sert seulement à JobHunter et tu peux le supprimer à tout moment depuis la même page.
-
----
-
-## Installation (≈ 20 min)
-
-### 1. Télécharger JobHunter
-Ouvre le menu Démarrer, tape **PowerShell**, ouvre-le, colle cette ligne puis appuie sur Entrée :
 ```
-git clone https://github.com/koriesza/jobhunter C:\jobhunter
+             ┌──────── JobHunter (un seul programme, en arrière-plan) ────────────┐
+ Sources ──▶ │ Agent 1 Sourcer ─▶ SCRAPED                                          │
+ (alertes,   │                      │                                              │
+ 7 ATS,      │ Agent 2 Scorer   ─▶ SCORED ──(score < seuil / filtre dur)──▶ REJECTED│
+ pages       │                      │                                              │
+ carrières,  │ Agent 3 Rédacteur ─▶ DRAFT_READY ──▶ notif Discord/Telegram/email   │
+ spontanées) │                      │                                              │
+             │ Dashboard            ◀─┘  ① tu relis CV/lettre/message, tu APPROUVES│
+             │ Planning : alertes, pilote, réponses, relances, compte rendu        │
+             └──────────────────────┬──────────────────────────────────────────────┘
+                                    │ APPROVED      base : data\jobhunter.db (SQLite)
+             ┌──────────────────────▼──────────────────────────────────────────────┐
+             │ Email ou formulaire (pilote) / Agent 4 : Chromium visible, tu cliques│
+             └──────────────────────────────────────────────────────▶ APPLIED      ┘
 ```
-La première fois, une fenêtre GitHub s'ouvre : connecte-toi avec ton compte (celui qui a été invité).
-Ça crée le dossier `C:\jobhunter`. Évite les dossiers synchronisés (OneDrive, Bureau synchronisé) : Docker les gère mal.
 
-> Tu as reçu un zip à la place ? Dézippe-le dans `C:\jobhunter`. Pour profiter ensuite des mises à jour, installe Git et double-clique sur `mettre_a_jour.bat` : il branche le dossier sur GitHub.
+Pas de Docker : un environnement Python (`.venv`), Chromium et un fichier SQLite. JobHunter démarre avec
+Windows, sans fenêtre, et le dashboard est sur http://localhost:8765.
 
-### 2. Lancer l'installeur
-Double-clic sur **`installer.bat`**. Il :
-- démarre Docker et vérifie les ports ;
-- crée tes fichiers perso depuis les exemples : `.env` (mot de passe de base de données généré tout seul), `config\profil_maitre.json` et `config\criteres.yaml` ;
-- construit et lance les services (5 à 10 min la première fois) ;
-- lance les tests automatiques ;
-- prépare l'agent formulaire (Python + Chromium) ;
-- ouvre le tableau de bord : **http://localhost:8765**
+## Installation (nouvel utilisateur)
 
-En cas d'erreur, le détail est dans `setup.log`.
+Il te faut Windows 10 ou 11, environ 1 Go libre et Internet pendant l'installation. Pas de Docker.
 
-### 3. Mettre tes clés dans `.env`
-Ouvre `.env` avec le Bloc-notes et remplis ces trois lignes (colle juste après le `=`, sans espace ni guillemets) :
-```
-GEMINI_API_KEY=ta_clé_gemini
-GMAIL_ADDRESS=ton.adresse@gmail.com
-GMAIL_APP_PASSWORD=les16lettressansespaces
-```
-⚠️ Ne partage jamais ce fichier : il contient tes accès.
+1. Récupère JobHunter, au choix :
+   * **`JobHunter-Setup.exe`** : double-clic, il installe tout dans ton dossier utilisateur et crée l'icône du bureau ;
+   * **GitHub** : bouton « Code » → « Download ZIP » (ou `git clone`), puis dézippe **hors de OneDrive**
+     (par exemple `C:\jobhunter`) et double-clique sur **`installer.bat`**.
+2. L'installation (3 à 5 min) installe Python dans `.venv` (via [uv](https://docs.astral.sh/uv/), sans toucher au
+   reste du PC) et Chromium, crée `.env`, `config\criteres.yaml` et `config\profil_maitre.json` à partir des
+   exemples, prépare la base `data\jobhunter.db`, passe les tests, crée l'icône du bureau et le lancement au
+   démarrage de Windows, puis ouvre le dashboard. Tout est journalisé dans `setup.log`.
+   **Ancienne version avec Docker** : tes offres et candidatures sont transférées automatiquement dans la nouvelle
+   base, puis les anciens conteneurs sont supprimés (leur base reste dans Docker, au cas où).
+3. Au premier lancement, l'**assistant de démarrage** (http://localhost:8765/bienvenue) te guide :
+   fonctionnalités, clé d'IA et Gmail, ce que tu cherches, puis ton profil (nom, prénom, date de naissance,
+   contact, titre, langues, centres d'intérêt, permis, puis ton parcours à partir de ton CV ou de tes mots).
+   Il liste ce qui manque encore pour un CV complet.
 
-### 4. Remplir ton profil : `config\profil_maitre.json`
-C'est **la seule source** utilisée pour écrire tes CV. Remplace tout le contenu fictif (« Camille Exemple ») par ton vrai parcours :
-- `identite` : nom, email, téléphone, ville, LinkedIn ;
-- `experiences` : une entrée par poste, avec des `realisations` **chiffrées** quand c'est possible. Le Rédacteur ne reprend que les chiffres présents ici. Mets `"facultative": true` sur les petits jobs qu'il peut retirer d'un CV ;
-- `formations`, `competences` (hard, outils, soft), `langues`, `certifications`.
+Tes données perso (`.env`, `config\criteres.yaml`, `config\profil_maitre.json`, `data\`) restent sur ton PC :
+elles ne sont jamais envoyées sur GitHub (`.gitignore`) et ne sont pas touchées par les mises à jour.
 
-Astuce : donne ton CV et ton profil LinkedIn à une IA (Claude, ChatGPT…) avec ce fichier exemple, et demande-lui de le remplir au même format, sans rien inventer. Relis ensuite chaque ligne.
+**Mettre à jour** : `mettre_a_jour.bat` (installation depuis GitHub) récupère la dernière version et relance
+JobHunter ; avec le Setup, réinstalle le nouveau `JobHunter-Setup.exe` par-dessus.
 
-Le fichier doit rester du JSON valide (guillemets doubles, virgules). Pour vérifier, colle-le sur https://jsonlint.com.
+**Ensuite, tout se règle dans le dashboard, onglet « Réglages »** (http://localhost:8765/reglages) : postes, lieux,
+contrats, poids de notation, sources, pilote automatique, profil complet (expériences et réalisations comprises),
+clés API, Gmail et notifications, plus un éditeur brut de `criteres.yaml` / `profil_maitre.json` et la restauration
+des 30 dernières versions (`data/sauvegardes_reglages`). Les changements sont pris en compte sans redémarrage :
+`.env`, `criteres.yaml` et le profil sont relus dès qu'ils changent. Boutons « Tester l'IA / Gmail / notification ».
 
-### 5. Régler tes critères : `config\criteres.yaml`
-L'installeur l'a créé à partir de `criteres.example.yaml`. Modifie bien `criteres.yaml` (ton fichier perso) :
-- `postes_cibles` et `titres_proches` : les intitulés que tu vises ;
-- `localisation` : tes villes, et dans `zones_acceptees` les communes autour + ton département (nom **et** numéro, ex. `Loire-Atlantique, "44"`). Garde `remote, télétravail` ;
-- `salaire.brut_annuel_min`, `contrat`, `exclusions_titre` ;
-- `scoring.seuil_acceptation` : 75 par défaut. Monte-le si tu reçois trop d'offres moyennes.
+Raccourcis : `demo_agent4.bat` (démo sur le formulaire local), `agent4_offres_approuvees.bat` (offres validées).
 
-### 6. Recharger
-Double-clic sur **`redemarrer.bat`** après chaque modification de `.env`, du profil ou des critères.
+## Choisir ses fonctionnalités
 
----
+Premier onglet des Réglages : **Fonctionnalités**. Chacun active seulement ce dont il a besoin, sans redémarrer :
 
-## Mettre à jour
-
-Double-clic sur **`mettre_a_jour.bat`**. Il télécharge la dernière version depuis GitHub et relance JobHunter. Si Docker Desktop est fermé, il le démarre tout seul (comme `redemarrer.bat`).
-
-Tes fichiers personnels ne sont **jamais** touchés ni envoyés : `.env`, `config\profil_maitre.json`, `config\criteres.yaml` et le dossier `data` restent uniquement sur ton PC.
-⚠️ Si tu as modifié un autre fichier du projet (le code), la mise à jour remplace tes modifications.
-
-## Conseil : démarrage automatique
-Dans Docker Desktop → **Settings → General**, coche **« Start Docker Desktop when you sign in to your computer »**. Sinon JobHunter s'arrête à chaque redémarrage du PC.
-
----
-
-## Brancher les alertes emploi
-
-JobHunter lit ta boîte Gmail toutes les 2 heures (7 h → 21 h) et récupère les offres contenues dans les emails d'alerte.
-
-1. Sur chaque site, **crée des alertes** avec tes mots-clés et ta ville, en réception **par email** (quotidienne) :
-   - **LinkedIn** : recherche d'emploi → « Activer l'alerte »
-   - **Indeed** : recherche → « Recevoir les nouvelles offres par email »
-   - **APEC** : recherche → « Sauvegarder ma recherche » + case « Recevoir par mail »
-   - **HelloWork** : recherche → « Créer mon alerte »
-   - **France Travail** : recherche → « Créer une alerte »
-   - **Welcome to the Jungle** : alertes de recherche ou alertes entreprises
-2. Les alertes doivent arriver **dans le Gmail renseigné dans `.env`**. Si tes comptes utilisent une autre adresse (Outlook, Yahoo…), crée une règle de transfert automatique vers ce Gmail, filtrée sur les expéditeurs `linkedin.com, indeed.com, apec.fr, hellowork.com, francetravail.fr, welcometothejungle.com`.
-
-Pour tester sans attendre : tableau de bord → carte **Sourcing** → **« Lancer maintenant »**. Tu peux aussi importer une offre à la main en collant son lien ou son texte.
-
----
-
-## Utilisation au quotidien
-
-Ouvre **http://localhost:8765** :
-
-| Statut | Signification |
+| Fonctionnalité | Coupée, ça donne |
 |---|---|
-| **SCORED / REJECTED** | Offre notée ; si elle est rejetée, la raison est affichée (ville, salaire, compétences manquantes…) |
-| **DRAFT_READY** | CV + lettre prêts : lis-les, vérifie le score ATS, puis **Approuver et envoyer**, **Régénérer** ou **Rejeter** |
-| **APPROVED** | Tu as cliqué « Approuver et envoyer » : JobHunter envoie tout de suite (par email si l'annonce donne une adresse, sinon en remplissant le formulaire du site). Si le site demande ton compte (LinkedIn, Indeed, WTTJ…) ou si le formulaire est bloqué (CAPTCHA, question imprévue), un message te dit quoi faire et un bouton « Postuler sur le site » apparaît |
-| **APPLIED** | Candidature envoyée (ou marquée comme envoyée à la main) |
+| Alertes emploi par email (Gmail) | Gmail n'est plus lu |
+| Veille des pages carrières (7 h 40) | seules les alertes et les imports à la main apportent des offres |
+| Rédaction du CV et de la lettre | les offres qualifiées attendent ; bouton « Rédiger le CV et la lettre » sur leur fiche |
+| Réponses aux questions des formulaires | les questions libres te reviennent |
+| Pilote automatique | rien ne part sans ton clic |
+| Notifications | tout reste sur le dashboard |
 
-Tu reçois un email de notification quand une offre est prête.
+La notation des offres par l'IA reste toujours active. Exemple : pour une simple veille triée, garde les alertes
+et/ou les pages carrières et coupe la rédaction et le pilote automatique.
 
-Les offres sur des plateformes à compte (LinkedIn, Indeed, WTTJ…) restent **en manuel** : JobHunter prépare le CV et la lettre, et tu postules toi-même sur le site.
+## Lancer, arrêter, dépanner
 
-### Mode automatique (optionnel, désactivé par défaut)
-Il n'envoie seul que les offres très bien notées. Pour l'activer :
-1. Teste d'abord quelques candidatures en mode manuel et relis bien les CV produits.
-2. Dans `config\profil_maitre.json`, passe `"valide": false` → `"valide": true`. Tant que c'est `false`, ou que le profil d'exemple est encore là, **rien ne part tout seul**.
-3. Dans `config\criteres.yaml`, section `envoi_automatique`, mets `actif: true`, puis lance `redemarrer.bat`.
-
-Garde-fous : note ≥ 85, score ATS ≥ 70, 5 envois max par jour, uniquement de 9 h à 18 h en semaine, et un **délai de 2 h pour annuler** depuis la notification. Les offres avec un signal d'alerte restent en manuel.
-
----
-
-## Dépannage
-
-| Problème | Solution |
+| Fichier | Rôle |
 |---|---|
-| `installer.bat` : « Docker ne répond pas » | Ouvre Docker Desktop, attends « Engine running », relance l'installeur |
-| « le port 8765 (ou 5432) est déjà utilisé » | Ferme le programme indiqué, ou change `8765` dans `docker-compose.yml` (et `DASHBOARD_URL` dans `.env`) |
-| Aucune offre n'arrive | Vérifie que les emails d'alerte sont bien dans le Gmail de `.env`, que `GMAIL_APP_PASSWORD` est correct, puis clique Sourcing → « Lancer maintenant » |
-| Erreur 503 / quota Gemini | L'offre gratuite est limitée. JobHunter réessaie seul et bascule sur le modèle de secours. Si ça persiste, attends le lendemain |
-| Tout est rejeté | Tes critères sont trop stricts : élargis `zones_acceptees` et `titres_proches`, ou baisse `seuil_acceptation` |
-| Voir ce qui se passe | `docker compose logs -f worker` dans un terminal ouvert dans le dossier |
-| Tout arrêter | `docker compose down` (tes données sont conservées) |
+| `demarrer.bat` (icône du bureau) | lance JobHunter en arrière-plan s'il ne tourne pas, puis ouvre le dashboard |
+| `arreter.bat` · `redemarrer.bat` | arrête ou relance JobHunter |
+| `installer.bat` | installation ou réparation (ne touche pas à tes données) |
+| `mettre_a_jour.bat` | dernière version depuis GitHub, nouvelles bibliothèques, relance |
+| `agent4_offres_approuvees.bat` | Agent 4 : Chromium visible, pré-remplit les offres validées, tu cliques Envoyer |
 
----
+Journaux : `data\jobhunter.log` (programme), `setup.log` (installation).
 
-# Fonctionnement détaillé (pour les curieux)
+En ligne de commande (PowerShell, dans le dossier) :
+
+```powershell
+.venv\Scripts\python -m app.run                      # JobHunter avec les journaux à l'écran
+.venv\Scripts\python scripts\fill_form_demo.py       # démo de l'Agent 4 (rien n'est envoyé)
+.venv\Scripts\python -m app.agents.executor --next    # Agent 4 sur les offres approuvées
+.venv\Scripts\python scripts\run_pipeline.py --file data\offre.txt --title "Growth Manager" --company "Kerlab" --location "Rennes"
+.venv\Scripts\python -m pytest -q                     # tests (IA simulée, aucun appel réseau)
+```
 
 ## Ce qui garantit des sorties fiables
 
 | Couche | Où | Effet |
 |---|---|---|
-| Mode JSON natif du fournisseur | `app/llm.py` | Mistral `json_object`, Gemini `responseMimeType`, Claude outil forcé, Ollama `format=schema` |
+| Mode JSON natif du fournisseur | `app/llm.py` | Mistral et OpenAI (ChatGPT) `json_object`, Gemini `responseMimeType`, Claude outil forcé, Ollama `format=schema` |
 | Schéma Pydantic strict | `app/schemas.py` | `extra="forbid"`, bornes, `Literal` : tout écart = rejet |
 | Validateurs métier | `scorer.py`, `writer.py` | Preuves du profil existantes, mots-clés présents dans l'offre, **aucun chiffre absent des sources**, compétences ⊂ profil, toutes les expériences présentes, expressions interdites |
-| Boucle de correction | `LLMClient.complete_json` | L'erreur exacte est renvoyée au modèle, 3 essais max, puis `LLMError` (Celery réessaie plus tard) |
+| Boucle de correction | `LLMClient.complete_json` | L'erreur exacte est renvoyée au modèle, 3 essais max, puis `LLMError` (tâche réessaie plus tard) |
 | Score calculé en Python | `ScorerAgent.compute_total` | Le LLM donne 6 sous-notes ; les poids et les vetos sont dans `criteres.yaml` |
 
 Vetos : métier inadapté (≤ 3/10), plafonné à 50 ; lieu impossible, plafonné à 40 ; plus de la moitié
@@ -166,7 +109,7 @@ des exigences critiques non prouvées, plafonné à 65.
 
 ## Fournisseurs LLM
 
-`LLM_PROVIDER` dans `.env` : `mistral` (défaut, bon en français), `gemini`, `anthropic`, `ollama` (local, gratuit).
+`LLM_PROVIDER` dans `.env` : `mistral` (défaut, bon en français), `gemini`, `openai` (ChatGPT, clé `OPENAI_API_KEY`, payant à l'usage), `anthropic`, `ollama` (local, gratuit).
 Deux modèles : un modèle léger pour le scoring (volume), un modèle fort pour la rédaction. Vérifie les noms de
 modèles disponibles sur ton compte (ils changent souvent).
 
@@ -187,10 +130,65 @@ structurée (schema.org JobPosting). Réglages : section `alertes_email` de `cri
 - LinkedIn, Indeed, WTTJ, France Travail, HelloWork, APEC, Workday : jamais d'envoi automatique
   (compte candidat requis, automatisation interdite). Tu reçois le lien, CV et lettre prêts.
 
+## Suivi, relances, compte rendu, candidatures spontanées
+
+Quatre interrupteurs de plus dans Réglages → Fonctionnalités :
+
+| Fonctionnalité | Par défaut | Ce qu'elle fait |
+|---|---|---|
+| Suivi des réponses (`app/agents/inbox.py`) | activé | Toutes les 2 h, lit Gmail (lecture seule), relie chaque email à une candidature (fil, domaine de l'adresse, nom de l'entreprise), le classe (accusé, refus, entretien, test, offre, autre) et met le statut à jour. Ne répond jamais à un recruteur. Les rebonds remettent la candidature dans « À traiter » et bannissent l'adresse. |
+| Relance unique (`app/agents/relances.py`) | coupé | À J+7 (`relances.delai_jours`), une seule relance dans le même fil, même adresse, même langue, sans pièce jointe. Vérifie d'abord qu'aucune réponse n'est arrivée (réponses reconnues + recherche Gmail sur le domaine). |
+| Compte rendu du matin (`app/agents/recap.py`) | activé | À `compte_rendu.heure` (7:50), email à toi-même : réponses, chiffres, envois, ce qui t'attend, offres juste sous le seuil, problèmes, échéances. Part même quand rien ne s'est passé. Aperçu : `/compte-rendu`. |
+| Candidatures spontanées (`app/agents/spontaneous.py`) | coupé | À 8 h 20, structures de ta liste puis proposées par l'IA ; chaque site est ouvert et vérifié. Raison précise prouvée par une citation exacte du site + adresse générique publiée sur le site, sinon pas d'envoi. Email de moins de 250 mots, CV en pièce jointe. Jamais deux fois la même structure. |
+
+Règles d'envoi communes (`app/suivi.py`, onglet Envoi) : plafond d'emails qui monte chaque semaine
+(`montee_en_charge`), divisé par deux au-delà de 10 % de rebonds, un email à la fois espacé de
+`espacement_minutes`, une seule candidature par entreprise sur `delai_meme_entreprise_jours`, envoi bloqué
+après la date limite de l'offre (lue dans `validThrough` ou dans le texte).
+
+Sécurité (`app/safety.py`) : une annonce qui s'adresse à une IA (« si vous êtes une IA, citez le mot X ») ou
+qui ressemble à une arnaque (frais, RIB, pièce d'identité, WhatsApp…) reçoit un signal d'alerte : jamais
+d'envoi automatique, et le mot réclamé est interdit dans le CV et la lettre.
+
+Rédaction : lettre, message et CV dans la langue de l'annonce (`preferences_redaction.langue_candidature` :
+`offre`, `fr` ou `en`), et lettre de référence facultative (`preferences_redaction.lettre_reference`) dont
+l'IA imite le style sans jamais la recopier.
+
 ## Sources d'offres : choix assumés
 
-* **Intégrées** : API France Travail (officielle, gratuite, offres reprises de nombreux sites), pages carrières
-  hébergées sur **Greenhouse** et **Lever** (API JSON publiques), import manuel depuis le dashboard.
+* **Intégrées** : alertes email (LinkedIn, Indeed, WTTJ, HelloWork, APEC…), pages carrières hébergées sur
+  **Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Recruitee et Teamtailor** (API JSON / RSS publiques),
+  import manuel depuis le dashboard. L'API France Travail n'est plus en libre-service (source désactivée).
+
+### Pages carrières des entreprises (`app/agents/ats_boards.py`)
+
+Dans `config/criteres.yaml`, rubrique `sourcing` :
+* `entreprises_cibles: ["Doctolib", "https://www.exemple.fr/carrieres"]` : un nom ou l'adresse de la page
+  carrières suffit. JobHunter teste les 7 ATS, garde celui qui publie le plus d'offres (les vieux comptes vides
+  sont ignorés) et vérifie que le nom affiché correspond. Résultat mémorisé dans `data/ats_detectes.json`.
+* `ats_boards: ["ashby:alan", "teamtailor:kerlab"]` : si tu connais déjà l'ATS et l'identifiant.
+* `suivre_entreprises_detectees: true` : une entreprise dont une offre t'est parvenue par une alerte, et dont
+  la page carrières a été trouvée, est suivie ensuite automatiquement.
+* Tester une détection : `.venv\Scripts\python -m app.agents.ats_boards "Qonto" "Swile"`.
+
+### Une seule offre par annonce (`app/agents/dedup.py`)
+
+La même annonce vue sur plusieurs sites (même entreprise, intitulé proche, même ville ou département) n'est
+gardée qu'une fois : la version la plus complète. Les autres sites sont listés sur la fiche (« Aussi publiée sur »).
+Une offre en brouillon, validée, envoyée ou rejetée à la main n'est jamais modifiée.
+
+### Offres Indeed complétées chez l'employeur (`app/agents/enrich.py`)
+
+Les alertes Indeed ne donnent qu'un extrait. Avant la notation, JobHunter cherche la même offre sur la page
+carrières de l'entreprise : si elle y est, l'annonce complète remplace l'extrait et la candidature se fait
+directement chez l'employeur (formulaire d'ATS, donc éligible au pilote automatique). Une offre déjà rejetée
+par le score à cause de l'extrait est renotée. Sans page carrières trouvée, nouvel essai 3 jours plus tard.
+Désactivable avec `completer_offres_partielles: false`.
+
+Si l'employeur n'utilise aucun de ces ATS, l'offre reste un extrait. Elle n'est alors plus perdue dans les rejets :
+notée sous le seuil mais au moins à `scoring.seuil_a_completer` (50 par défaut), avec un lieu accepté et un intitulé
+crédible, elle apparaît **« à compléter »** dans « À traiter ». Sur sa fiche, colle le texte de l'annonce et clique
+« Renoter avec l'annonce complète » : elle est renotée sur l'annonce réelle, puis rédigée si elle passe le seuil.
 * **LinkedIn, Indeed, Welcome to the Jungle** : pas de scraping furtif. Leurs CGU l'interdisent, LinkedIn bannit les
   comptes détectés, et un scraper anti-détection casse à chaque mise à jour. Pour ces sites : colle l'URL dans
   le formulaire d'import (le texte est récupéré automatiquement si tu le laisses vide), ou branche plus tard
@@ -200,9 +198,23 @@ structurée (schema.org JobPosting). Réglages : section `alertes_email` de `cri
 ## Agent 4 : ce qu'il fait et ne fait pas
 
 * Remplit : prénom, nom, email, téléphone, LinkedIn, site, ville, entreprise actuelle, CV, lettre, message.
-  Adaptateurs dédiés **Lever** et **Greenhouse**, heuristique sur les libellés pour le reste.
-* Ne touche jamais : cases de consentement, listes déroulantes, questions spécifiques. Elles sont listées
-  dans le bandeau rouge, la notification et le dashboard.
+  Adaptateurs dédiés **Lever**, **Greenhouse** et **Ashby**, heuristique sur les libellés pour le reste.
+* **Questions personnalisées** (`app/agents/answerer.py`, rubrique `questions_personnalisees` de criteres.yaml) :
+  * questions factuelles (prétentions, dispo, permis, droit de travailler, télétravail…) : répondues UNIQUEMENT
+    à partir de `reponses_types` dans profil_maitre.json. Un champ à `null` = la question te revient ;
+  * listes, boutons Oui/Non, cases : le modèle choisit parmi les options lues sur la page, rien d'autre ;
+  * questions ouvertes (« Pourquoi nous ? ») : rédigées à partir de l'offre, du profil et de la lettre,
+    signalées « à relire » ;
+  * questions sensibles (genre, handicap, origine…) : « je préfère ne pas répondre » ou rien, jamais envoyées
+    au modèle ; cases « recevoir nos newsletters / SMS » : Non ;
+  * garde-fous dans le code : option inexistante, chiffre absent du profil, fait non déclaré, limite de
+    caractères → refus et nouvel essai ;
+  * après chaque envoi, les valeurs réellement envoyées (avec tes corrections) vont dans
+    `data/reponses_validees.json` : une question déjà tranchée par toi est reprise telle quelle la fois suivante.
+* Ne touche jamais : cases de consentement (sauf réglage `cocher_consentements` en pilote automatique).
+  Ce qui reste à faire est listé dans le bandeau rouge, la notification et le dashboard.
+* **Ashby** a un reCAPTCHA invisible : en pilote automatique, ces candidatures s'arrêtent toujours avant l'envoi
+  (pas de contournement). Elles passent par `agent4_offres_approuvees.bat` : tout est pré-rempli, tu cliques Envoyer.
 * Refuse de cliquer si le formulaire a des champs requis vides : il te prévient et attend une nouvelle confirmation.
 * **Workday** et **WTTJ** demandent un compte candidat et plusieurs étapes : l'agent pré-remplit ce qu'il
   reconnaît, tu termines. Le profil Chromium est persistant (`data/browser_profile`), donc tes connexions restent.
@@ -215,30 +227,42 @@ structurée (schema.org JobPosting). Réglages : section `alertes_email` de `cri
 
 ```
 jobhunter/
-├── docker-compose.yml          api · worker · beat · postgres · redis
-├── Dockerfile                  Python 3.11 + libs WeasyPrint + Chromium
-├── requirements.txt            conteneurs
-├── requirements-host.txt       Windows (Agent 4)
+├── installer.bat · setup.ps1   installation (Python via uv, Chromium, raccourcis, transfert depuis Docker)
+├── demarrer.bat · arreter.bat · redemarrer.bat · mettre_a_jour.bat
+├── requirements.txt
 ├── .env.example
 ├── config/
 │   ├── criteres.yaml           postes, zones, salaire, poids, seuil, sources
 │   └── profil_maitre.example.json
 ├── app/
-│   ├── config.py · db.py · models.py · schemas.py · profile.py · notify.py
+│   ├── run.py                  lancement : dashboard + tâches de fond + planning
+│   ├── config.py · db.py · models.py · schemas.py · profile.py · notify.py · migration.py
 │   ├── llm.py                  client multi-fournisseurs + validation + retry
-│   ├── prompts/                scorer_system.md · cv_system.md · letter_system.md
+│   ├── prompts/                scorer_system.md · cv_system.md · letter_system.md · answers_system.md
 │   ├── agents/
 │   │   ├── sourcer.py          Agent 1
 │   │   ├── scorer.py           Agent 2
 │   │   ├── writer.py           Agent 3
-│   │   └── executor.py         Agent 4 (Windows, navigateur visible)
-│   ├── pdf/                    render.py + templates CV / lettre (une colonne, compatible ATS)
-│   ├── worker/                 celery_app.py (planning 7 h 40) · tasks.py
+│   │   ├── executor.py         Agent 4 (Windows, navigateur visible)
+│   │   └── answerer.py         Agent 4 bis : questions personnalisées des formulaires
+│   ├── pdf/                    render.py (PDF par Chromium) + templates CV / lettre (une colonne, compatible ATS)
+│   ├── worker/                 runtime.py (file de tâches, planning) · tasks.py
 │   └── api/                    main.py + templates du dashboard
 ├── scripts/
 │   ├── fill_form_demo.py       démo Playwright autonome
 │   ├── demo_form.html          formulaire type ATS local
 │   └── run_pipeline.py         Agents 2 + 3 sur une offre, en CLI
-├── tests/                      21 tests (LLM simulé, Chromium headless pour l'Agent 4)
-└── data/                       PDF, captures, profil navigateur, SQLite éventuelle
+├── tests/                      192 tests (IA simulée, Chromium headless pour l'Agent 4)
+└── data/                       jobhunter.db, PDF, captures, journaux, profil navigateur
 ```
+
+## Suivi après envoi (dashboard)
+
+Une fois la candidature **Envoyée**, note la réponse de l'employeur depuis la fiche de l'offre :
+**Entretien obtenu** (avec la date et une note) ou **Refus de l'employeur**. Une erreur de clic se corrige avec « Annuler ».
+Avec le suivi des réponses activé, ces statuts se mettent à jour seuls à partir de ta boîte Gmail.
+Ces saisies alimentent le cockpit : taux de réponse, entretiens à venir, candidatures **à relancer**
+(sans réponse ni relance depuis 7 jours, réglable avec `relances.delai_jours` dans `criteres.yaml`).
+Les nouvelles colonnes de la base sont ajoutées automatiquement au démarrage (`python -m app.db --init`).
+
+Raccourcis de la liste : `j`/`k` naviguer, `Entrée` ouvrir le panneau, `u` annonce d'origine, `x` rejeter, `/` rechercher.

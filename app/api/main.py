@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -17,15 +17,18 @@ from starlette.requests import Request
 
 from app.config import get_settings
 from app.db import SessionLocal, init_db
-from app.models import Offer, OfferStatus
+from app.models import Application, Offer, OfferStatus, Score
 
 log = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    from app.worker import runtime
     init_db()
+    runtime.start()            # tâches de fond et planning, dans ce même programme
     yield
+    runtime.stop()
 
 
 app = FastAPI(title="JobHunter", lifespan=lifespan)
@@ -40,8 +43,162 @@ async def _transition_refusee(request: Request, exc: ValueError):
         f"<p style='font-family:sans-serif'>Action impossible : {html.escape(str(exc))}</p>"
         "<p style='font-family:sans-serif'><a href='/'>Retour au tableau de bord</a></p>", status_code=409)
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+
+
+def send_stalled(a) -> bool:
+    """Offre approuvée depuis plus de 5 min sans résultat d'envoi : l'envoi n'est jamais parti."""
+    if a is None or a.send_log or a.approved_at is None:
+        return False
+    at = a.approved_at if a.approved_at.tzinfo else a.approved_at.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - at).total_seconds() > 300
+
+
+templates.env.globals["send_stalled"] = send_stalled
+
+
+def _is_partial(description: Optional[str]) -> bool:
+    from app.agents.dedup import is_partial
+    return is_partial(description)
+
+
+templates.env.globals["is_partial"] = _is_partial
+
+
+def _deadline_label(o: Offer) -> Optional[str]:
+    """« limite le 15/12 » pour une offre encore à traiter, « date limite dépassée » si elle est passée."""
+    from app import suivi
+    if not o.deadline or o.status not in (OfferStatus.SCRAPED, OfferStatus.SCORED, OfferStatus.DRAFT_READY,
+                                          OfferStatus.APPROVED, OfferStatus.REJECTED):
+        return None
+    if suivi.deadline_passed(o):
+        return "date limite dépassée"
+    from zoneinfo import ZoneInfo
+    d = suivi._aware(o.deadline).astimezone(ZoneInfo("Europe/Paris"))
+    return f"limite le {d:%d/%m}"
+
+
+templates.env.globals["deadline_label"] = _deadline_label
+
+
+def _last_reply(o: Offer):
+    """Dernière réponse de l'employeur reconnue dans ta boîte mail (hors rebonds et messages ignorés)."""
+    msgs = [m for m in (o.messages or []) if m.category not in ("ignore", "rebond")]
+    return msgs[-1] if msgs else None
+
+
+templates.env.globals["last_reply"] = _last_reply
+
+
+def _waiting_for_address(o: Offer) -> bool:
+    from app.agents.spontaneous import waiting_for_address
+    return waiting_for_address(o)
+
+
+templates.env.globals["waiting_for_address"] = _waiting_for_address
+REPLY_LABELS = {"accuse_reception": "accusé de réception", "refus": "refus", "entretien": "entretien proposé",
+                "test": "test ou étude de cas", "offre": "proposition d'embauche", "autre": "réponse à lire",
+                "rebond": "adresse invalide (rebond)", "ignore": "sans rapport"}
+templates.env.globals["REPLY_LABELS"] = REPLY_LABELS
+from app import features as _features  # noqa: E402
+templates.env.globals["feature"] = _features.enabled
+A_COMPLETER = "A_COMPLETER"          # pseudo-statut du filtre : rejetée sur un extrait, en attente du texte complet
+A_COMPLETER_JOURS = 30
+
+
+def _a_completer(s: Session) -> list[Offer]:
+    """Offres d'alerte partielles mises de côté « à compléter » par le Scorer (récentes uniquement)."""
+    from app.agents.scorer import is_a_completer
+    since = datetime.now(timezone.utc) - timedelta(days=A_COMPLETER_JOURS)
+    rejected = s.scalars(select(Offer).join(Score).where(
+        Offer.status == OfferStatus.REJECTED, Offer.scraped_at >= since)).all()
+    return [o for o in rejected if is_a_completer(o)]
+
+from app.api.reglages_web import router as reglages_router  # noqa: E402  (onglet Réglages)
+app.include_router(reglages_router)
+from app.api.bienvenue import router as bienvenue_router, should_show as _bienvenue_a_montrer  # noqa: E402
+app.include_router(bienvenue_router)
 ORDER = [OfferStatus.APPROVED, OfferStatus.DRAFT_READY, OfferStatus.SCORED, OfferStatus.SCRAPED,
-         OfferStatus.APPLIED, OfferStatus.REJECTED]
+         OfferStatus.APPLIED, OfferStatus.REJECTED, OfferStatus.INTERVIEW, OfferStatus.EMPLOYER_REJECTED]
+# « À traiter » : tout ce qui demande encore une action (de toi ou d'un agent)
+ACTIVE = [OfferStatus.APPROVED, OfferStatus.DRAFT_READY, OfferStatus.SCORED, OfferStatus.SCRAPED, OfferStatus.INTERVIEW]
+SENT = [OfferStatus.APPLIED, OfferStatus.INTERVIEW, OfferStatus.EMPLOYER_REJECTED]
+RELANCE_JOURS = 7    # défaut ; réglable dans criteres.yaml → relances.delai_jours
+
+
+def relance_jours() -> int:
+    """Une candidature sans réponse depuis ce délai est « à relancer » (relance automatique ou à faire toi-même)."""
+    try:
+        from app.config import load_criteres
+        return int(((load_criteres() or {}).get("relances") or {}).get("delai_jours", RELANCE_JOURS))
+    except Exception:  # noqa: BLE001 — fichier illisible : valeur par défaut
+        return RELANCE_JOURS
+
+
+def _priority(o: Offer) -> int:
+    """Ordre de la liste : d'abord ce qui t'attend, puis ce qui avance tout seul."""
+    from app import suivi
+    a = o.application
+    if o.status == OfferStatus.APPROVED and a and a.filled_at and not a.submit_decision:
+        return 0                                   # un navigateur attend ton clic
+    if o.status in (OfferStatus.DRAFT_READY, OfferStatus.SCORED, OfferStatus.APPROVED) and suivi.deadline_soon(o):
+        return 0                                   # date limite dans moins de 3 jours
+    return {OfferStatus.DRAFT_READY: 1, OfferStatus.INTERVIEW: 2, OfferStatus.APPROVED: 3,
+            OfferStatus.SCORED: 4, OfferStatus.SCRAPED: 5}.get(o.status, 6)
+
+
+def _parse_local(value: str, tz_offset: str) -> Optional[datetime]:
+    """Champ datetime-local (heure de ton navigateur) -> datetime UTC.
+    tz_offset = Date.getTimezoneOffset() envoyé par le navigateur (minutes, -60 en hiver à Paris)."""
+    value = (value or "").strip()
+    if not value:
+        return None
+    try:
+        local = datetime.fromisoformat(value)
+    except ValueError as e:
+        raise ValueError(f"Date d'entretien illisible : {value}") from e
+    if local.tzinfo:
+        return local.astimezone(timezone.utc)
+    try:
+        return (local + timedelta(minutes=int(tz_offset))).replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        try:
+            from zoneinfo import ZoneInfo
+            return local.replace(tzinfo=ZoneInfo("Europe/Paris")).astimezone(timezone.utc)
+        except Exception:  # noqa: BLE001 — pas de base de fuseaux : on suppose l'heure de Paris en hiver
+            return (local - timedelta(hours=1)).replace(tzinfo=timezone.utc)
+
+
+def _kpis(s: Session) -> dict:
+    """Chiffres du cockpit, calculés en SQL (base SQLite)."""
+    now = datetime.now(timezone.utc)
+    day_ago = now - timedelta(days=1)
+    n = lambda q: s.scalar(q) or 0  # noqa: E731
+    sent = n(select(func.count()).select_from(Offer).where(Offer.status.in_(SENT)))
+    answered = n(select(func.count()).select_from(Offer).where(
+        Offer.status.in_([OfferStatus.INTERVIEW, OfferStatus.EMPLOYER_REJECTED])))
+    interviews = n(select(func.count()).select_from(Application).join(Offer).where(
+        Application.interview_at.is_not(None), Offer.status.in_(SENT)))
+    upcoming = s.scalars(
+        select(Offer).join(Application).where(Offer.status == OfferStatus.INTERVIEW,
+                                              Application.interview_at >= now - timedelta(hours=2))
+        .order_by(Application.interview_at).limit(3)).all()
+    upcoming_n = n(select(func.count()).select_from(Offer).join(Application).where(
+        Offer.status == OfferStatus.INTERVIEW, Application.interview_at >= now - timedelta(hours=2)))
+    return {
+        "sent": sent,
+        "answered": answered,
+        "interviews": interviews,
+        "response_rate": round(100 * answered / sent) if sent else None,
+        "upcoming": upcoming,
+        "upcoming_n": upcoming_n,
+        "qualified_24h": n(select(func.count()).select_from(Score).join(Offer).where(
+            Score.created_at >= day_ago, Score.total > 0, Offer.status != OfferStatus.REJECTED)),
+        "new_24h": n(select(func.count()).select_from(Offer).where(Offer.scraped_at >= day_ago)),
+        "to_follow_up": n(select(func.count()).select_from(Offer).join(Application).where(
+            Offer.status == OfferStatus.APPLIED, Application.followup_at.is_(None),
+            Application.applied_at < now - timedelta(days=relance_jours()))),
+        "relance_jours": relance_jours(),
+    }
 
 
 def db() -> Session:
@@ -68,48 +225,71 @@ def _back(offer_id: Optional[int] = None) -> RedirectResponse:
 
 
 def dispatch_pipeline(offer_id: int) -> None:
-    """Celery si Redis répond, sinon exécution directe (pratique pour tester sans Docker)."""
-    try:
-        from app.worker.tasks import enqueue_pipeline
-        enqueue_pipeline(offer_id)
-    except Exception as e:  # noqa: BLE001
-        log.warning("Celery indisponible (%s) : exécution directe", e)
-        from app.agents.scorer import ScorerAgent
-        from app.agents.writer import WriterAgent
-        s = SessionLocal()
-        try:
-            o = s.get(Offer, offer_id)
-            if ScorerAgent().score_offer(s, o).accepted:
-                WriterAgent().run(s, o)
-            s.commit()
-        finally:
-            s.close()
+    """Notation puis rédaction en arrière-plan (app/worker/runtime.py)."""
+    from app.worker.tasks import enqueue_pipeline
+    enqueue_pipeline(offer_id)
 
 
 # ───────────────────────── Pages ─────────────────────────
 
 @app.get("/")
-def dashboard(request: Request, status: Optional[str] = None, s: Session = Depends(db)):
+def dashboard(request: Request, status: Optional[str] = None, relance: bool = False, s: Session = Depends(db)):
+    if _bienvenue_a_montrer():          # premier lancement : l'assistant de démarrage d'abord
+        return RedirectResponse("/bienvenue", status_code=303)
     counts = dict(s.execute(select(Offer.status, func.count()).group_by(Offer.status)).all())
+    a_completer = _a_completer(s)
     q = select(Offer).order_by(Offer.updated_at.desc()).limit(200)
-    if status:
+    if status == A_COMPLETER:
+        q = q.where(Offer.id.in_([o.id for o in a_completer] or [-1]))
+    elif status:
         q = q.where(Offer.status == OfferStatus(status))
     else:
-        q = q.where(Offer.status.in_([OfferStatus.APPROVED, OfferStatus.DRAFT_READY, OfferStatus.SCORED, OfferStatus.SCRAPED]))
+        q = q.where(Offer.status.in_(ACTIVE))
+    rj = relance_jours()
+    if relance:   # candidatures envoyées sans réponse ni relance depuis rj jours
+        q = q.join(Application).where(
+            Offer.status == OfferStatus.APPLIED, Application.followup_at.is_(None),
+            Application.applied_at < datetime.now(timezone.utc) - timedelta(days=rj))
     offers = s.scalars(q).all()
-    offers.sort(key=lambda o: (ORDER.index(o.status), -(o.score.total if o.score else 0)))
+    if not status and not relance:   # « À traiter » : elles attendent une action de toi (coller l'annonce)
+        offers += [o for o in a_completer if o not in offers]
+    offers.sort(key=lambda o: (_priority(o), ORDER.index(o.status), -(o.score.total if o.score else 0)))
+    relance_ids = set(s.scalars(select(Offer.id).join(Application).where(
+        Offer.status == OfferStatus.APPLIED, Application.followup_at.is_(None),
+        Application.applied_at < datetime.now(timezone.utc) - timedelta(days=rj))).all())
     return templates.TemplateResponse(request, "dashboard.html", {
         "offers": offers, "counts": counts, "statuses": ORDER, "current": status,
+        "relance": relance, "relance_ids": relance_ids, "kpi": _kpis(s),
+        "a_completer_ids": {o.id for o in a_completer}, "a_completer_n": len(a_completer),
     })
+
+
+@app.get("/sante")
+def sante():
+    """Utilisé par demarrer.bat pour savoir si JobHunter tourne déjà."""
+    from app.worker import runtime
+    return {"ok": True, "app": "jobhunter", "taches": runtime.mode()}
+
+
+@app.get("/wiki")
+def wiki(request: Request, refiltrees: Optional[int] = None):
+    """Aide : configuration, sources, envoi… avec les valeurs actuelles de tes fichiers (aucun secret affiché)."""
+    from app.api.wiki import wiki_context
+    return templates.TemplateResponse(request, "wiki.html", wiki_context() | {"refiltrees": refiltrees})
 
 
 @app.get("/offers/{offer_id}")
 def offer_detail(request: Request, offer_id: int, s: Session = Depends(db)):
-    return templates.TemplateResponse(request, "offer.html", {"o": _get(s, offer_id), "S": OfferStatus})
+    from app import suivi
+    o = _get(s, offer_id)
+    deja = suivi.any_application_same_company(s, o) if o.status not in (
+        OfferStatus.APPLIED, OfferStatus.INTERVIEW, OfferStatus.EMPLOYER_REJECTED) else []
+    return templates.TemplateResponse(request, "offer.html", {"o": o, "S": OfferStatus, "deja": deja})
 
 
 @app.get("/files/{offer_id}/{kind}")
-def offer_file(offer_id: int, kind: str, s: Session = Depends(db)):
+def offer_file(offer_id: int, kind: str, inline: bool = False, s: Session = Depends(db)):
+    """?inline=1 : affiché dans le navigateur (aperçu du panneau) au lieu d'être téléchargé."""
     a = _get(s, offer_id).application
     rel = {"cv": a and a.cv_pdf_path, "lettre": a and a.letter_pdf_path, "capture": a and a.submission_screenshot}.get(kind)
     if not rel:
@@ -117,7 +297,7 @@ def offer_file(offer_id: int, kind: str, s: Session = Depends(db)):
     path = (get_settings().data_dir / rel).resolve()
     if get_settings().data_dir.resolve() not in path.parents or not path.exists():
         raise HTTPException(404)
-    return FileResponse(path, filename=path.name)
+    return FileResponse(path, filename=path.name, content_disposition_type="inline" if inline else "attachment")
 
 
 # ───────────────────────── Actions (human-in-the-loop) ─────────────────────────
@@ -136,7 +316,7 @@ def approve(offer_id: int, message: str = Form(""), s: Session = Depends(db)):
     try:
         from app.worker.tasks import send_approved
         send_approved.delay(offer_id)            # envoi immédiat en arrière-plan
-    except Exception:  # noqa: BLE001 — Redis indisponible : l'offre reste approuvée, envoi manuel possible
+    except Exception:  # noqa: BLE001 — l'offre reste approuvée, envoi manuel possible
         log.exception("Impossible de lancer l'envoi de l'offre %s", offer_id)
     return _back(offer_id)
 
@@ -154,11 +334,12 @@ def regenerate(offer_id: int, s: Session = Depends(db)):
     o = _get(s, offer_id)
     if o.status == OfferStatus.APPROVED:          # une offre approuvée repasse d'abord en brouillon
         o.set_status(OfferStatus.DRAFT_READY, "retour en brouillon pour régénération")
-    o.set_status(OfferStatus.SCORED, "régénération demandée")   # DRAFT_READY ou REJECTED -> SCORED
+    if o.status != OfferStatus.SCORED:            # SCORED : 1re rédaction demandée à la main
+        o.set_status(OfferStatus.SCORED, "régénération demandée")   # DRAFT_READY ou REJECTED -> SCORED
     s.commit()
     try:
         from app.worker.tasks import write_draft
-        write_draft.delay(offer_id)
+        write_draft.delay(offer_id, force=True)
     except Exception:  # noqa: BLE001
         from app.agents.writer import WriterAgent
         WriterAgent().run(s, o)
@@ -191,6 +372,23 @@ def cancel_auto(offer_id: int, s: Session = Depends(db)):
     return _back(offer_id)
 
 
+@app.post("/offers/{offer_id}/send")
+def send_now(offer_id: int, s: Session = Depends(db)):
+    """Bouton « Envoyer maintenant » : relance l'envoi d'une offre validée (envoi bloqué ou raté)."""
+    o = _get(s, offer_id)
+    if o.status != OfferStatus.APPROVED or not o.application:
+        return _back(offer_id)
+    o.application.approved_at = datetime.now(timezone.utc)
+    o.application.send_log = None
+    s.commit()
+    try:
+        from app.worker.tasks import send_approved
+        send_approved.delay(offer_id)
+    except Exception:  # noqa: BLE001
+        log.exception("Impossible de lancer l'envoi de l'offre %s", offer_id)
+    return _back(offer_id)
+
+
 @app.post("/offers/{offer_id}/mark-applied")
 def mark_applied(offer_id: int, s: Session = Depends(db)):
     """Pour les candidatures envoyées hors Agent 4 (email, site qui demande un compte…)."""
@@ -199,6 +397,90 @@ def mark_applied(offer_id: int, s: Session = Depends(db)):
         return _back(offer_id)
     o.application.applied_at = datetime.now(timezone.utc)
     o.set_status(OfferStatus.APPLIED, "marquée envoyée manuellement")
+    return _back(offer_id)
+
+
+# ───────────────────────── Suivi après envoi (réponse de l'employeur) ─────────────────────────
+
+def _sent_application(o: Offer):
+    if o.application is None:
+        raise ValueError("Cette offre n'a pas de candidature envoyée")
+    return o.application
+
+
+@app.post("/offers/{offer_id}/interview")
+def interview(offer_id: int, interview_at: str = Form(""), tz: str = Form(""), note: str = Form(""),
+              s: Session = Depends(db)):
+    """Entretien obtenu (depuis « Envoyée »), ou nouvelle date / note pour un entretien déjà prévu."""
+    o = _get(s, offer_id)
+    a = _sent_application(o)
+    when = _parse_local(interview_at, tz)
+    if o.status != OfferStatus.INTERVIEW:
+        o.set_status(OfferStatus.INTERVIEW, "entretien obtenu")
+    a.interview_at = when or a.interview_at
+    a.interview_note = note.strip() or a.interview_note
+    a.response_at = a.response_at or datetime.now(timezone.utc)
+    return _back(offer_id)
+
+
+@app.post("/offers/{offer_id}/employer-reject")
+def employer_reject(offer_id: int, note: str = Form(""), s: Session = Depends(db)):
+    o = _get(s, offer_id)
+    a = _sent_application(o)
+    if o.status == OfferStatus.EMPLOYER_REJECTED:      # double-clic
+        return _back(offer_id)
+    o.set_status(OfferStatus.EMPLOYER_REJECTED, note.strip() or "refus de l'employeur")
+    a.response_at = a.response_at or datetime.now(timezone.utc)
+    return _back(offer_id)
+
+
+@app.post("/offers/{offer_id}/reopen")
+def reopen(offer_id: int, s: Session = Depends(db)):
+    """Annule la dernière saisie de suivi (erreur de clic)."""
+    o = _get(s, offer_id)
+    a = _sent_application(o)
+    if o.status == OfferStatus.EMPLOYER_REJECTED and a.interview_at:
+        o.set_status(OfferStatus.INTERVIEW, "refus annulé")
+    elif o.status in (OfferStatus.INTERVIEW, OfferStatus.EMPLOYER_REJECTED):
+        o.set_status(OfferStatus.APPLIED, "réponse annulée")
+        a.interview_at = a.interview_note = a.response_at = None
+    return _back(offer_id)
+
+
+@app.post("/offers/{offer_id}/adresse")
+def spontaneous_address(offer_id: int, email: str = Form(...), s: Session = Depends(db)):
+    """Candidature spontanée « à compléter » : tu as trouvé l'adresse publique de la structure."""
+    from app.agents.spontaneous import set_address, waiting_for_address
+    o = _get(s, offer_id)
+    if not waiting_for_address(o):
+        raise ValueError("Cette fiche n'attend pas d'adresse.")
+    set_address(s, o, email)
+    s.commit()
+    try:
+        from app.worker.tasks import write_draft
+        write_draft.delay(offer_id, force=True)
+    except Exception:  # noqa: BLE001 — rédaction directe en secours
+        from app.agents.writer import WriterAgent
+        WriterAgent().run(s, o)
+    return _back(offer_id)
+
+
+@app.post("/offers/{offer_id}/complete")
+def complete_offer(offer_id: int, description: str = Form(...), s: Session = Depends(db)):
+    """Offre d'alerte partielle (Indeed…) : tu colles le texte complet de l'annonce, elle est renotée dessus."""
+    o = _get(s, offer_id)
+    text = description.strip()
+    if len(text) < 300:
+        raise ValueError("Texte trop court : colle l'annonce complète (missions, profil…), pas seulement l'intitulé.")
+    if o.application is not None or o.status not in (OfferStatus.SCRAPED, OfferStatus.SCORED, OfferStatus.REJECTED):
+        raise ValueError("Cette offre a déjà une candidature en cours : son annonce ne peut plus être remplacée.")
+    o.description = text
+    o.enrich_tried_at = datetime.now(timezone.utc)
+    if o.status != OfferStatus.SCRAPED:
+        o.score = None
+        o.set_status(OfferStatus.SCRAPED, "annonce complète collée à la main : nouvelle analyse", force=True)
+    s.commit()
+    dispatch_pipeline(offer_id)
     return _back(offer_id)
 
 
@@ -222,6 +504,35 @@ def import_offer(
     s.commit()
     dispatch_pipeline(offer.id)
     return _back(offer.id)
+
+
+@app.post("/maintenance/refiltrer")
+def refilter(retour: str = Form(""), s: Session = Depends(db)):
+    """Après une modification des critères : renote les offres récentes qu'un filtre dur avait écartées."""
+    from app.agents.scorer import refilter_rejected
+    ids = refilter_rejected(s)
+    s.commit()
+    for oid in ids:
+        dispatch_pipeline(oid)
+    if retour == "reglages":
+        return RedirectResponse(f"/reglages?refiltrees={len(ids)}#recherche", status_code=303)
+    return RedirectResponse(f"/wiki?refiltrees={len(ids)}#fichiers", status_code=303)
+
+
+@app.get("/compte-rendu")
+def recap_preview(s: Session = Depends(db)):
+    """Aperçu du compte rendu du matin, tel qu'il partirait maintenant."""
+    from fastapi.responses import PlainTextResponse
+    from app.agents.recap import build
+    subject, text = build(s)
+    return PlainTextResponse(f"{subject}\n{'=' * len(subject)}\n\n{text}")
+
+
+@app.post("/compte-rendu/envoyer")
+def recap_send_now(s: Session = Depends(db)):
+    from app.agents.recap import send
+    how = send(s)
+    return RedirectResponse(f"/reglages?ok=compte_rendu_{how}#envoi", status_code=303)
 
 
 @app.post("/sourcing/run")

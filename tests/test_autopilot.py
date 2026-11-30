@@ -11,7 +11,10 @@ from tests.test_api import _seed
 
 DEMO = Path(__file__).resolve().parent.parent / "scripts" / "demo_form.html"
 CFG = autopilot.DEFAULTS | {"actif": True, "score_min": 80, "max_par_jour": 999, "delai_annulation_minutes": 0,
-                            "cocher_consentements": True}
+                            "cocher_consentements": True,
+                            # règles de délivrabilité testées à part (test_envoi_regles.py)
+                            "montee_en_charge": {"actif": False}, "espacement_minutes": 0,
+                            "delai_meme_entreprise_jours": 0}
 MARDI_10H = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)      # 10 h à Paris
 SAMEDI = datetime(2026, 12, 5, 9, 0, tzinfo=timezone.utc)
 
@@ -174,7 +177,7 @@ def test_migration_colonnes_manquantes(tmp_path):
 def test_verrou_tant_que_profil_non_valide(monkeypatch):
     import app.config as appconfig
     monkeypatch.undo()
-    reel = {"identite": {"prenom": "Alex", "nom": "Martin", "email": "alex.martin@gmail.com"}}
+    reel = {"identite": {"prenom": "Alex", "nom": "Martin", "email": "alex.martin@example.org"}}
     monkeypatch.setattr(appconfig, "load_profil_raw", lambda: reel)
     assert autopilot.profile_is_example()                      # pas encore validé
     monkeypatch.setattr(appconfig, "load_profil_raw", lambda: reel | {"valide": True})

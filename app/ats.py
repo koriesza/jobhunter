@@ -26,7 +26,7 @@ from pydantic import Field
 from app.schemas import MasterProfile, Strict
 
 WEIGHTS = {"critique": 3, "important": 2, "secondaire": 1}
-SECTIONS = {"experience": r"exp[eé]rience", "formation": r"formation|[eé]tudes|dipl[oô]me",
+SECTIONS = {"experience": r"exp[eé]rience", "formation": r"formation|[eé]tudes|dipl[oô]me|education",
             "competences": r"comp[eé]tences|skills"}
 STOP = {"de", "du", "des", "la", "le", "les", "et", "en", "d", "l", "a", "au", "aux", "pour", "par", "sur",
         "un", "une", "of", "the", "and", "to", "in", "on", "for", "with", "avec"}

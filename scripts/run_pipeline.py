@@ -1,4 +1,4 @@
-"""Teste les Agents 2 et 3 sur UNE offre, sans Docker ni Celery (SQLite locale, vrai LLM).
+"""Teste les Agents 2 et 3 sur UNE offre, sans passer par les tâches de fond (vrai LLM).
 
     python scripts/run_pipeline.py --file offre.txt --title "Growth Manager" --company "Kerlab" --location "Rennes"
 

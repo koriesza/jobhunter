@@ -8,16 +8,19 @@ _TMP = Path(tempfile.mkdtemp(prefix="jobhunter_tests_"))
 os.environ["DATA_DIR"] = str(_TMP)
 os.environ["DATABASE_URL"] = f"sqlite:///{_TMP / 'test.db'}"
 os.environ.pop("HOST_DATABASE_URL", None)
+# Tâches de fond coupées : un clic dans le dashboard ne lance ni IA, ni navigateur, ni email pendant les tests
+os.environ["JOBHUNTER_RUNTIME"] = "off"
 # Les tests utilisent toujours le profil d'exemple, jamais ton vrai profil_maitre.json
 import shutil  # noqa: E402
 _CFG = _TMP / "config"
 _CFG.mkdir()
 _SRC = Path(__file__).resolve().parent.parent / "config"
-# Critères fictifs figés pour les tests (indépendants de ton config/criteres.yaml)
-shutil.copy(Path(__file__).resolve().parent / "criteres_test.yaml", _CFG / "criteres.yaml")
+shutil.copy(Path(__file__).resolve().parent / "criteres_test.yaml", _CFG / "criteres.yaml")  # critères figés
 shutil.copy(_SRC / "profil_maitre.example.json", _CFG / "profil_maitre.example.json")
 shutil.copy(_SRC / "profil_maitre.example.json", _CFG / "profil_maitre.json")
 os.environ["CONFIG_DIR"] = str(_CFG)
+# Assistant de démarrage déjà passé : les tests du dashboard voient le dashboard (test_bienvenue le retire)
+(_TMP / "bienvenue.json").write_text("{}", encoding="utf-8")
 
 import pytest  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402

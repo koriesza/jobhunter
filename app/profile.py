@@ -1,15 +1,38 @@
 """Chargement du profil maître + version condensée envoyée aux LLM."""
 from __future__ import annotations
 
-from functools import lru_cache
-
-from app.config import load_profil_raw
+from app.config import get_settings, load_profil_raw
 from app.schemas import MasterProfile
 
 
-@lru_cache
+_cache: dict = {"stamp": None, "value": None}
+
+
+def _profil_stamp():
+    cfg = get_settings().config_dir
+    out = []
+    for name in ("profil_maitre.json", "profil_maitre.example.json"):
+        try:
+            st = (cfg / name).stat()
+            out.append((name, st.st_mtime_ns, st.st_size))
+        except OSError:
+            out.append((name, None, None))
+    return (str(cfg), tuple(out))
+
+
 def get_profile() -> MasterProfile:
-    return MasterProfile.model_validate(load_profil_raw())
+    """Relu dès que profil_maitre.json change (onglet Réglages) : aucun redémarrage."""
+    stamp = _profil_stamp()
+    if _cache["value"] is None or stamp != _cache["stamp"]:
+        _cache["value"], _cache["stamp"] = MasterProfile.model_validate(load_profil_raw()), stamp
+    return _cache["value"]
+
+
+def _clear() -> None:
+    _cache["value"] = None
+
+
+get_profile.cache_clear = _clear  # type: ignore[attr-defined]
 
 
 def profile_for_prompt(p: MasterProfile) -> str:
@@ -33,3 +56,44 @@ def profile_for_prompt(p: MasterProfile) -> str:
     if p.certifications:
         lines.append("CERTIFICATIONS : " + ", ".join(p.certifications))
     return "\n".join(lines)
+
+
+def age(date_naissance: str, today=None):
+    """Âge en années révolues à partir de « AAAA-MM-JJ » (None si la date est absente ou illisible)."""
+    from datetime import date
+    try:
+        y, m, d = (int(x) for x in (date_naissance or "").split("-")[:3])
+        born = date(y, m, d)
+    except (TypeError, ValueError):
+        return None
+    t = today or date.today()
+    years = t.year - born.year - ((t.month, t.day) < (born.month, born.day))
+    return years if 14 <= years <= 100 else None
+
+
+def cv_manquants(p: dict) -> list[tuple[str, str]]:
+    """Ce qui manque au profil pour faire un CV complet : [(quoi, où le remplir)].
+    Où : 'identite' (assistant, étape Profil), 'parcours' (import du CV) ou 'reglages' (Réglages → Profil)."""
+    p = p or {}
+    ident = p.get("identite") or {}
+    out: list[tuple[str, str]] = []
+    for k, lib in (("prenom", "Prénom"), ("nom", "Nom"), ("email", "Email"), ("telephone", "Téléphone"), ("ville", "Ville")):
+        if not str(ident.get(k) or "").strip():
+            out.append((lib, "identite"))
+    if not str(p.get("titre") or "").strip():
+        out.append(("Titre du CV (le métier que tu vises)", "identite"))
+    exps = p.get("experiences") or []
+    if not exps:
+        out.append(("Au moins une expérience (stage, emploi, alternance, projet)", "parcours"))
+    elif not all(e.get("realisations") for e in exps):
+        out.append(("Des réalisations pour chaque expérience", "reglages"))
+    if not p.get("formations"):
+        out.append(("Ta formation (diplômes, écoles, années)", "parcours"))
+    comp = p.get("competences") or {}
+    if not (comp.get("hard") or comp.get("outils")):
+        out.append(("Tes compétences et outils", "parcours"))
+    if not p.get("langues"):
+        out.append(("Tes langues et leur niveau", "identite"))
+    if not str(p.get("resume") or "").strip() and exps:
+        out.append(("Un résumé de 2 ou 3 phrases", "reglages"))
+    return out

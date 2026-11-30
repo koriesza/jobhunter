@@ -1,13 +1,17 @@
-"""Tâches Celery : chaque agent est une tâche, la base est le seul canal entre eux."""
+"""Tâches de fond : chaque agent est une tâche, la base est le seul canal entre eux.
+
+Elles tournent dans le programme JobHunter lui-même (app/worker/runtime.py) : `f.delay(...)` les lance en
+arrière-plan, le planning les appelle aux heures prévues.
+"""
 from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from celery import chain
 from sqlalchemy import select
 
+from app import features
 from app.agents import autopilot
 from app.agents.scorer import ScorerAgent
 from app.agents.sourcer import run_sourcing
@@ -16,28 +20,57 @@ from app.db import session_scope
 from app.llm import LLMError
 from app.models import Offer, OfferStatus
 from app.notify import notify, offer_link
-from app.worker.celery_app import celery
+from app.worker.runtime import task
 
 log = logging.getLogger(__name__)
 
 
-def enqueue_pipeline(offer_id: int) -> None:
-    chain(score_offer.s(offer_id), write_draft.s()).apply_async()
+@task(retry_on=(LLMError,), backoff=60, max_retries=3)
+def pipeline(offer_id: int, force_write: bool = False) -> Optional[int]:
+    """Notation puis rédaction d'une offre. Réessayé en entier si l'IA est indisponible (chaque étape est
+    idempotente : une offre déjà notée n'est pas renotée)."""
+    return write_draft(score_offer(offer_id), force=force_write)
 
 
-@celery.task
+def enqueue_pipeline(offer_id: int, force_write: bool = False) -> None:
+    pipeline.delay(offer_id, force_write)
+
+
+def _complete_partial_offers() -> list[int]:
+    """Annonce complète chez l'employeur pour les offres d'alerte partielles (Indeed…), AVANT la notation."""
+    from app.agents.enrich import enrich_partial_offers
+    try:
+        with session_scope() as db:
+            return enrich_partial_offers(db)
+    except Exception as e:  # noqa: BLE001  le complément est un bonus : il ne bloque jamais le pipeline
+        log.warning("Complément des offres partielles en échec : %s", e)
+        return []
+
+
+@task
 def source_all() -> int:
+    """Collecte complète. Chaque source est indépendante : une source en erreur n'empêche pas les autres
+    de rapporter leurs offres, ni leur notation."""
     from app.agents.alerts import run_alert_sourcing
-    with session_scope() as db:
-        ids = run_sourcing(db)
-    with session_scope() as db:
-        ids += run_alert_sourcing(db).created
+    ids: list[int] = []
+    if features.enabled("pages_carrieres"):
+        try:
+            with session_scope() as db:
+                ids = run_sourcing(db)
+        except Exception:  # noqa: BLE001
+            log.exception("Pages carrières : collecte en échec")
+    try:
+        with session_scope() as db:
+            ids += run_alert_sourcing(db).created
+    except Exception:  # noqa: BLE001
+        log.exception("Alertes email : collecte en échec")
+    ids = list(dict.fromkeys(ids + _complete_partial_offers()))
     for oid in ids:
         enqueue_pipeline(oid)
     return len(ids)
 
 
-@celery.task(autoretry_for=(LLMError,), retry_backoff=60, max_retries=3)
+@task(retry_on=(LLMError,), backoff=60, max_retries=3)
 def score_offer(offer_id: int) -> Optional[int]:
     with session_scope() as db:
         offer = db.get(Offer, offer_id)
@@ -47,40 +80,47 @@ def score_offer(offer_id: int) -> Optional[int]:
         return offer_id if out.accepted else None
 
 
-@celery.task(autoretry_for=(LLMError,), retry_backoff=120, max_retries=3)
-def write_draft(offer_id: Optional[int]) -> Optional[int]:
+@task(retry_on=(LLMError,), backoff=120, max_retries=3)
+def write_draft(offer_id: Optional[int], force: bool = False) -> Optional[int]:
+    """`force` : rédaction demandée à la main (bouton), même si la rédaction automatique est coupée."""
     if offer_id is None:
         return None
     with session_scope() as db:
         offer = db.get(Offer, offer_id)
         if offer is None or offer.status != OfferStatus.SCORED:
             return None
+        if not force and not features.enabled("redaction"):
+            notify(f"🎯 Offre qualifiée ({offer.score.total}/100) : {offer.title} — {offer.company}\n"
+                   f"La voir et rédiger le CV si elle te plaît : {offer_link(offer.id)}")
+            return None
         app = WriterAgent().run(db, offer)
         res = autopilot.consider(db, offer)          # envoi auto programmé, ou signalé « à faire toi-même »
-        if res in ("off", "profil_exemple", "score", "red_flags", "plafond"):  # 'ats' et 'manuel' notifient déjà
+        if res in ("off", "profil_exemple", "score", "red_flags", "plafond", "date_limite",
+                   "spontanee_manuelle"):  # les autres notifient déjà
             warn = f"\n⚠️ {app.guard_warnings[0]}" if app.guard_warnings else ""
             notify(f"📝 Brouillon prêt ({offer.score.total}/100) : {offer.title} — {offer.company}{warn}\n"
                    f"Relire et approuver : {offer_link(offer.id)}")
         return offer_id
 
 
-@celery.task
+@task
 def source_alerts() -> int:
     from app.agents.alerts import run_alert_sourcing
     with session_scope() as db:
         rep = run_alert_sourcing(db)
-    for oid in rep.created:
+    ids = list(dict.fromkeys(rep.created + _complete_partial_offers()))
+    for oid in ids:
         enqueue_pipeline(oid)
-    return len(rep.created)
+    return len(ids)
 
 
-@celery.task
+@task
 def autopilot_tick() -> dict:
     with session_scope() as db:
         return autopilot.tick(db)
 
 
-@celery.task
+@task
 def process_pending() -> int:
     """Relance ce qui est resté bloqué (worker redémarré, quota LLM atteint…)."""
     stale = datetime.now(timezone.utc) - timedelta(minutes=30)   # évite de doubler une tâche en cours
@@ -90,12 +130,14 @@ def process_pending() -> int:
         scored = db.scalars(q(OfferStatus.SCORED)).all()
     for oid in scraped:
         enqueue_pipeline(oid)
+    if not features.enabled("redaction"):
+        scored = []                    # elles attendent un clic sur « Rédiger le CV et la lettre »
     for oid in scored:
         write_draft.delay(oid)
     return len(scraped) + len(scored)
 
 
-@celery.task
+@task
 def send_approved(offer_id: int) -> str:
     """Lancée par le bouton « Approuver » : envoie la candidature tout de suite."""
     with session_scope() as db:
@@ -104,3 +146,37 @@ def send_approved(offer_id: int) -> str:
             return "ignoree"
         return autopilot.send_after_approval(db, offer)
 
+
+
+@task
+def inbox_tick() -> dict:
+    """Réponses des recruteurs et rebonds lus dans Gmail."""
+    from app.agents.inbox import run_inbox
+    with session_scope() as db:
+        r = run_inbox(db)
+        return {"lus": r.lus, "reponses": r.reponses, "rebonds": r.rebonds}
+
+
+@task
+def relances_tick() -> dict:
+    from app.agents import relances
+    with session_scope() as db:
+        return relances.tick(db)
+
+
+@task
+def recap_tick() -> Optional[str]:
+    from app.agents import recap
+    with session_scope() as db:
+        return recap.tick(db)
+
+
+@task
+def spontaneous_tick() -> int:
+    """Candidatures spontanées : nouvelles cibles qualifiées, puis rédaction comme pour une offre."""
+    from app.agents.spontaneous import run_spontaneous
+    with session_scope() as db:
+        ids = run_spontaneous(db)
+    for oid in ids:
+        write_draft.delay(oid)
+    return len(ids)

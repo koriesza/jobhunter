@@ -23,6 +23,8 @@ class Identite(BaseModel):
     ville: str = ""
     linkedin: str = ""
     portfolio: str = ""
+    date_naissance: str = ""        # AAAA-MM-JJ : l'âge affiché sur le CV est calculé et reste à jour
+    afficher_age: bool = True       # facultatif en France : décoche pour ne pas l'afficher
 
 
 class Realisation(BaseModel):
@@ -62,6 +64,27 @@ class Langue(BaseModel):
     niveau: str
 
 
+class ReponsesTypes(BaseModel):
+    """Réponses factuelles aux questions récurrentes des formulaires (prétentions, dispo…).
+
+    C'est la SEULE source autorisée pour ces questions : laisse un champ à null et la question te sera
+    posée au lieu d'être devinée."""
+    pretentions_min: Optional[int] = Field(default=None, description="brut annuel en euros")
+    pretentions_max: Optional[int] = Field(default=None, description="brut annuel en euros")
+    pretentions_chiffre_unique: Optional[int] = Field(
+        default=None, description="montant donné quand le champ n'accepte qu'un nombre (défaut : pretentions_max)")
+    disponibilite: Optional[str] = Field(default=None, description="date de début possible, AAAA-MM-JJ")
+    preavis: Optional[str] = None
+    permis_b: Optional[bool] = None
+    vehicule: Optional[bool] = None
+    autorisation_travail_france: Optional[bool] = None
+    teletravail_souhaite: Optional[str] = None
+    jours_sur_site_max: Optional[int] = Field(default=None, ge=0, le=5)
+    mobilite: Optional[str] = None
+    # Toute autre question qui revient : "intitulé de la question": "ta réponse"
+    autres: dict[str, str] = {}
+
+
 class MasterProfile(BaseModel):
     identite: Identite
     titre: str
@@ -71,7 +94,10 @@ class MasterProfile(BaseModel):
     competences: Competences = Competences()
     langues: list[Langue] = []
     certifications: list[str] = []
+    centres_interet: list[str] = []
+    # ton, longueur_lettre_mots_max, langue_candidature ("offre" | "fr" | "en"), lettre_reference (texte)
     preferences_redaction: dict = {}
+    reponses_types: ReponsesTypes = ReponsesTypes()
 
     # Index pratiques pour les garde-fous
     def experience(self, exp_id: str) -> Optional[Experience]:
@@ -92,6 +118,23 @@ class MasterProfile(BaseModel):
                 seen.add(s.lower())
                 out.append(s)
         return out
+
+
+# ───────────────────────── Agent 4 : questions des formulaires ─────────────────────────
+
+class ReponseQuestion(Strict):
+    qid: str
+    categorie: Literal["fait", "choix", "ouverte", "sensible"]
+    reponse: Optional[str] = Field(
+        default=None, max_length=4000,
+        description="null si tu ne sais pas. Choix multiple : options exactes séparées par ' | '")
+    source: str = Field(max_length=120, description="clé du FAIT utilisé, 'profil', 'offre', 'memoire' ou 'aucune'")
+    confiance: int = Field(ge=0, le=100)
+    a_valider: bool = Field(description="true si le candidat doit relire ou trancher lui-même")
+
+
+class ReponsesFormulaire(Strict):
+    reponses: list[ReponseQuestion]
 
 
 # ───────────────────────── Agent 2 : Scorer ─────────────────────────
@@ -118,6 +161,8 @@ class InfosExtraites(Strict):
     contrat: Optional[str] = None
     annees_experience_demandees: Optional[int] = None
     ville: Optional[str] = None
+    date_limite: Optional[str] = Field(
+        default=None, description="date limite de candidature ÉCRITE dans l'offre, AAAA-MM-JJ ; null sinon")
 
 
 class ScoringResult(Strict):
@@ -148,6 +193,9 @@ class CVBullet(Strict):
 class CVExperience(Strict):
     experience_id: str
     bullets: list[CVBullet] = Field(min_length=1, max_length=5)
+    contexte: Optional[str] = Field(
+        default=None, max_length=400,
+        description="CV en anglais seulement : traduction fidèle du contexte de l'expérience (null sinon)")
 
 
 class TailoredCV(Strict):
@@ -168,3 +216,11 @@ class CoverLetter(Strict):
         description="version courte pour email / LinkedIn / champ 'message' d'un formulaire",
     )
     objet_email: str = Field(max_length=120)
+
+
+class MailSpontane(Strict):
+    """Email de candidature spontanée (CV en pièce jointe, pas de lettre séparée)."""
+    objet: str = Field(max_length=160)
+    salutation: str = Field(max_length=80)
+    paragraphes: list[str] = Field(min_length=3, max_length=5)
+    formule_fin: str = Field(max_length=200)

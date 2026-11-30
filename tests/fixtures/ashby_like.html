@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kerlab — Application (structure copiée d'un vrai formulaire Ashby)</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 640px; margin: 40px auto; }
+  .ashby-application-form-field-entry { margin: 12px 0; }
+  label { display: block; font-weight: 600; }
+  input[type=text], input[type=email], input[type=tel], input[type=number], textarea, select { width: 100%; padding: 6px; }
+  .hidden-file { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  ._active_x { background: #1f5f8b; color: #fff; }
+  #done { display: none; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="ashby-application-form-autofill-pane">
+    <p>Autofill from resume</p>
+    <input type="file" class="hidden-file">
+    <button type="submit" class="_ctaButton">Upload file</button>
+  </div>
+
+  <div class="_fieldEntry ashby-application-form-field-entry">
+    <label class="_heading _required_f7 ashby-application-form-question-title" for="_systemfield_name">Name</label>
+    <input id="_systemfield_name" name="_systemfield_name" type="text" required>
+  </div>
+  <div class="_fieldEntry ashby-application-form-field-entry">
+    <label class="_heading _required_f7 ashby-application-form-question-title" for="_systemfield_email">Email</label>
+    <input id="_systemfield_email" name="_systemfield_email" type="email" required>
+  </div>
+  <div class="_fieldEntry ashby-application-form-field-entry">
+    <label class="_heading _required_f7 ashby-application-form-question-title" for="_systemfield_resume">Resume</label>
+    <p class="_description">Attach resume / CV</p>
+    <input id="_systemfield_resume" type="file" class="hidden-file" required>
+    <button type="submit">Upload File</button>
+  </div>
+  <div class="_fieldEntry ashby-application-form-field-entry">
+    <label class="_heading ashby-application-form-question-title" for="u-phone">Phone</label>
+    <input id="u-phone" name="u-phone" type="tel">
+  </div>
+  <div class="_fieldEntry ashby-application-form-field-entry">
+    <label class="_heading _required_f7 ashby-application-form-question-title" for="u-reloc">Are you located or willing to relocate to Paris?</label>
+    <input id="u-reloc" name="u-reloc" type="text" required>
+  </div>
+  <div class="_fieldEntry ashby-application-form-field-entry">
+    <label class="_heading _required_f7 ashby-application-form-question-title" for="u-fr">Are you fluent in English?</label>
+    <div class="_yesno">
+      <button type="submit" aria-pressed="false" class="_option ashby-application-form-input-yesno-option">Yes</button>
+      <button type="submit" aria-pressed="false" class="_option ashby-application-form-input-yesno-option">No</button>
+      <input type="checkbox" name="u-fr" class="hidden-file">
+    </div>
+  </div>
+  <div class="_fieldEntry ashby-application-form-field-entry">
+    <label class="_heading _required_f7 ashby-application-form-question-title" for="u-salary">What are your salary expectations annually?</label>
+    <input id="u-salary" name="u-salary" type="number" required>
+  </div>
+  <div class="_fieldEntry ashby-application-form-field-entry">
+    <label class="_heading _required_f7 ashby-application-form-question-title" for="u-why">Why do you want to join Kerlab?</label>
+    <textarea id="u-why" name="u-why" maxlength="600" required></textarea>
+  </div>
+  <div class="_fieldEntry ashby-application-form-field-entry">
+    <label class="_heading _required_f7 ashby-application-form-question-title" for="u-exp">Years of experience in growth</label>
+    <select id="u-exp" name="u-exp" required>
+      <option value="">Select...</option><option>0-2</option><option>3-5</option><option>6+</option>
+    </select>
+  </div>
+  <div class="_fieldEntry ashby-application-form-field-entry">
+    <label class="_heading ashby-application-form-question-title">Which tools do you use daily?</label>
+    <label><input type="checkbox" name="u-tools" value="make"> Make</label>
+    <label><input type="checkbox" name="u-tools" value="zapier"> Zapier</label>
+    <label><input type="checkbox" name="u-tools" value="salesforce"> Salesforce</label>
+  </div>
+  <fieldset class="_container _fieldEntry ashby-application-form-input-checkbox-group">
+    <label class="_heading _required_f7 ashby-application-form-question-title" for="u-lang">Please indicate your level of English.</label>
+    <div class="ashby-application-form-input-checkbox-group-option"><input type="checkbox" id="l1" name="English: Native"><label for="l1">English: Native</label></div>
+    <div class="ashby-application-form-input-checkbox-group-option"><input type="checkbox" id="l2" name="English: C1-C2"><label for="l2">English: C1-C2</label></div>
+    <div class="ashby-application-form-input-checkbox-group-option"><input type="checkbox" id="l3" name="English: B1-B2"><label for="l3">English: B1-B2</label></div>
+  </fieldset>
+  <div class="_fieldEntry ashby-application-form-field-entry">
+    <label class="_heading ashby-application-form-question-title" for="u-gender">Gender</label>
+    <select id="u-gender" name="u-gender">
+      <option value="">Select...</option><option>Female</option><option>Male</option><option>Non-binary</option>
+      <option>I prefer not to answer</option>
+    </select>
+  </div>
+  <div class="_fieldEntry ashby-application-form-field-entry">
+    <label class="_heading _required_f7 ashby-application-form-question-title">Newsletter</label>
+    <label><input type="radio" name="u-news" value="y"> Yes - I consent to receiving marketing emails</label>
+    <label><input type="radio" name="u-news" value="n"> No - I do not consent to receiving marketing emails</label>
+  </div>
+  <div class="_fieldEntry ashby-application-form-field-entry">
+    <label class="_heading _required_f7 ashby-application-form-question-title" for="u-pep">Have you held a public office in the last 5 years?</label>
+    <div class="_yesno">
+      <button type="submit" aria-pressed="false" class="_option ashby-application-form-input-yesno-option">Yes</button>
+      <button type="submit" aria-pressed="false" class="_option ashby-application-form-input-yesno-option">No</button>
+      <input type="checkbox" name="u-pep" class="hidden-file">
+    </div>
+  </div>
+  <button type="submit" class="_primary _submitButton ashby-application-form-submit-button">Submit Application</button>
+</div>
+<div id="done"><h2>Thanks for applying!</h2></div>
+
+<script>
+  // Boutons Oui / Non à la manière d'Ashby : un seul actif par groupe, la case cachée suit
+  for (const b of document.querySelectorAll('button[aria-pressed]')) {
+    b.addEventListener('click', () => {
+      const g = b.parentElement;
+      g.querySelectorAll('button[aria-pressed]').forEach(x => { x.setAttribute('aria-pressed', 'false'); x.classList.remove('_active_x'); });
+      b.setAttribute('aria-pressed', 'true'); b.classList.add('_active_x');
+      g.querySelector('input').checked = b.innerText.trim() === 'Yes';
+    });
+  }
+  document.querySelector('.ashby-application-form-submit-button').addEventListener('click', () => {
+    document.getElementById('app').style.display = 'none';
+    document.getElementById('done').style.display = 'block';
+  });
+</script>
+</body>
+</html>

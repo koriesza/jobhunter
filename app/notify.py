@@ -11,6 +11,10 @@ log = logging.getLogger(__name__)
 
 
 def notify(text: str) -> None:
+    from app import features
+    if not features.enabled("notifications"):
+        log.info("NOTIF (coupées dans Réglages) %s", text.replace("\n", " | ")[:200])
+        return
     s = get_settings()
     try:
         if s.discord_webhook_url:

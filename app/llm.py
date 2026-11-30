@@ -2,6 +2,7 @@
 
 Garantie de sortie JSON valide, en 3 couches :
   1. mode JSON natif du fournisseur (json_object / responseMimeType / tool forcé / format=schema)
+     — OpenAI (ChatGPT) et Mistral : json_object
   2. validation Pydantic stricte (extra="forbid", bornes, Literal)
   3. validateur métier optionnel (ex : "ce bullet cite un chiffre absent du profil")
 Si 2 ou 3 échoue, l'erreur exacte est renvoyée au modèle et on réessaie (max LLM_MAX_RETRIES).
@@ -106,7 +107,7 @@ class LLMClient:
             return self._call_retrying(system, messages, schema, temperature)
         except LLMError as e:
             fb = self.s.llm_fallback_model
-            if fb and fb != self.model and ("503" in str(e) or "429" in str(e)):
+            if fb and fb != self.model and any(x in str(e) for x in ("503", "429", "injoignable")):
                 log.warning("%s saturé, bascule sur le modèle de secours %s", self.model, fb)
                 self.model = fb
                 return self._call_retrying(system, messages, schema, temperature)
@@ -124,6 +125,13 @@ class LLMClient:
                     time.sleep(wait)
                     continue
                 raise LLMError(f"{self.provider} HTTP {code} : {e.response.text[:300]}") from e
+            except httpx.TransportError as e:   # délai dépassé, connexion coupée : le modèle est surchargé
+                if i < 3:
+                    wait = 2 ** (i + 1)
+                    log.warning("%s ne répond pas (%s), nouvel essai dans %ss", self.provider, e.__class__.__name__, wait)
+                    time.sleep(wait)
+                    continue
+                raise LLMError(f"{self.provider} injoignable : {e.__class__.__name__}") from e
         raise LLMError("Backoff épuisé")
 
     def _call(self, system: str, messages: list[dict], schema: type[BaseModel], temperature: float) -> str:
@@ -131,6 +139,7 @@ class LLMClient:
             "mistral": self._mistral,
             "gemini": self._gemini,
             "anthropic": self._anthropic,
+            "openai": self._openai,
             "ollama": self._ollama,
         }.get(self.provider)
         if fn is None:
@@ -144,6 +153,20 @@ class LLMClient:
             json={
                 "model": self.model,
                 "temperature": temperature,
+                "response_format": {"type": "json_object"},
+                "messages": [{"role": "system", "content": system}, *messages],
+            },
+        )
+        r.raise_for_status()
+        return r.json()["choices"][0]["message"]["content"]
+
+    def _openai(self, system, messages, schema, temperature) -> str:
+        # Pas de `temperature` : les modèles GPT-5 et suivants raisonnent et la refusent (seule valeur admise : 1)
+        r = self.http.post(
+            "https://api.openai.com/v1/chat/completions",
+            headers={"Authorization": f"Bearer {self.s.openai_api_key}"},
+            json={
+                "model": self.model,
                 "response_format": {"type": "json_object"},
                 "messages": [{"role": "system", "content": system}, *messages],
             },

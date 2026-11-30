@@ -25,13 +25,15 @@ from datetime import datetime, timedelta
 from email.policy import default as default_policy
 from html.parser import HTMLParser
 from typing import Iterable, Optional
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, unquote
 
 import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.agents.sourcer import html_to_text, upsert_offer
+from app.suivi import parse_deadline
+from app import urls
 from app.config import get_settings, load_criteres
 from app.models import ProcessedEmail
 
@@ -50,6 +52,9 @@ JOB_URL_PATTERNS: list[tuple[str, re.Pattern, str]] = [
     ("apec", re.compile(r"apec\.fr/candidat/recherche-emploi\.html/emploi/detail-offre/(\w+)"),
      "https://www.apec.fr/candidat/recherche-emploi.html/emploi/detail-offre/{0}"),
 ]
+# Sites qui bloquent les navigateurs automatisés (et peuvent bannir ton adresse IP) : on ne charge pas leurs pages,
+# on se sert des informations de l'email d'alerte.
+NO_FETCH_SOURCES = {"indeed"}
 TRACKING_HOST_HINTS = ("click", "track", "sendgrid", "mailchimp", "links", "link.", "lnk", "email.", "mail.", "ct.", "go.")
 ATS_HOSTS = {
     "greenhouse.io": "greenhouse", "lever.co": "lever", "ashbyhq.com": "ashby", "workable.com": "workable",
@@ -65,6 +70,7 @@ class JobLink:
     external_id: str
     url: str
     anchor: str = ""
+    context: str = ""   # lignes qui suivent l'intitulé dans l'email (entreprise, ville, salaire…)
 
 
 class _Links(HTMLParser):
@@ -122,7 +128,7 @@ def extract_job_links(html: str, resolve: bool = True, max_resolve: int = 25) ->
             key = (m[0], m[1])
             if key not in found or (text and len(text) > len(found[key].anchor)):
                 found[key] = JobLink(m[0], m[1], m[2], text)
-        elif any(h in urlparse(href).netloc for h in TRACKING_HOST_HINTS) and len(text) > 8:
+        elif any(h in urls.host(href) for h in TRACKING_HOST_HINTS) and len(text) > 8:
             unresolved.append((href, text))
 
     # Liens de suivi opaques : on suit la redirection (comme un clic), sans charger la page finale
@@ -136,7 +142,70 @@ def extract_job_links(html: str, resolve: bool = True, max_resolve: int = 25) ->
                 m = match_job_url(final)
                 if m and (m[0], m[1]) not in found:
                     found[(m[0], m[1])] = JobLink(m[0], m[1], m[2], text)
-    return list(found.values())
+    links = list(found.values())
+    _add_email_context(html, links)
+    return links
+
+
+_INVISIBLE = dict.fromkeys(map(ord, "\u00ad\u034f\u200b\u200c\u200d\u2060\ufeff"), None)
+
+
+def _clean(text: str) -> str:
+    """Espaces insécables, caractères invisibles des emails marketing : on compare des textes propres."""
+    return " ".join((text or "").translate(_INVISIBLE).split())
+
+
+def _add_email_context(html: str, links: list[JobLink], max_lines: int = 5) -> None:
+    """Dans une alerte, l'intitulé (lien) est suivi de l'entreprise, la ville, le salaire… On garde ces lignes :
+    c'est souvent la seule info fiable quand la page de l'offre est bloquée (Indeed, Cloudflare)."""
+    # chaque lien sur sa propre ligne, même quand l'email colle les blocs les uns aux autres
+    # les retours à la ligne du code HTML (lignes coupées à 76 caractères) ne sont pas des lignes de texte
+    html = re.sub(r"[\r\n]+", " ", html or "")
+    html = re.sub(r"(?i)</a\s*>", "</a>\n", re.sub(r"(?i)<a\b", "\n<a", html))
+    lines = [_clean(l) for l in html_to_text(html).splitlines()]
+    lines = [l for l in lines if l]
+    anchors = {_clean(l.anchor) for l in links if l.anchor}
+    for link in links:
+        if not link.anchor:
+            continue
+        try:
+            title = _clean(link.anchor)
+            i = next(k for k, line in enumerate(lines) if line == title or line.startswith(title))
+        except StopIteration:
+            continue
+        ctx = []
+        for line in lines[i + 1:i + 1 + max_lines]:
+            if line in anchors or any(line.startswith(x) for x in anchors):
+                break
+            ctx.append(line)
+        link.context = "\n".join(ctx)
+
+
+_BLOCK_STRONG = ("cf-chl", "challenge-platform", "/cdn-cgi/challenge", "ray id", "cloudflare")
+_BLOCK_WEAK = ("requête bloquée", "vous avez été bloqué", "just a moment", "attention required",
+               "verify you are human", "vérifiez que vous êtes", "additional verification required",
+               "access denied", "accès refusé", "captcha")
+
+
+def is_blocked_page(html: str, text: str) -> bool:
+    """Page anti-robot (Cloudflare, captcha…) au lieu de l'annonce."""
+    h, t = (html or "").lower(), (text or "").lower()
+    if any(m in h for m in ("cf-chl", "challenge-platform", "/cdn-cgi/challenge")):
+        return True
+    return len(t) < 2500 and (any(m in t for m in _BLOCK_WEAK) or any(m in t for m in _BLOCK_STRONG[3:]))
+
+
+def _info_from_context(context: str) -> dict:
+    """Entreprise et lieu tirés des lignes de l'alerte (heuristique prudente : rien plutôt que faux)."""
+    company, location = "", None
+    rest = [l for l in context.splitlines() if l]
+    if rest and len(rest[0]) <= 60 and "€" not in rest[0] and not re.search(r"\(\d{2,3}\)", rest[0]):
+        company = rest[0]
+    for l in rest:
+        if re.search(r"\(\d{2,3}\)|télétravail|remote|à distance", l, re.I) and len(l) <= 80:
+            location = l
+            break
+    return {"company": company, "location": location}
 
 
 # ───────────────────────── Lecture des emails ─────────────────────────
@@ -151,6 +220,22 @@ def _html_of(msg: email.message.EmailMessage) -> str:
     return content
 
 
+def _junk_folders(imap) -> list[str]:
+    """Nom IMAP du dossier Spam (attribut \\Junk), quelle que soit la langue de Gmail."""
+    try:
+        typ, rows = imap.list()
+    except Exception:  # noqa: BLE001
+        return ["[Gmail]/Spam"]
+    found = []
+    for raw in rows or []:
+        line = raw.decode(errors="ignore") if isinstance(raw, bytes) else str(raw)
+        if "\\Junk" in line:
+            m = re.search(r'"([^"]+)"\s*$', line) or re.search(r"(\S+)\s*$", line)
+            if m:
+                found.append(m.group(1))
+    return found or ["[Gmail]/Spam"]
+
+
 def fetch_alert_emails(days: int, senders: list[str]) -> Iterable[tuple[str, str, str]]:
     """Yield (message_id, expéditeur, html). Lecture seule : BODY.PEEK ne marque pas les emails comme lus."""
     s = get_settings()
@@ -161,21 +246,25 @@ def fetch_alert_emails(days: int, senders: list[str]) -> Iterable[tuple[str, str
     imap = imaplib.IMAP4_SSL(s.imap_host)
     try:
         imap.login(s.gmail_address, s.gmail_app_password.replace(" ", ""))
-        imap.select("INBOX", readonly=True)
-        seen: set[bytes] = set()
-        for sender in senders:
-            typ, data = imap.search(None, "SINCE", since, "FROM", f'"{sender}"')
+        # Boîte de réception + Spam : les alertes redirigées (ex. depuis Outlook) finissent souvent en Spam chez Gmail
+        for box in ["INBOX", *_junk_folders(imap)]:
+            typ, _ = imap.select(f'"{box}"', readonly=True)
             if typ != "OK":
                 continue
-            for num in data[0].split():
-                if num in seen:
+            seen: set[bytes] = set()
+            for sender in senders:
+                typ, data = imap.search(None, "SINCE", since, "FROM", f'"{sender}"')
+                if typ != "OK":
                     continue
-                seen.add(num)
-                typ, msg_data = imap.fetch(num, "(BODY.PEEK[])")
-                if typ != "OK" or not msg_data or not isinstance(msg_data[0], tuple):
-                    continue
-                msg = email.message_from_bytes(msg_data[0][1], policy=default_policy)
-                yield (msg.get("Message-ID") or f"{sender}:{num.decode()}", msg.get("From", ""), _html_of(msg))
+                for num in data[0].split():
+                    if num in seen:
+                        continue
+                    seen.add(num)
+                    typ, msg_data = imap.fetch(num, "(BODY.PEEK[])")
+                    if typ != "OK" or not msg_data or not isinstance(msg_data[0], tuple):
+                        continue
+                    msg = email.message_from_bytes(msg_data[0][1], policy=default_policy)
+                    yield (msg.get("Message-ID") or f"{box}:{sender}:{num.decode()}", msg.get("From", ""), _html_of(msg))
     finally:
         try:
             imap.logout()
@@ -255,11 +344,12 @@ def parse_job_page(html: str, page_text: str = "") -> dict:
             "contract_type": ", ".join(etype) if isinstance(etype, list) else etype,
             "salary_min": smin, "salary_max": smax,
             "remote_policy": "full_remote" if jp.get("jobLocationType") == "TELECOMMUTE" else None,
+            "deadline": jp.get("validThrough") or None,      # date limite de candidature (schema.org)
         }
     og = dict(re.findall(r'<meta[^>]+property="og:(\w+)"[^>]+content="([^"]*)"', html))
     return {"title": og.get("title", ""), "company": "", "location": None,
             "description": page_text.strip() or og.get("description", ""), "contract_type": None,
-            "salary_min": None, "salary_max": None, "remote_policy": None}
+            "salary_min": None, "salary_max": None, "remote_policy": None, "deadline": None}
 
 
 def detect_apply_target(description: str, page_html: str = "") -> tuple[Optional[str], Optional[str], Optional[str]]:
@@ -267,7 +357,7 @@ def detect_apply_target(description: str, page_html: str = "") -> tuple[Optional
     blob = f"{description}\n{page_html}"
     apply_url = ats = None
     for m in re.finditer(r'https?://[^\s"\'<>)]+', blob):
-        host = urlparse(m.group(0)).netloc.lower()
+        host = urls.host(m.group(0))
         for h, name in ATS_HOSTS.items():
             if h in host:
                 apply_url, ats = m.group(0).rstrip(".,;"), name
@@ -314,6 +404,12 @@ def run_alert_sourcing(db: Session, messages: Optional[Iterable[tuple[str, str, 
     if not cfg.get("actif", False):
         return rep
     if messages is None:
+        if purge_blocked_offers(db):
+            # les emails de ces offres seront relus et les offres recréées avec les infos de l'email
+            db.query(ProcessedEmail).filter(
+                ProcessedEmail.processed_at >= datetime.now().astimezone() - timedelta(days=int(cfg.get("jours", 3)) + 1)
+            ).delete(synchronize_session=False)
+            db.flush()
         messages = fetch_alert_emails(int(cfg.get("jours", 3)), cfg.get("expediteurs", []))
 
     pending: list[tuple[JobLink, str]] = []
@@ -333,19 +429,31 @@ def run_alert_sourcing(db: Session, messages: Optional[Iterable[tuple[str, str, 
         db.commit()
         return rep
 
+    empty = {"title": "", "company": "", "location": None, "description": "",
+             "contract_type": None, "salary_min": None, "salary_max": None, "remote_policy": None, "deadline": None}
+
     def work(page):
         for link, _ in pending:
-            try:
-                html, text = (fetch or fetch_job_page)(link.url, page)
-                info = parse_job_page(html, text)
-            except Exception as e:  # noqa: BLE001  page bloquée / supprimée
-                rep.errors.append(f"{link.source}:{link.external_id} {e.__class__.__name__}")
-                html, info = "", {"title": "", "company": "", "location": None, "description": "",
-                                  "contract_type": None, "salary_min": None, "salary_max": None, "remote_policy": None}
+            html, info = "", dict(empty)
+            if link.source not in NO_FETCH_SOURCES:
+                try:
+                    html, text = (fetch or fetch_job_page)(link.url, page)
+                    if is_blocked_page(html, text):
+                        rep.errors.append(f"{link.source}:{link.external_id} page anti-robot")
+                        html = ""
+                    else:
+                        info = parse_job_page(html, text)
+                except Exception as e:  # noqa: BLE001  page bloquée / supprimée
+                    rep.errors.append(f"{link.source}:{link.external_id} {e.__class__.__name__}")
+            ctx = _info_from_context(link.context)
+            info["company"] = info["company"] or ctx["company"]
+            info["location"] = info["location"] or ctx["location"]
             if len(info["description"]) < 300:
                 rep.partial += 1
-                info["description"] = (info["description"] + "\n\n[Description partielle : page de l'offre "
-                                       f"inaccessible. Extrait de l'alerte : {link.anchor}]").strip()
+                info["description"] = (
+                    (info["description"] + "\n\n" if info["description"] else "")
+                    + "[ANNONCE COMPLÈTE INACCESSIBLE — seules les informations de l'email d'alerte sont connues]\n"
+                    + f"Intitulé : {link.anchor}\n{link.context}").strip()
             title = info["title"] or link.anchor or "Offre sans titre"
             apply_url, ats, contact = detect_apply_target(info["description"], html)
             extra = {} if info["company"] else {"content_hash": f"{link.source}:{link.external_id}"}
@@ -355,6 +463,7 @@ def run_alert_sourcing(db: Session, messages: Optional[Iterable[tuple[str, str, 
                 title=title[:300], company=(info["company"] or "Entreprise non précisée")[:200],
                 location=info["location"], contract_type=info["contract_type"], remote_policy=info["remote_policy"],
                 salary_min=info["salary_min"], salary_max=info["salary_max"], description=info["description"],
+                deadline=parse_deadline(info.get("deadline")),
             )
             if offer:
                 rep.created.append(offer.id)
@@ -369,6 +478,30 @@ def run_alert_sourcing(db: Session, messages: Optional[Iterable[tuple[str, str, 
     log.info("Alertes : %d emails, %d liens, %d nouvelles offres (%d partielles)",
              rep.emails, rep.links, len(rep.created), rep.partial)
     return rep
+
+
+def _empty_alert_context(description: str) -> bool:
+    """Offre créée depuis l'email sans aucune info après l'intitulé (bug d'extraction corrigé depuis)."""
+    if not description.startswith("[ANNONCE COMPLÈTE INACCESSIBLE"):
+        return False
+    lines = [l for l in description.splitlines()[1:] if l.strip()]
+    return len(lines) <= 1
+
+
+def purge_blocked_offers(db: Session) -> int:
+    """Offres d'alerte créées à partir d'une page anti-robot (« Requête bloquée », Cloudflare) avant la
+    correction : on les supprime pour les recréer à partir de l'email. Jamais une offre validée ou envoyée."""
+    from app.models import Offer, OfferStatus
+    bad = [o for o in db.scalars(select(Offer).where(
+        Offer.source.like("alerte_%"),
+        Offer.status.in_([OfferStatus.SCRAPED, OfferStatus.SCORED, OfferStatus.REJECTED]))).all()
+        if is_blocked_page("", (o.description or "")[:2500]) or _empty_alert_context(o.description or "")]
+    for o in bad:
+        db.delete(o)
+    if bad:
+        db.flush()
+        log.info("Alertes : %d offres issues d'une page bloquée supprimées pour être recréées", len(bad))
+    return len(bad)
 
 
 def _already(db: Session, link: JobLink) -> bool:

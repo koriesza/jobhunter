@@ -1,48 +1,192 @@
 {% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% set LABELS = {'SCRAPED': 'Scrapée', 'SCORED': 'Scorée', 'DRAFT_READY': 'À valider', 'APPROVED': 'Validée', 'APPLIED': 'Envoyée', 'INTERVIEW': 'Entretien', 'REJECTED': 'Rejetées', 'EMPLOYER_REJECTED': 'Refus employeur'} %}
+{% set cnt = {} %}{% for st in statuses %}{% set _ = cnt.update({st.value: counts.get(st, 0)}) %}{% endfor %}
+{% set ACTIVE = ['SCRAPED', 'SCORED', 'DRAFT_READY', 'APPROVED', 'INTERVIEW'] %}
+
+{% block topbar %}
+<label class="topbar-search">
+  <span class="sr-only">Rechercher une offre</span>
+  {{ ui.icon('search') }}
+  <input type="search" id="q" placeholder="Rechercher un poste, une entreprise, une ville" autocomplete="off">
+  <kbd aria-hidden="true">/</kbd>
+</label>
+<div class="topbar-actions">
+  <form method="post" action="/sourcing/run" title="Lancé automatiquement chaque jour à 7 h 40 (sources : config/criteres.yaml)">
+    <button class="btn">{{ ui.icon('play') }}Lancer le sourcing</button>
+  </form>
+  <button class="btn btn-primary" popovertarget="import-pop">{{ ui.icon('plus') }}Importer une offre</button>
+</div>
+{% endblock %}
+
 {% block content %}
-<div class="card">
-  <div class="tabs">
-    <a href="/" class="{{ 'on' if not current }}">À traiter</a>
-    {% for st in statuses %}
-    <a href="/?status={{ st.value }}" class="{{ 'on' if current == st.value }}">{{ st.value }} ({{ counts.get(st, 0) }})</a>
+{# ── Résultats : ce que la recherche rapporte ── #}
+<section class="kpis" aria-label="Résultats">
+  <a class="kpi" href="/?status=APPLIED" {% if kpi.response_rate is none %}data-zero{% endif %}>
+    <span class="kpi-value">{{ kpi.response_rate if kpi.response_rate is not none else '—' }}<small>{% if kpi.response_rate is not none %} %{% endif %}</small></span>
+    <span class="kpi-label">taux de réponse</span>
+    <span class="kpi-sub">{{ kpi.answered }} réponse{{ 's' if kpi.answered > 1 }} sur {{ kpi.sent }} envoi{{ 's' if kpi.sent > 1 }}, {{ kpi.interviews }} entretien{{ 's' if kpi.interviews > 1 }}</span>
+  </a>
+  <a class="kpi" href="/?status=INTERVIEW" data-tone="win" {% if not kpi.upcoming_n %}data-zero{% endif %}>
+    <span class="kpi-value">{{ kpi.upcoming_n }}</span>
+    <span class="kpi-label">entretien{{ 's' if kpi.upcoming_n > 1 }} à venir</span>
+    <span class="kpi-sub">{% if kpi.upcoming %}{% set nx = kpi.upcoming[0] %}Prochain : {{ ui.when(nx.application.interview_at, 'local') }}, {{ nx.company }}{% else %}Aucun de prévu{% endif %}</span>
+  </a>
+  <div class="kpi" {% if not kpi.qualified_24h %}data-zero{% endif %}>
+    <span class="kpi-value">{{ kpi.qualified_24h }}</span>
+    <span class="kpi-label">qualifiée{{ 's' if kpi.qualified_24h > 1 }} en 24 h</span>
+    <span class="kpi-sub">{{ kpi.new_24h }} nouvelle{{ "s" if kpi.new_24h > 1 }} offre{{ "s" if kpi.new_24h > 1 }} trouvée{{ "s" if kpi.new_24h > 1 }} en 24 h</span>
+  </div>
+  <a class="kpi" href="/?status=APPLIED&amp;relance=1" data-tone="gate" {% if not kpi.to_follow_up %}data-zero{% endif %}>
+    <span class="kpi-value">{{ kpi.to_follow_up }}</span>
+    <span class="kpi-label">à relancer</span>
+    <span class="kpi-sub">sans réponse ni relance depuis {{ kpi.relance_jours }} jours</span>
+  </a>
+</section>
+
+{# ── Cockpit : le pipeline, de gauche à droite, avec la file d'attente de chaque agent ── #}
+<nav class="pipeline" aria-label="Étapes du pipeline">
+  {% for v, tone, sub in [
+      ('SCRAPED', 'neutral', 'file du scoring'),
+      ('SCORED', 'neutral', 'file de rédaction' if feature('redaction') else 'qualifiées, à rédiger'),
+      ('DRAFT_READY', 'gate', 't’attendent'),
+      ('APPROVED', 'flight', 'file d’envoi'),
+      ('APPLIED', 'done', 'en attente de réponse'),
+      ('INTERVIEW', 'win', 'entretiens obtenus')] %}
+  {% set n = cnt.get(v, 0) %}
+  <a class="stage" href="{{ '/' if current == v and not relance else '/?status=' ~ v }}" data-tone="{{ tone }}"
+     {% if n %}data-has{% else %}data-zero{% endif %}
+     {% if current == v %}aria-current="page"{% elif not current and v in ACTIVE %}data-in-view{% endif %}>
+    <span class="stage-name">{{ LABELS[v] }}</span>
+    <span class="stage-count">{{ n }}</span>
+    <span class="stage-sub">{{ sub }}</span>
+  </a>
+  {% endfor %}
+  <div class="stage-out">
+    <a class="out-link" href="{{ '/' if current == 'A_COMPLETER' else '/?status=A_COMPLETER' }}" {% if current == 'A_COMPLETER' %}aria-current="page"{% endif %}
+       title="Offres d’alerte notées sur l’intitulé seul : colle l’annonce pour une vraie analyse">
+      <span>À compléter</span><span class="num">{{ a_completer_n }}</span>
+    </a>
+    <span class="stage-name">Écartées</span>
+    {% for v in ['REJECTED', 'EMPLOYER_REJECTED'] %}
+    <a class="out-link" href="{{ '/' if current == v else '/?status=' ~ v }}" {% if current == v %}aria-current="page"{% endif %}>
+      <span>{{ 'Rejetées' if v == 'REJECTED' else 'Refus employeur' }}</span><span class="num">{{ cnt.get(v, 0) }}</span>
+    </a>
     {% endfor %}
+  </div>
+</nav>
+
+{% set err_n = offers | selectattr('last_error') | list | length %}
+<div class="listbar">
+  <h1>{{ 'À relancer' if relance else 'À traiter' if not current else 'À compléter' if current == 'A_COMPLETER' else LABELS.get(current, current) }}</h1>
+  <span class="muted" id="visible-count">{{ offers | length }} offre{{ 's' if offers | length > 1 }}</span>
+  <button type="button" class="chip" id="f-new" aria-pressed="false" hidden><span class="num" data-count>0</span> nouvelles depuis 24 h</button>
+  {% if err_n %}<button type="button" class="chip is-error" id="f-err" aria-pressed="false">{{ ui.icon('alert') }}<span class="num">{{ err_n }}</span> en erreur</button>{% endif %}
+  {% if current %}<a class="chip" href="/">{{ ui.icon('x') }}Revenir à « À traiter »</a>{% endif %}
+  <span class="spacer"></span>
+  <div class="shortcuts" aria-label="Raccourcis clavier">
+    <span><kbd>j</kbd><kbd>k</kbd> naviguer</span>
+    <span><kbd>Entrée</kbd> ouvrir</span>
+    <span><kbd>u</kbd> annonce</span>
+    <span><kbd>x</kbd> rejeter</span>
   </div>
 </div>
 
-<div class="card">
+<div class="table-wrap">
   {% if offers %}
-  <table>
-    <thead><tr><th>Score</th><th>Poste</th><th>Entreprise</th><th>Lieu</th><th>Statut</th><th>MàJ</th></tr></thead>
+  <table class="offers" id="offers">
+    <thead>
+      <tr>
+        <th scope="col" class="c-score">Score</th>
+        <th scope="col">Poste</th>
+        <th scope="col" class="c-place">Lieu</th>
+        <th scope="col" class="num c-salary">Salaire</th>
+        <th scope="col" class="c-fresh">Trouvée</th>
+        <th scope="col">Statut</th>
+        <th scope="col" class="c-actions"><span class="sr-only">Actions</span></th>
+      </tr>
+    </thead>
     <tbody>
     {% for o in offers %}
       {% set sc = o.score.total if o.score else None %}
-      <tr>
-        <td class="score {{ 'hi' if sc and sc >= 75 else 'mid' if sc and sc >= 60 else 'lo' }}">{{ sc if sc is not none else '—' }}</td>
-        <td><a href="/offers/{{ o.id }}">{{ o.title }}</a></td>
-        <td>{{ o.company }}</td>
-        <td class="muted">{{ o.location or '—' }}{% if o.remote_policy %} · {{ o.remote_policy }}{% endif %}</td>
-        <td><span class="pill s-{{ o.status.value }}">{{ o.status.value }}</span></td>
-        <td class="muted">{{ o.updated_at.strftime('%d/%m %H:%M') }}</td>
+      {% set a = o.application %}
+      <tr data-offer="{{ o.id }}" data-status="{{ o.status.value }}" data-source="{{ o.url }}"
+          data-search="{{ (o.title ~ ' ' ~ o.company ~ ' ' ~ (o.location or '') ~ ' ' ~ (o.remote_policy or '')) | lower }}"
+          {% if o.last_error %}data-error{% endif %}>
+        <td class="c-score">{{ ui.score(sc) }}</td>
+        <td class="c-title">
+          <a class="row-link" href="/offers/{{ o.id }}">{{ o.title }}</a>
+          <span class="row-sub"><span class="company">{{ o.company }}</span>{% if o.contract_type %}<span class="tag">{{ o.contract_type }}</span>{% endif %}</span>
+        </td>
+        <td class="c-place">{{ o.location or '—' }}{% if o.remote_policy %}<br><span class="tag">{{ o.remote_policy }}</span>{% endif %}</td>
+        <td class="num c-salary">{{ ui.salary(o) or '—' }}</td>
+        <td class="c-fresh">{{ ui.when(o.scraped_at) }}</td>
+        <td class="c-status">{{ ui.status(o.status.value) }}
+          {%- if o.status.value == 'INTERVIEW' and a and a.interview_at %}<span class="when">{{ ui.when(a.interview_at, 'local') }}</span>{% endif %}
+          {%- if o.id in relance_ids %}<span class="due">à relancer</span>{% endif %}
+          {%- set dl = deadline_label(o) %}{% if dl %}<span class="due" title="Date limite de candidature indiquée dans l’annonce">{{ dl }}</span>{% endif %}
+          {%- set rep = last_reply(o) if o.status.value in ('APPLIED', 'INTERVIEW', 'EMPLOYER_REJECTED') else none %}{% if rep %}<span class="when" title="{{ rep.summary or '' }}">{{ REPLY_LABELS.get(rep.category, rep.category) }}</span>{% endif %}
+          {%- if o.id in a_completer_ids %}<span class="due" title="Notée sur l’intitulé seul : colle le texte de l’annonce sur sa fiche pour une vraie analyse">à compléter</span>{% endif %}
+          {%- if o.last_error %}<span class="err" title="Erreur d’agent : {{ o.last_error[:300] }}">{{ ui.icon('alert') }}<span class="sr-only">Erreur d’agent</span></span>{% endif %}</td>
+        <td class="c-actions">
+          <span class="acts">
+            <a class="icon-btn" href="{{ o.url }}" target="_blank" rel="noopener" title="Ouvrir l’annonce d’origine (u)" aria-label="Ouvrir l’annonce d’origine">{{ ui.icon('external') }}</a>
+            {% if a and a.cv_pdf_path %}<a class="icon-btn" href="/files/{{ o.id }}/cv" target="_blank" title="CV adapté (PDF)">CV</a>{% endif %}
+            {% if a and a.letter_pdf_path %}<a class="icon-btn" href="/files/{{ o.id }}/lettre" target="_blank" title="Lettre de motivation (PDF)">LM</a>{% endif %}
+            {% if o.status.value in ('SCRAPED', 'SCORED', 'DRAFT_READY', 'APPROVED') %}
+            <form method="post" action="/offers/{{ o.id }}/reject" data-reject>
+              <button class="icon-btn is-danger" title="Rejeter (x)" aria-label="Rejeter {{ o.title }}">{{ ui.icon('x') }}</button>
+            </form>
+            {% endif %}
+          </span>
+        </td>
       </tr>
     {% endfor %}
     </tbody>
   </table>
-  {% else %}<p class="muted">Rien ici pour l'instant.</p>{% endif %}
+  <div class="empty" id="no-match" hidden><strong>Aucune offre ne correspond</strong>Modifie la recherche ou retire le filtre.</div>
+  {% else %}
+  <div class="empty">
+    <strong>{{ 'Rien à traiter pour l’instant' if not current else 'Aucune offre à cette étape' }}</strong>
+    Lance le sourcing ou importe une offre depuis LinkedIn, WTTJ ou Indeed.
+  </div>
+  {% endif %}
 </div>
 
-<div class="grid">
-  <form class="card" method="post" action="/import">
-    <h3 style="margin-top:0">Importer une offre (LinkedIn, WTTJ, Indeed…)</h3>
-    <p><input type="url" name="url" placeholder="URL de l'offre" required></p>
-    <p class="row"><input type="text" name="title" placeholder="Intitulé" required style="flex:1"><input type="text" name="company" placeholder="Entreprise" required style="flex:1"></p>
-    <p><input type="text" name="location" placeholder="Lieu (optionnel)"></p>
-    <p><textarea name="description" placeholder="Colle le texte complet de l'annonce (vide = récupération automatique de la page)"></textarea></p>
-    <button class="primary">Importer et analyser</button>
-  </form>
-  <form class="card" method="post" action="/sourcing/run">
-    <h3 style="margin-top:0">Sourcing</h3>
-    <p class="muted">Lancé automatiquement chaque jour à 7 h 40. Sources : config/criteres.yaml.</p>
-    <button>Lancer maintenant</button>
+{# ── Import manuel ── #}
+<div popover id="import-pop" class="pop">
+  <form method="post" action="/import">
+    <h2>Importer une offre</h2>
+    <p class="hint">LinkedIn, WTTJ, Indeed… L’offre est analysée puis rédigée automatiquement.</p>
+    <div class="field"><label for="imp-url">URL de l’offre</label><input type="url" id="imp-url" name="url" required placeholder="https://…"></div>
+    <div class="field field-row">
+      <div><label for="imp-title">Intitulé</label><input type="text" id="imp-title" name="title" required></div>
+      <div><label for="imp-company">Entreprise</label><input type="text" id="imp-company" name="company" required></div>
+    </div>
+    <div class="field"><label for="imp-loc">Lieu <span class="muted">(facultatif)</span></label><input type="text" id="imp-loc" name="location"></div>
+    <div class="field">
+      <label for="imp-desc">Texte de l’annonce</label>
+      <textarea id="imp-desc" name="description" placeholder="Colle le texte complet. Laisse vide pour récupérer la page automatiquement."></textarea>
+    </div>
+    <div class="form-actions">
+      <button type="button" class="btn btn-quiet" popovertarget="import-pop" popovertargetaction="hide">Annuler</button>
+      <button class="btn btn-primary">Importer et analyser</button>
+    </div>
   </form>
 </div>
+{% endblock %}
+
+{% block drawer %}
+<dialog class="drawer" id="drawer" aria-labelledby="drawer-title">
+  <div class="drawer-bar">
+    <button type="button" class="icon-btn" data-nav="-1" title="Offre précédente (k)" aria-label="Offre précédente">{{ ui.icon('up') }}</button>
+    <button type="button" class="icon-btn" data-nav="1" title="Offre suivante (j)" aria-label="Offre suivante">{{ ui.icon('down') }}</button>
+    <span class="pos" id="drawer-pos"></span>
+    <span class="sr-only" id="drawer-title">Détail de l’offre</span>
+    <span class="spacer"></span>
+    <a class="btn btn-quiet btn-sm" id="drawer-full" href="#">{{ ui.icon('expand') }}Pleine page</a>
+    <button type="button" class="icon-btn" data-close title="Fermer (Échap)" aria-label="Fermer">{{ ui.icon('x') }}</button>
+  </div>
+  <div class="drawer-body" id="drawer-body"></div>
+</dialog>
 {% endblock %}

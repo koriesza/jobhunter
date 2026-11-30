@@ -1,6 +1,4 @@
 {
-  "valide": false,
-  "_a_lire": "Remplace tout par ton vrai parcours (aucun chiffre inventé : le Rédacteur ne réutilise QUE ce qui est écrit ici). Quand tout est relu, passe \"valide\" à true : c'est ce qui autorise l'envoi automatique.",
   "identite": {
     "prenom": "Camille",
     "nom": "Exemple",
@@ -165,5 +163,21 @@
     "tutoiement_si_startup": false,
     "ton": "direct, concret, chiffré",
     "longueur_lettre_mots_max": 250
+  },
+  "reponses_types": {
+    "pretentions_min": 38000,
+    "pretentions_max": 45000,
+    "pretentions_chiffre_unique": null,
+    "disponibilite": "2027-01-04",
+    "preavis": "1 mois",
+    "permis_b": true,
+    "vehicule": null,
+    "autorisation_travail_france": true,
+    "teletravail_souhaite": "hybride, 2 jours par semaine",
+    "jours_sur_site_max": 3,
+    "mobilite": "Rennes et alentours, ou full remote",
+    "autres": {
+      "Avez-vous déjà travaillé chez nous ?": "Non"
+    }
   }
 }
