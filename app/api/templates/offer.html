@@ -311,6 +311,17 @@
           {% endfor %}
         </ul>
         <div class="legend"><span>{{ ui.icon('check') }} présent dans ton profil</span><span>pointillés : absent</span><span>★ critique</span></div>
+        {% set manque = missing_skills(o) %}
+        {% if manque and o.status.value in ('SCORED', 'REJECTED', 'DRAFT_READY', 'APPROVED') and not (a and a.applied_at) %}
+        <form method="post" action="/offers/{{ o.id }}/competences" class="add-skills">
+          <h3>Tu maîtrises certaines de ces compétences ?</h3>
+          <p class="hint">Coche celles que tu possèdes vraiment : elles s’ajoutent à ton profil (Compétences), puis {% if o.status.value in ('DRAFT_READY', 'APPROVED') %}le CV et la lettre sont réécrits{% else %}l’offre est renotée{% endif %}. Elles serviront aussi pour toutes les prochaines offres.</p>
+          <ul class="checks" style="list-style:none;padding:0;columns:2">
+            {% for k in manque %}<li><label><input type="checkbox" name="termes" value="{{ k.terme }}"> {{ k.terme }}{% if k.importance == 'critique' %} ★{% endif %}</label></li>{% endfor %}
+          </ul>
+          <button class="btn btn-sm">{{ ui.icon('check') }}Ajouter à mon profil</button>
+        </form>
+        {% endif %}
         {% endif %}
       </section>
       {% endif %}

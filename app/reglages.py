@@ -636,6 +636,24 @@ def save_profil(data: dict) -> None:
     get_profile.cache_clear()
 
 
+def add_competences(terms: list[str], category: str = "hard") -> list[str]:
+    """Compétences cochées sur une offre (« je la maîtrise ») : ajoutées au profil, sans doublon. Retourne les ajouts."""
+    from app.ats import _norm
+    data = load_profil_for_edit()
+    comp = data.setdefault("competences", {})
+    known = {_norm(x) for k in ("hard", "outils", "soft") for x in (comp.get(k) or [])}
+    added = []
+    for t in terms:
+        t = re.sub(r"\s+", " ", str(t)).strip()[:80]
+        if t and _norm(t) not in known:
+            known.add(_norm(t))
+            added.append(t)
+    if added:
+        comp[category] = list(comp.get(category) or []) + added
+        save_profil(data)
+    return added
+
+
 def _indexed(form, prefix: str) -> dict[str, dict[str, str]]:
     """Champs « exp-3-poste » -> {"3": {"poste": …}} en gardant l'ordre du formulaire."""
     out: dict[str, dict[str, str]] = {}

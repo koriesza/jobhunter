@@ -116,6 +116,13 @@ LEVEL_LABEL = {3: ("courant", "fluent"), 4: ("avancé", "advanced"), 5: ("biling
 CEFR = {"a1": 1, "a2": 1, "b1": 2, "b2": 3, "c1": 4, "c2": 5}
 
 
+def is_language_term(term: str) -> bool:
+    """« English », « anglais courant », « German »… : une langue s'ajoute avec son niveau, pas comme compétence."""
+    toks = set(_norm(term).split())
+    names = set(LANG_NAMES_EN) | {_norm(v) for v in LANG_NAMES_EN.values()} | {"francais", "anglais"}
+    return bool(toks & names)
+
+
 def language_name(name: str, lang: str = "fr") -> str:
     """« Anglais » devient « English » sur un CV en anglais : l'ATS d'une offre en anglais cherche « English »."""
     if lang != "en":

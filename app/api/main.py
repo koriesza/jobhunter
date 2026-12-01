@@ -604,6 +604,51 @@ def spontaneous_address(offer_id: int, email: str = Form(...), s: Session = Depe
     return _back(offer_id)
 
 
+def _missing_skills(o: Offer) -> list[dict]:
+    """Mots-clés de l'offre absents de ton profil, qu'un clic peut y ajouter (les langues : avec leur niveau)."""
+    from app.ats import is_language_term
+    if not o.score or not o.score.ats_keywords:
+        return []
+    seen, out = set(), []
+    for k in o.score.ats_keywords:
+        t = (k.get("terme") or "").strip()
+        if t and not k.get("present_dans_profil") and not is_language_term(t) and t.lower() not in seen:
+            seen.add(t.lower())
+            out.append(k)
+    return sorted(out, key=lambda k: k.get("importance") != "critique")
+
+
+templates.env.globals["missing_skills"] = _missing_skills
+
+
+@app.post("/offers/{offer_id}/competences")
+def add_skills(offer_id: int, termes: list[str] = Form(default=[]), s: Session = Depends(db)):
+    """Compétences cochées : ajoutées au profil, puis l'offre est renotée (ou son CV réécrit)."""
+    from app import reglages as R
+    from app.agents import dedup
+    o = _get(s, offer_id)
+    allowed = {k["terme"] for k in _missing_skills(o)}
+    chosen = [t for t in termes if t in allowed]
+    if not chosen:
+        return _back(offer_id)
+    R.add_competences(chosen)
+    # Ce que le profil prouve maintenant : mis à jour tout de suite sur la fiche
+    o.score.ats_keywords = [dict(k, present_dans_profil=True, preuve_profil="competences") if k.get("terme") in chosen
+                            else k for k in o.score.ats_keywords]
+    applied = o.application is not None and o.application.applied_at
+    if not o.application and (o.status == OfferStatus.SCORED or dedup.auto_rejected(o)):
+        o.score = None
+        o.set_status(OfferStatus.SCRAPED, f"compétences ajoutées au profil ({', '.join(chosen)}) : nouvelle analyse",
+                     force=True)
+        s.commit()
+        dispatch_pipeline(offer_id)
+        return _back(offer_id)
+    s.commit()
+    if o.status in (OfferStatus.DRAFT_READY, OfferStatus.APPROVED) and not applied:
+        return regenerate(offer_id, s)            # CV et lettre réécrits avec les nouvelles compétences
+    return _back(offer_id)
+
+
 @app.post("/offers/{offer_id}/contacts")
 def search_contacts(offer_id: int, s: Session = Depends(db)):
     """Bouton « Chercher les contacts » : email de l'entreprise et LinkedIn (app/agents/contacts.py)."""
