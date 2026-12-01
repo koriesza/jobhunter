@@ -46,21 +46,10 @@ def fmt_month(s: str | None, lang: str = "fr") -> str:
 
 env.filters["mois"] = fmt_month
 
-LANG_NAMES_EN = {"francais": "French", "anglais": "English", "allemand": "German", "espagnol": "Spanish",
-                 "italien": "Italian", "portugais": "Portuguese", "neerlandais": "Dutch", "chinois": "Chinese",
-                 "arabe": "Arabic", "russe": "Russian", "japonais": "Japanese"}
-
-
-def language_name(name: str, lang: str = "fr") -> str:
-    """« Anglais » devient « English » sur un CV en anglais : l'ATS d'une offre en anglais cherche « English »."""
-    if lang != "en":
-        return name
-    import unicodedata
-    key = unicodedata.normalize("NFKD", (name or "").strip().lower()).encode("ascii", "ignore").decode()
-    return LANG_NAMES_EN.get(key, name)
-
+from app.ats import language_level_label, language_name  # noqa: E402
 
 env.filters["langue"] = language_name
+env.filters["niveau_langue"] = language_level_label
 
 
 def _inline_css(html: str) -> str:

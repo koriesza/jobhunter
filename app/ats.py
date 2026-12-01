@@ -96,9 +96,89 @@ def _translate(term_norm: str) -> str:
     return " ".join(EN_FR.get(t, t) for t in term_norm.split())
 
 
+# ───────────────────────── Langues ─────────────────────────
+# Une offre écrit « English », « fluent English », « anglais courant », « professional working proficiency »… :
+# le niveau du profil (TOEIC, CECRL, mots) est traduit en un rang, puis en tous les mots qui le décrivent.
+
+LANG_NAMES_EN = {"francais": "French", "anglais": "English", "allemand": "German", "espagnol": "Spanish",
+                 "italien": "Italian", "portugais": "Portuguese", "neerlandais": "Dutch", "chinois": "Chinese",
+                 "arabe": "Arabic", "russe": "Russian", "japonais": "Japanese"}
+# rang -> mots qui décrivent ce niveau (et tous les niveaux en dessous à partir de « courant »)
+LEVEL_WORDS = {
+    1: ["notions", "basic", "elementaire", "elementary"],
+    2: ["intermediaire", "intermediate"],
+    3: ["courant", "fluent", "professionnel", "professional", "business", "operationnel", "working proficiency",
+        "professional working proficiency", "lu ecrit parle", "written and spoken", "maitrise"],
+    4: ["avance", "advanced", "full professional proficiency", "excellent"],
+    5: ["bilingue", "bilingual", "natif", "native", "maternelle", "native speaker", "mother tongue"],
+}
+LEVEL_LABEL = {3: ("courant", "fluent"), 4: ("avancé", "advanced"), 5: ("bilingue", "native")}
+CEFR = {"a1": 1, "a2": 1, "b1": 2, "b2": 3, "c1": 4, "c2": 5}
+
+
+def language_name(name: str, lang: str = "fr") -> str:
+    """« Anglais » devient « English » sur un CV en anglais : l'ATS d'une offre en anglais cherche « English »."""
+    if lang != "en":
+        return name
+    return LANG_NAMES_EN.get(_norm(name), name)
+
+
+def language_rank(niveau: Optional[str]) -> int:
+    """0 inconnu, 1 notions, 2 intermédiaire, 3 courant, 4 avancé, 5 bilingue / langue maternelle."""
+    n = _norm(niveau or "")
+    rank = 0
+    for w in re.findall(r"\b([abc][12])\b", n):
+        rank = max(rank, CEFR[w])
+    if m := re.search(r"toeic\D{0,10}(\d{3})", n):
+        score = int(m.group(1))
+        rank = max(rank, 4 if score >= 945 else 3 if score >= 785 else 2 if score >= 550 else 1)
+    if m := re.search(r"ielts\D{0,10}(\d(?:[.,]\d)?)", n):
+        band = float(m.group(1).replace(",", "."))
+        rank = max(rank, 4 if band >= 7 else 3 if band >= 5.5 else 2)
+    if m := re.search(r"toefl\D{0,15}(\d{2,3})", n):
+        score = int(m.group(1))
+        rank = max(rank, 4 if score >= 95 else 3 if score >= 72 else 2)
+    for r in (5, 4, 3, 2, 1):
+        if any(re.search(rf"\b{re.escape(w)}\b", n) for w in LEVEL_WORDS[r]) or (r == 1 and "scolaire" in n):
+            rank = max(rank, r)
+            break
+    return rank
+
+
+def level_words(rank: int) -> list[str]:
+    out = list(LEVEL_WORDS.get(rank, [])) if rank < 3 else []
+    for r in range(3, rank + 1):
+        out += LEVEL_WORDS[r]
+    return out
+
+
+def language_level_label(langue, lang: str = "fr") -> str:
+    """Niveau affiché sur le CV : le tien, précédé de son descriptif s'il n'en a pas (« courant – TOEIC 900 »)."""
+    niveau = (langue.niveau or "").strip()
+    rank = language_rank(niveau)
+    if lang == "en" and rank:
+        # CV en anglais : niveau écrit en anglais ; un score (TOEIC, IELTS…) est gardé tel quel
+        word = {1: "basic", 2: "intermediate"}.get(rank) or LEVEL_LABEL[rank][1]
+        return f"{word} – {niveau}" if re.search(r"\d", niveau) else word
+    if rank < 3 or any(re.search(rf"\b{re.escape(w)}\b", _norm(niveau)) for w in level_words(rank)):
+        return niveau
+    word = LEVEL_LABEL[rank][1 if lang == "en" else 0]
+    return f"{word} – {niveau}" if niveau else word
+
+
+def language_terms(langue) -> list[str]:
+    """Toutes les façons d'écrire ce niveau dans cette langue (« anglais courant », « fluent English »…)."""
+    fr = _norm(langue.langue)
+    en = _norm(LANG_NAMES_EN.get(fr, langue.langue))
+    out = [f"{fr} {en} {langue.niveau or ''}"]
+    for w in level_words(language_rank(langue.niveau)):
+        out += [f"{fr} {w}", f"{w} {en}", f"{en} {w}"]
+    return out + ["zzsep " * 6]      # séparateur : « fluent » de l'anglais ne doit pas qualifier la langue suivante
+
+
 def profile_corpus(profile: MasterProfile) -> str:
     parts = [profile.titre, profile.resume, *profile.all_skills(), *profile.certifications,
-             *(f"{l.langue} {l.niveau or ''}" for l in profile.langues)]
+             *(t for l in profile.langues for t in language_terms(l))]
     for e in profile.experiences:
         parts += [e.poste, e.contexte, *(f"{r.texte} {' '.join(r.tags)}" for r in e.realisations)]
     parts += [f"{f.diplome} {f.etablissement}" for f in profile.formations]

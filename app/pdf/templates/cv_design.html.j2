@@ -66,7 +66,7 @@
     {% if p.langues or p.certifications or permis %}
     <h2>{{ L.languages }}</h2>
     <ul>
-      {% for l in p.langues %}<li>{{ l.langue | langue(lang) }}{% if l.niveau %} <span class="muted">· {{ l.niveau }}</span>{% endif %}</li>{% endfor %}
+      {% for l in p.langues %}<li>{{ l.langue | langue(lang) }}{% if l.niveau %} <span class="muted">· {{ l | niveau_langue(lang) }}</span>{% endif %}</li>{% endfor %}
       {% for c in p.certifications %}<li>{{ c }}</li>{% endfor %}
       {% if permis %}<li>{{ L.permis }}</li>{% endif %}
     </ul>

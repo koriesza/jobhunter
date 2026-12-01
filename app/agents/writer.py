@@ -387,9 +387,9 @@ class WriterAgent:
     # ───────────────────────── Rapport ATS ─────────────────────────
 
     def coverage_warnings(self, offer: Offer, cv: TailoredCV) -> list[str]:
-        from app.pdf.render import language_name
         # Ce que le PDF affiche : contenu rédigé + rubrique langues et certifications (tirée du profil)
-        langues = [f"{language_name(l.langue, self._lang)} {l.langue} {l.niveau or ''}" for l in self.profile.langues]
+        langues = [f"{ats.language_name(l.langue, self._lang)} {ats.language_level_label(l, self._lang)}"
+                   for l in self.profile.langues]
         text = _norm(" ".join([cv.titre_cv, cv.accroche, *cv.competences_mises_en_avant,
                                *(b.texte for e in cv.experiences for b in e.bullets),
                                *langues, *self.profile.certifications]))
