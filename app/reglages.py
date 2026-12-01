@@ -453,7 +453,7 @@ def criteres_changes(section: str, form) -> dict[tuple, Any]:
             ("sourcing", "suivre_entreprises_detectees"): checked(f, "suivre_detectees"),
             ("sourcing", "completer_offres_partielles"): checked(f, "completer_partielles"),
             ("sourcing", "max_offres_par_source"): to_int(f.get("max_par_source", 50), "Offres max par source", 1, 1000),
-        } | _agregateurs_changes(f) | _spontanees_changes(f) | _firecrawl_changes(f)
+        } | _agregateurs_changes(f) | _spontanees_changes(f) | _firecrawl_changes(f) | _contacts_changes(f)
     if section == "envoi":
         debut = to_int(f.get("heure_debut", 9), "Heure de début", 0, 23)
         fin = to_int(f.get("heure_fin", 18), "Heure de fin", 1, 24)
@@ -497,6 +497,18 @@ def _envoi_extra_changes(f) -> dict[tuple, Any]:
          AUTO["delai_meme_entreprise_jours"])
     _opt(out, cur, ("relances", "delai_jours"), to_int(f.get("relance_delai", 7), "Délai de relance", 3, 60), 7)
     _opt(out, cur, ("compte_rendu", "heure"), _heure(f.get("recap_heure", "7:50")), "7:50")
+    return out
+
+
+def _contacts_changes(f) -> dict[tuple, Any]:
+    """Pistes de contact (champ présent seulement dans les versions récentes du formulaire)."""
+    if "contacts_form" not in f:
+        return {}
+    from app.config import load_criteres
+    cur = load_criteres() or {}
+    out: dict[tuple, Any] = {}
+    _opt(out, cur, ("contacts", "actif"), checked(f, "contacts_actif"), True)
+    _opt(out, cur, ("contacts", "linkedin_auto"), checked(f, "contacts_linkedin"), False)
     return out
 
 

@@ -143,6 +143,10 @@ même chose pour les extraits Jooble (page « desc » de l'offre).
 Indeed interdit la lecture automatique de ses pages dans ses conditions d'utilisation : option coupée par défaut.
 Réglages : section `alertes_email` de `criteres.yaml`.
 
+**Pistes de contact** (`app/agents/contacts.py`, section `contacts`) : pour chaque offre qualifiée, l'adresse publiée
+sur le site de l'entreprise, deux recherches LinkedIn prêtes à ouvrir et, en option (`linkedin_auto`, Firecrawl),
+1 à 3 profils publics qui nomment l'entreprise. Une adresse trouvée ne sert qu'après ton clic « Utiliser cette adresse ».
+
 **Pilote automatique** (`app/agents/autopilot.py`), section `envoi_automatique` de `criteres.yaml` :
 - approuve seul les brouillons ≥ `score_min`, sans signal d'alerte, dans la limite de `max_par_jour` ;
 - te prévient, puis attend `delai_annulation_minutes` (bouton « Annuler l'envoi automatique » au dashboard) ;

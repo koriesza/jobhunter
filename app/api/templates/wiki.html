@@ -167,6 +167,9 @@
       </ul>
       <p>Sans page carrières trouvée, nouvel essai 3 jours plus tard. Réglage : <code>completer_offres_partielles</code> = {{ val(src.get('completer_offres_partielles', true)) }}.</p>
       <p><b>Option Firecrawl</b> ({{ 'active' if alerts.get('firecrawl') else 'coupée' }}) : si l'annonce n'est pas chez l'employeur, sa page Indeed (ou Jooble, qui ne donne qu'un extrait) est lue par Firecrawl (firecrawl.dev), depuis les serveurs de ce service : ta box n'est pas exposée au blocage d'Indeed. Seulement pour les offres qui passent déjà tes filtres (titre, lieu, contrat), anciennes offres comprises, pendant 30 jours. 1 crédit par annonce, 1 000 gratuits par mois. Clé dans Réglages → Connexions, interrupteur dans Réglages → Sources. Les conditions d'utilisation d'Indeed interdisent la lecture automatique de ses pages : à activer en connaissance de cause.</p>
+      {% set ct = c.get('contacts') or {} %}
+      <h3>Pistes de contact</h3>
+      <p>Pour chaque offre qui passe ton seuil ({{ 'active' if ct.get('actif', true) else 'coupée' }}), JobHunter cherche dans l'heure sur le site de l'entreprise l'adresse qu'elle publie (recrutement@, jobs@, contact@…) et, si les candidatures spontanées nominatives sont activées, un contact nommé sur le site. La fiche de l'offre propose aussi deux recherches LinkedIn déjà filtrées (recrutement de l'entreprise, équipe du poste) et, en option ({{ 'active' if ct.get('linkedin_auto') else 'coupée' }}), 1 à 3 profils publics trouvés par Firecrawl (2 crédits par offre), seulement s'ils nomment l'entreprise. Rien n'est envoyé à une adresse trouvée ainsi sans ton clic « Utiliser cette adresse pour postuler ». Les profils d'une offre abandonnée sont effacés au bout de 30 jours.</p>
     </section>
 
     <section class="panel" id="notation">
@@ -299,6 +302,7 @@
           <tr><td><code>scoring.poids</code></td><td>Poids des six critères (total 100)</td><td>{{ val(poids) }}</td></tr>
           <tr><td><code>alertes_email.actif</code> / <code>jours</code></td><td>Lecture des alertes, et sur combien de jours</td><td>{{ val(alerts.get('actif')) }} / {{ val(alerts.get('jours')) }}</td></tr>
           <tr><td><code>alertes_email.max_offres_par_passage</code></td><td>Limite d'offres créées par lecture</td><td>{{ val(alerts.get('max_offres_par_passage')) }}</td></tr>
+          <tr><td><code>contacts.actif</code> / <code>linkedin_auto</code></td><td>Pistes de contact des offres qualifiées ; profils LinkedIn via Firecrawl</td><td>{{ val((c.get('contacts') or {}).get('actif', true)) }} / {{ val((c.get('contacts') or {}).get('linkedin_auto', false)) }}</td></tr>
           <tr><td><code>alertes_email.firecrawl</code></td><td>Lire les annonces Indeed et Jooble avec Firecrawl (clé <code>FIRECRAWL_API_KEY</code>)</td><td>{{ val(alerts.get('firecrawl', false)) }}</td></tr>
           <tr><td><code>ats.score_min_envoi_auto</code> / <code>tri_ia</code></td><td>Contrôle ATS du CV avant envoi automatique</td><td>{{ val((c.get('ats') or {}).get('score_min_envoi_auto')) }} / {{ val((c.get('ats') or {}).get('tri_ia')) }}</td></tr>
           <tr><td><code>envoi_automatique.*</code></td><td>Pilote automatique (voir <a href="#envoi">Envoi</a>)</td><td>{{ val(auto) }}</td></tr>

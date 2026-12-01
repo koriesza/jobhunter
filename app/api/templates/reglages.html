@@ -223,6 +223,14 @@
         </div>
       </div>
       <div class="panel">
+        <h2>Pistes de contact</h2>
+        {% set ct = c.get('contacts') or {} %}<input type="hidden" name="contacts_form" value="1">
+        <div class="switches">
+          {{ ui.switch('contacts_actif', 'Chercher l’email de l’entreprise pour chaque offre qualifiée', ct.get('actif', true), 'Sur le site de l’entreprise : l’adresse publiée (recrutement@, jobs@, contact@…). Affichée sur la fiche avec deux recherches LinkedIn prêtes à ouvrir ; rien ne part vers cette adresse sans ton clic « Utiliser cette adresse ».') }}
+          {{ ui.switch('contacts_linkedin', 'Proposer aussi des profils LinkedIn (recrutement, équipe du poste)', ct.get('linkedin_auto', false), 'Recherche web de profils publics qui nomment l’entreprise : 2 crédits Firecrawl par offre, clé dans l’onglet Connexions. Profils effacés 30 jours après l’abandon de l’offre.' ~ ('' if has_firecrawl else ' Clé Firecrawl absente : seuls les liens de recherche seront proposés.')) }}
+        </div>
+      </div>
+      <div class="panel">
         <h2>Sites d’offres (API publiques)</h2>
         {% set adz, him, jcy, joo = src.get('adzuna') or {}, src.get('himalayas') or {}, src.get('jobicy') or {}, src.get('jooble') or {} %}
         <p class="muted">Lus avec les pages carrières, chaque matin à 7 h 40. Mots-clés vides = tes postes cibles.</p>

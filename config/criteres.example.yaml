@@ -210,3 +210,12 @@ sourcing:
     jours: 3                     # offres publiées depuis moins de 3 jours (environ 500 offres par jour)
     pages_max: 15                # 300 offres par page
     entreprises_exclues: [Jobgether]   # republie les annonces d'autres entreprises
+
+# ───────────── Pistes de contact des offres qualifiées (app/agents/contacts.py) ─────────────
+# Email publié sur le site de l'entreprise + liens de recherche LinkedIn, affichés sur la fiche. Rien n'est envoyé
+# à une adresse trouvée ici sans ton clic « Utiliser cette adresse ».
+contacts:
+  actif: true
+  linkedin_auto: false        # profils LinkedIn publics via Firecrawl (2 crédits par offre, clé FIRECRAWL_API_KEY)
+  max_par_passage: 5          # offres traitées par passage (chaque heure)
+  conservation_jours: 30      # profils effacés 30 jours après l'abandon de l'offre

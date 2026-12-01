@@ -16,6 +16,7 @@ from app.agents import autopilot
 from app.agents.scorer import ScorerAgent
 from app.agents.sourcer import run_sourcing
 from app.agents.writer import WriterAgent
+from app.config import get_settings
 from app.db import session_scope
 from app.llm import LLMError, configured as llm_configured
 from app.models import Offer, OfferStatus
@@ -200,6 +201,31 @@ def maj_tick() -> dict:
     from app import maj
     maj.check()
     return maj.info()
+
+
+@task
+def contacts_tick() -> int:
+    """Pistes de contact (email de l'entreprise, LinkedIn) pour les offres qualifiées (app/agents/contacts.py)."""
+    from app.agents.contacts import run_contacts
+    with session_scope() as db:
+        return run_contacts(db)
+
+
+@task
+def contacts_for_offer(offer_id: int) -> int:
+    """Bouton « Chercher les contacts » d'une fiche."""
+    from app.agents.contacts import search_offer
+    with session_scope() as db:
+        o = db.get(Offer, offer_id)
+        if o is None:
+            return 0
+        llm = None
+        if llm_configured():
+            from app.llm import LLMClient
+            llm = LLMClient(model=get_settings().llm_model_scorer)
+        search_offer(db, o, llm)
+        db.commit()
+        return 1
 
 
 @task

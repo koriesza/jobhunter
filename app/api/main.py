@@ -80,6 +80,14 @@ def _deadline_label(o: Offer) -> Optional[str]:
 templates.env.globals["deadline_label"] = _deadline_label
 
 
+def _linkedin_links(o: Offer) -> list:
+    from app.agents.contacts import linkedin_links
+    return linkedin_links(o)
+
+
+templates.env.globals["linkedin_links"] = _linkedin_links
+
+
 def _last_reply(o: Offer):
     """Dernière réponse de l'employeur reconnue dans ta boîte mail (hors rebonds et messages ignorés)."""
     msgs = [m for m in (o.messages or []) if m.category not in ("ignore", "rebond")]
@@ -593,6 +601,34 @@ def spontaneous_address(offer_id: int, email: str = Form(...), s: Session = Depe
     except Exception:  # noqa: BLE001 — rédaction directe en secours
         from app.agents.writer import WriterAgent
         WriterAgent().run(s, o)
+    return _back(offer_id)
+
+
+@app.post("/offers/{offer_id}/contacts")
+def search_contacts(offer_id: int, s: Session = Depends(db)):
+    """Bouton « Chercher les contacts » : email de l'entreprise et LinkedIn (app/agents/contacts.py)."""
+    _get(s, offer_id)
+    try:
+        from app.worker.tasks import contacts_for_offer
+        contacts_for_offer.delay(offer_id)
+    except Exception:  # noqa: BLE001
+        log.exception("Recherche des contacts de l'offre %s impossible", offer_id)
+    return _back(offer_id)
+
+
+@app.post("/offers/{offer_id}/utiliser-adresse")
+def use_found_address(offer_id: int, email: str = Form(...), s: Session = Depends(db)):
+    """« Utiliser cette adresse » : une adresse trouvée par JobHunter devient le canal de candidature."""
+    o = _get(s, offer_id)
+    found = [e.get("email") for e in (((o.contact_info or {}).get("pistes") or {}).get("emails") or [])]
+    if email not in found:
+        raise ValueError("Cette adresse n'a pas été trouvée pour cette offre.")
+    if o.status not in (OfferStatus.SCORED, OfferStatus.DRAFT_READY, OfferStatus.APPROVED) or (
+            o.application is not None and o.application.applied_at):
+        raise ValueError("Candidature déjà envoyée : l'adresse ne peut plus changer.")
+    o.contact_email = email
+    o.contact_info = dict(o.contact_info or {}) | {"adresse_choisie": email}
+    s.commit()
     return _back(offer_id)
 
 

@@ -315,6 +315,46 @@
       </section>
       {% endif %}
 
+      {% if o.status.value in ('SCORED', 'DRAFT_READY', 'APPROVED', 'APPLIED', 'INTERVIEW') and o.source != 'spontanee' %}
+      {% set pistes = (o.contact_info or {}).get('pistes') %}
+      <section class="panel" aria-labelledby="contacts-h">
+        <h2 id="contacts-h">Contacts</h2>
+        {% if pistes %}
+          {% if pistes.emails %}
+          <ul class="stack">
+            {% for e in pistes.emails %}
+            <li><b>{{ e.email }}</b>
+              <span class="muted">· {% if e.nature == 'generique' %}adresse publiée par {{ o.company }}{% elif e.nature == 'publiee' %}{{ e.nom }} ({{ e.role }}), adresse publiée{% else %}{{ e.nom }} ({{ e.role }}), adresse déduite (format {{ e.format }}, prouvé par {{ e.preuve_format }}){% endif %} · <a href="{{ e.page }}" target="_blank" rel="noopener">source</a></span>
+              {% if o.contact_email == e.email %}<span class="muted">· utilisée pour postuler</span>
+              {% elif o.status.value in ('SCORED', 'DRAFT_READY', 'APPROVED') and not (a and a.applied_at) %}
+              <form method="post" action="/offers/{{ o.id }}/utiliser-adresse" style="display:inline"><input type="hidden" name="email" value="{{ e.email }}"><button class="btn btn-sm btn-quiet">{{ ui.icon('send') }}Utiliser cette adresse pour postuler</button></form>
+              {% endif %}
+            </li>
+            {% endfor %}
+          </ul>
+          {% else %}
+          <p class="hint">Aucune adresse publiée trouvée{% if pistes.site %} sur <a href="{{ pistes.site }}" target="_blank" rel="noopener">le site de {{ o.company }}</a>{% else %} : site de {{ o.company }} introuvable{% endif %}.</p>
+          {% endif %}
+          {% if pistes.linkedin %}
+          <p><b>Sur LinkedIn</b></p>
+          <ul class="stack">
+            {% for p in pistes.linkedin %}
+            <li><a href="{{ p.url }}" target="_blank" rel="noopener">{{ p.nom }}</a> <span class="muted">· {{ p.poste }}{% if p.type == 'recrutement' %} · recrutement{% elif p.type == 'équipe' %} · équipe du poste{% endif %}</span></li>
+            {% endfor %}
+          </ul>
+          <p class="hint">Profils publics trouvés par une recherche web : vérifie qu’ils sont toujours en poste avant d’écrire.</p>
+          {% endif %}
+        {% else %}
+          <p class="hint">Recherche de l’email de l’entreprise et des personnes à contacter prévue dans l’heure, ou tout de suite avec « Chercher maintenant ».</p>
+        {% endif %}
+        {% set links = linkedin_links(o) %}
+        <div class="row-actions">
+          {% for l in links %}<a class="btn btn-sm btn-quiet" href="{{ l.url }}" target="_blank" rel="noopener">{{ ui.icon('external') }}LinkedIn : {{ l.label }}</a>{% endfor %}
+          <form method="post" action="/offers/{{ o.id }}/contacts"><button class="btn btn-sm btn-quiet">{{ ui.icon('refresh') }}{{ 'Chercher à nouveau' if pistes else 'Chercher maintenant' }}</button></form>
+        </div>
+      </section>
+      {% endif %}
+
       {% if waiting_for_address(o) %}
       <section class="panel" aria-labelledby="adr-h">
         <h2 id="adr-h">Adresse à trouver</h2>
