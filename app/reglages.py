@@ -173,6 +173,12 @@ ENV_FIELDS: list[tuple[str, str, str, str]] = [
     ("TELEGRAM_BOT_TOKEN", "Jeton du bot Telegram", "secret", ""),
     ("TELEGRAM_CHAT_ID", "Identifiant de conversation Telegram", "text", ""),
     ("DASHBOARD_URL", "Adresse du dashboard dans les notifications", "text", ""),
+    ("JOOBLE_API_KEY", "Jooble : clé d'API (France)", "secret",
+     "Gratuite sur demande : formulaire sur fr.jooble.org/api/about, clé reçue par email. Une clé du site français "
+     "(fr.jooble.org) : celle de jooble.org ne donne que des offres américaines. 100 requêtes par jour."),
+    ("ADZUNA_APP_ID", "Adzuna : identifiant d'application", "text",
+     "Payant (essai de 25 appels par mois, puis à partir de 8 £/mois) : compte sur developer.adzuna.com, puis « Dashboard » > « API Access Details ». Active la source dans Réglages > Sources."),
+    ("ADZUNA_APP_KEY", "Adzuna : clé d'application", "secret", ""),
 ]
 ENV_KEYS = {k for k, *_ in ENV_FIELDS}
 _ENV_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=")
@@ -444,7 +450,7 @@ def criteres_changes(section: str, form) -> dict[tuple, Any]:
             ("sourcing", "suivre_entreprises_detectees"): checked(f, "suivre_detectees"),
             ("sourcing", "completer_offres_partielles"): checked(f, "completer_partielles"),
             ("sourcing", "max_offres_par_source"): to_int(f.get("max_par_source", 50), "Offres max par source", 1, 1000),
-        } | _spontanees_changes(f)
+        } | _agregateurs_changes(f) | _spontanees_changes(f)
     if section == "envoi":
         debut = to_int(f.get("heure_debut", 9), "Heure de début", 0, 23)
         fin = to_int(f.get("heure_fin", 18), "Heure de fin", 1, 24)
@@ -491,6 +497,20 @@ def _envoi_extra_changes(f) -> dict[tuple, Any]:
     return out
 
 
+def _agregateurs_changes(f) -> dict[tuple, Any]:
+    """Adzuna, Himalayas, Jobicy (champs présents seulement dans les versions récentes du formulaire)."""
+    if "himalayas_mots" not in f:
+        return {}
+    names = ("jooble", "adzuna", "himalayas", "jobicy") if "jooble_mots" in f else ("adzuna", "himalayas", "jobicy")
+    from app.config import load_criteres
+    cur = load_criteres() or {}
+    out: dict[tuple, Any] = {}
+    for name in names:
+        _opt(out, cur, ("sourcing", name, "actif"), checked(f, f"{name}_actif"), False)
+        _opt(out, cur, ("sourcing", name, "mots_cles"), lines(f.get(f"{name}_mots")), [])
+    return out
+
+
 def _spontanees_changes(f) -> dict[tuple, Any]:
     if "spont_max" not in f:
         return {}
@@ -507,6 +527,19 @@ def _spontanees_changes(f) -> dict[tuple, Any]:
         _opt(out, cur, ("spontanees", key), value, SP[key])
     _opt(out, cur, ("spontanees", "max_par_jour"), to_int(f.get("spont_max", 3), "Spontanées par jour", 0, 30), SP["max_par_jour"])
     _opt(out, cur, ("spontanees", "note_min"), to_int(f.get("spont_note", 4), "Note minimum", 1, 5), SP["note_min"])
+    if "spont_naf" in f:
+        from app.agents.decideurs import DEFAULTS as DEC
+        _opt(out, cur, ("spontanees", "decouverte_registre"), checked(f, "spont_registre"), SP["decouverte_registre"])
+        _opt(out, cur, ("spontanees", "cv_design"), checked(f, "spont_design"), True)
+        naf = lines(f.get("spont_naf"))
+        if bad := [x for x in naf if not re.fullmatch(r"\d{2}\.\d{2}[A-Z]", x.strip().upper())]:
+            raise ReglageError(f"Codes NAF : format 73.11Z attendu (reçu {', '.join(bad)})")
+        _opt(out, cur, ("spontanees", "codes_naf"), [x.strip().upper() for x in naf], SP["codes_naf"])
+        _opt(out, cur, ("spontanees", "tranches_effectif"), lines(f.get("spont_tranches")), SP["tranches_effectif"])
+        _opt(out, cur, ("spontanees", "departements"), lines(f.get("spont_deps")), SP["departements"])
+        _opt(out, cur, ("spontanees", "decideurs", "actif"), checked(f, "dec_actif"), DEC["actif"])
+        _opt(out, cur, ("spontanees", "decideurs", "max_par_jour"),
+             to_int(f.get("dec_max", 3), "Adresses déduites par jour", 0, 20), DEC["max_par_jour"])
     return out
 
 

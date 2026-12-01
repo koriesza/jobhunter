@@ -221,6 +221,23 @@
         </div>
       </div>
       <div class="panel">
+        <h2>Sites d’offres (API publiques)</h2>
+        {% set adz, him, jcy, joo = src.get('adzuna') or {}, src.get('himalayas') or {}, src.get('jobicy') or {}, src.get('jooble') or {} %}
+        <p class="muted">Lus avec les pages carrières, chaque matin à 7 h 40. Mots-clés vides = tes postes cibles.</p>
+        <div class="switches">
+          {{ ui.switch('jooble_actif', 'Jooble : offres françaises de nombreux sites', joo.get('actif', false), 'Clé gratuite sur demande (fr.jooble.org/api/about), à coller dans l’onglet Connexions. 100 requêtes par jour. Jooble ne donne qu’un extrait : l’annonce complète est cherchée chez l’employeur.') }}
+          {{ ui.switch('adzuna_actif', 'Adzuna : offres françaises de nombreux sites', adz.get('actif', false), 'Clé payante : essai limité à 25 appels par mois, puis à partir de 8 £/mois, à coller dans l’onglet Connexions. Adzuna ne donne qu’un extrait : l’annonce complète est cherchée chez l’employeur.') }}
+          {{ ui.switch('himalayas_actif', 'Himalayas : télétravail ouvert depuis la France', him.get('actif', false), 'Sans clé. Mots-clés en anglais.') }}
+          {{ ui.switch('jobicy_actif', 'Jobicy : télétravail ouvert depuis la France', jcy.get('actif', false), 'Sans clé. Mots-clés en anglais.') }}
+        </div>
+        <div class="grid-3">
+          {{ list_field('jooble_mots', 'Mots-clés Jooble', joo.get('mots_cles'), 'ex. marketing digital, growth', 4) }}
+          {{ list_field('adzuna_mots', 'Mots-clés Adzuna', adz.get('mots_cles'), 'ex. marketing digital, growth', 4) }}
+          {{ list_field('himalayas_mots', 'Mots-clés Himalayas', him.get('mots_cles'), 'ex. growth marketing', 4) }}
+          {{ list_field('jobicy_mots', 'Mots-clés Jobicy', jcy.get('mots_cles'), 'ex. marketing automation', 4) }}
+        </div>
+      </div>
+      <div class="panel">
         <h2>Pages carrières des entreprises</h2>
         {% if not feature('pages_carrieres', c) %}<div class="callout" data-tone="gate">{{ ui.icon('alert') }}<p>Veille des pages carrières <b>coupée</b> (onglet <a href="{{ tab_href('fonctionnalites') }}">Fonctionnalités</a>) : cette liste n’est pas lue.</p></div>{% endif %}
         {{ list_field('entreprises_cibles', 'Entreprises que tu vises', src.get('entreprises_cibles'), 'Le nom (« Doctolib ») ou l’adresse de la page carrières. JobHunter trouve seul l’ATS et lit leurs offres chaque matin.', 8) }}
@@ -241,7 +258,8 @@
       <div class="panel">
         <h2>Candidatures spontanées</h2>
         {% if not feature('spontanees', c) %}<div class="callout" data-tone="gate">{{ ui.icon('alert') }}<p>Candidatures spontanées <b>coupées</b> (onglet <a href="{{ tab_href('fonctionnalites') }}">Fonctionnalités</a>) : ces réglages ne servent pas encore.</p></div>{% endif %}
-        <p class="muted">Pour les structures qui n’ont rien publié. Deux conditions sans exception : une raison précise de leur écrire, prouvée par une phrase de leur site, et une adresse générique publiée sur leur site (recrutement@, jobs@, contact@…). Jamais d’adresse devinée, jamais deux fois la même structure.</p>
+        {% set dec = sp.get('decideurs') or {} %}
+        <p class="muted">Pour les structures qui n’ont rien publié. Deux conditions sans exception : une raison précise de leur écrire, prouvée par une phrase de leur site, et une adresse publiée sur leur site (recrutement@, contact@… ou celle du dirigeant si l’option ci-dessous est active). Jamais deux fois la même structure.</p>
         <div class="grid-2">
           {{ list_field('spont_entreprises', 'Structures à qui tu veux écrire', sp.get('entreprises'), 'Le nom ou l’adresse du site.', 6) }}
           {{ list_field('spont_villes', 'Villes', sp.get('villes'), 'Vide = les villes de l’onglet Recherche.', 4) }}
@@ -252,19 +270,31 @@
           <div class="field"><label for="f-spont_poste">Poste visé</label><input type="text" id="f-spont_poste" name="spont_poste" value="{{ sp.get('poste_vise', '') }}" placeholder="Vide = ton 1er poste cible"></div>
           {{ num('spont_max', 'Nouvelles cibles par jour', sp.get('max_par_jour', 3), 0, 30) }}
           {{ num('spont_note', 'Note minimum', sp.get('note_min', 4), 1, 5, suffix='/ 5') }}
+          {{ num('dec_max', 'Adresses déduites par jour', dec.get('max_par_jour', 3), 0, 20) }}
         </div>
         <div class="switches">
-          {{ ui.switch('spont_decouverte', 'L’IA propose aussi des structures', sp.get('decouverte_ia', true), 'Chaque site proposé est ouvert et vérifié : une structure inventée est écartée.') }}
+          {{ ui.switch('spont_registre', 'Chercher des structures dans l’annuaire officiel des entreprises', sp.get('decouverte_registre', false), 'API Recherche d’entreprises de l’État : entreprises réelles de tes secteurs (codes NAF), de tes départements et de la bonne taille. Gratuit, sans clé.') }}
+          {{ ui.switch('spont_decouverte', 'L’IA propose aussi des structures s’il en manque', sp.get('decouverte_ia', true), 'Chaque site proposé est ouvert et vérifié : une structure inventée est écartée.') }}
+          {{ ui.switch('dec_actif', 'Écrire au dirigeant plutôt qu’à contact@', dec.get('actif', false), 'Seulement s’il est nommé sur le site de la structure. Adresse publiée, ou déduite d’un format prouvé par une autre adresse publiée (prenom.nom@…). L’email dit où son nom a été trouvé et qu’un « stop » suffit ; les « stop » sont respectés pour toujours. Adresse déduite inutilisée effacée après 30 jours.') }}
           {{ ui.switch('spont_auto', 'Le pilote automatique peut les envoyer seul', sp.get('envoi_automatique', false), 'Sinon, tu relis et approuves chaque email.') }}
+          {{ ui.switch('spont_design', 'CV « design » en pièce jointe', sp.get('cv_design', true), 'Deux colonnes, avec ta photo si tu en as mis une. Ces emails sont lus par une personne, pas par un ATS ; la version ATS reste enregistrée à côté.') }}
         </div>
+        <details class="more">
+          <summary>Annuaire : secteurs, tailles, départements</summary>
+          <div class="grid-3">
+            {{ list_field('spont_naf', 'Codes NAF', sp.get('codes_naf'), 'ex. 73.11Z (agences de pub), 62.01Z (programmation). Vide = pub, communication, conseil, informatique, logiciels.', 6) }}
+            {{ list_field('spont_tranches', 'Tranches d’effectif INSEE', sp.get('tranches_effectif'), '11 = 10-19, 12 = 20-49, 21 = 50-99, 22 = 100-199 salariés', 4) }}
+            {{ list_field('spont_deps', 'Départements', sp.get('departements'), 'Vide = déduits de tes villes (Rennes 35, Vannes 56, Paris 75…)', 4) }}
+          </div>
+        </details>
       </div>
       {{ save_bar() }}
     </form>
-    <form method="post" action="/sourcing/run" class="panel panel-after">
+    <div class="panel panel-after">
       <h2>Lancer une recherche maintenant</h2>
-      <p class="muted">Sans attendre le passage de 7 h 40 : pages carrières et alertes, en arrière-plan.</p>
-      <p><button class="btn" type="submit">{{ ui.icon('play') }}Chercher des offres maintenant</button></p>
-    </form>
+      <p class="muted">Sans attendre le passage de 7 h 40 : toutes les sources, puis la notation, en arrière-plan. Le bouton affiche l’avancement.</p>
+      <p>{{ ui.sourcing_button('Chercher des offres maintenant') }}</p>
+    </div>
   </section>
   {% endif %}
 
@@ -491,7 +521,8 @@
       {% for group, keys in [
           ('Intelligence artificielle', ['LLM_PROVIDER','LLM_MODEL_SCORER','LLM_MODEL_WRITER','LLM_FALLBACK_MODEL','MISTRAL_API_KEY','GEMINI_API_KEY','OPENAI_API_KEY','ANTHROPIC_API_KEY','OLLAMA_BASE_URL','LLM_TIMEOUT_S','LLM_MAX_RETRIES']),
           ('Gmail', ['GMAIL_ADDRESS','GMAIL_APP_PASSWORD']),
-          ('Notifications', ['NOTIFY_BY_EMAIL','DISCORD_WEBHOOK_URL','TELEGRAM_BOT_TOKEN','TELEGRAM_CHAT_ID','DASHBOARD_URL'])] %}
+          ('Notifications', ['NOTIFY_BY_EMAIL','DISCORD_WEBHOOK_URL','TELEGRAM_BOT_TOKEN','TELEGRAM_CHAT_ID','DASHBOARD_URL']),
+          ('Sources d’offres', ['JOOBLE_API_KEY','ADZUNA_APP_ID','ADZUNA_APP_KEY'])] %}
       <div class="panel">
         <h2>{{ group }}</h2>
         <div class="env-grid">

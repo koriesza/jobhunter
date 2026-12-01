@@ -51,6 +51,12 @@ DEFAULTS: dict[str, Any] = {
 }
 
 
+
+def _opposed(address) -> bool:
+    """Adresse qui a répondu « stop » (data/oppositions.json, voir decideurs.py)."""
+    from app.agents.decideurs import is_opposed
+    return bool(address) and is_opposed(address)
+
 def profile_is_example() -> bool:
     """Verrou : jamais d'envoi réel avec le profil fictif de l'exemple, ni avec un profil que tu n'as
     pas relu et validé (clé "valide": true dans profil_maitre.json)."""
@@ -141,6 +147,8 @@ def maybe_auto_approve(db: Session, offer: Offer, c: Optional[dict] = None, now:
         return "manuel"
     if ch == "email" and suivi.address_bounced(db, offer.contact_email):
         return "rebond"
+    if ch == "email" and _opposed(offer.contact_email):
+        return "opposition"
     if auto_count_today(db, now) >= c["max_par_jour"]:
         return "plafond"
     if ch == "email" and suivi.email_budget_left(db, c, now) <= 0:
@@ -179,7 +187,8 @@ def send_by_email(offer: Offer) -> str:
     d = _applicant(offer)
     a = offer.application
     spontaneous = (a.letter_json or {}).get("kind") == "spontane"
-    body = mailer.candidature_body(a.short_message or "", d.full_name, d.phone, d.linkedin, a.langue, complete=spontaneous)
+    body = mailer.candidature_body(a.short_message or "", d.full_name, d.phone, d.linkedin, a.langue, complete=spontaneous,
+                                   ps=(a.letter_json or {}).get("ps") or "")
     msg = mailer.build_message(
         offer.contact_email, a.email_subject or f"Candidature : {offer.title}", body,
         [p for p in (d.cv_path, d.letter_path) if p and Path(p).exists()],
@@ -221,6 +230,8 @@ def send_one(db: Session, offer: Offer, c: dict, notify=None) -> str:
         if a.channel == "email":
             if suivi.address_bounced(db, offer.contact_email):
                 raise RuntimeError(f"l'adresse {offer.contact_email} a déjà renvoyé un email en erreur (rebond)")
+            if _opposed(offer.contact_email):
+                raise RuntimeError(f"{offer.contact_email} a demandé à ne plus être contacté (« stop »)")
             mid = send_by_email(offer)
             suivi.record_sent(db, offer.id, offer.contact_email, a.email_subject or f"Candidature : {offer.title}", mid)
             a.send_log = f"Email envoyé à {offer.contact_email} ({mid})"
@@ -287,6 +298,8 @@ def consider(db: Session, offer: Offer, c: Optional[dict] = None, now: Optional[
         offer.application.send_log = (f"L'adresse {offer.contact_email} a déjà renvoyé un email en erreur : "
                                       "trouve une autre façon de postuler.")
         notify(f"📭 Adresse invalide pour {offer.title} — {offer.company} (rebond déjà reçu)\n{offer_link(offer.id)}")
+    elif res == "opposition":
+        offer.application.send_log = f"{offer.contact_email} a demandé à ne plus être contacté : pas d'envoi."
     elif res == "manuel":
         offer.application.send_log = "Plateforme à compte candidat : à envoyer toi-même"
         notify(f"🖐️ À envoyer toi-même ({offer.score.total}/100) : {offer.title} — {offer.company}\n"

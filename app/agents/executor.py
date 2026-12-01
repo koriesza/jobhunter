@@ -570,6 +570,7 @@ def run_for_offer(offer_id: int, mode: str = "dashboard", headless: bool = False
         letter = s.data_dir / app.letter_pdf_path if app.letter_pdf_path else None
         message, subject = app.short_message or "", app.email_subject or f"Candidature : {offer.title}"
         lang, spontaneous = app.langue, (app.letter_json or {}).get("kind") == "spontane"
+        ps = (app.letter_json or {}).get("ps") or ""
 
     ident = prof.identite
     current = next((e.entreprise for e in prof.experiences if not e.fin), "")
@@ -581,7 +582,7 @@ def run_for_offer(offer_id: int, mode: str = "dashboard", headless: bool = False
 
     if ats == "email" or (email_to and not url):
         from app.mailer import candidature_body
-        body = candidature_body(message, data.full_name, data.phone, lang=lang, complete=spontaneous)
+        body = candidature_body(message, data.full_name, data.phone, lang=lang, complete=spontaneous, ps=ps)
         eml = build_eml(email_to, subject, body, data.email, [p for p in (cv, letter) if p], cv.parent / "candidature.eml")
         notify(f"✉️ Brouillon email prêt : {title} — {company}\n{eml}\nOuvre-le, relis, envoie, puis marque « envoyée » : {offer_link(offer_id)}")
         print(f"Brouillon créé : {eml}  (double-clic pour l'ouvrir dans ton client mail)")

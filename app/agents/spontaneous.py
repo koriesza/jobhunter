@@ -4,11 +4,15 @@ Deux conditions, sans exception (sinon, pas d'envoi) :
   1. une RAISON précise de les contacter, tirée de leur propre site (levée de fonds, nouveau produit,
      ouverture d'un bureau, recrutement en cours…) et prouvée par un extrait exact de la page ;
   2. une adresse GÉNÉRIQUE publiée sur leur propre site (recrutement@, jobs@, careers@, contact@…).
-     Jamais d'adresse devinée (prenom.nom@…), jamais d'adresse trouvée ailleurs que sur leur site.
+     Jamais d'adresse trouvée ailleurs que sur leur site. Exception encadrée : avec `decideurs.actif`, l'email
+     peut aller au dirigeant nommé sur le site, à son adresse publiée ou déduite d'un format prouvé
+     (garanties CNIL détaillées dans app/agents/decideurs.py).
 
 Chaque matin (8 h 20), dans la limite de `max_par_jour` :
-  * cibles : ta liste `spontanees.entreprises` (noms ou sites), puis, si `decouverte_ia` est actif, des
-    structures proposées par l'IA selon tes secteurs et tes villes ; chaque site est OUVERT et vérifié
+  * cibles : ta liste `spontanees.entreprises` (noms ou sites), puis, si `decouverte_registre` est actif, des
+    structures RÉELLES de l'annuaire officiel des entreprises (secteur, département, taille : registre.py),
+    puis, si `decouverte_ia` est actif et qu'il en manque, des structures proposées par l'IA ;
+    chaque site est OUVERT et vérifié
     (une structure dont le site ne répond pas ou ne la nomme pas est écartée : l'IA ne peut rien inventer) ;
   * l'IA lit le site, dit ce que fait la structure, note l'adéquation de 1 à 5 et cite le fait précis
     qui justifie le contact ; la citation doit figurer mot pour mot sur la page, sinon elle est refusée ;
@@ -48,6 +52,7 @@ DEFAULTS: dict[str, Any] = {
     "types_structures": ["start-ups", "PME tech", "agences marketing et growth"],
     "secteurs": [], "villes": [], "poste_vise": "", "max_par_jour": 3, "note_min": 4,
     "envoi_automatique": False, "longueur_max_mots": 250,
+    "decouverte_registre": False, "codes_naf": [], "tranches_effectif": [], "departements": [],
 }
 SOURCE = "spontanee"
 TITLE_PREFIX = "Candidature spontanée"
@@ -61,7 +66,8 @@ GENERIC_LOCALS = ["recrutement", "recrutements", "recrute", "jobs", "job", "care
 EXCLUDED_LOCALS = re.compile(r"no-?reply|ne-?pas-?repondre|dpo|rgpd|gdpr|privacy|abuse|compta|factur|billing|invoice|"
                              r"support|sav|presse|press|media|webmaster|admin|postmaster|unsubscribe|desinscription")
 CONTACT_PAGES = ["", "/contact", "/nous-contacter", "/contactez-nous", "/carrieres", "/careers", "/jobs", "/recrutement",
-                 "/rejoignez-nous", "/join-us", "/a-propos", "/about", "/mentions-legales"]
+                 "/rejoignez-nous", "/join-us", "/a-propos", "/about", "/mentions-legales",
+                 "/equipe", "/notre-equipe", "/team", "/qui-sommes-nous"]
 NEWS_PAGES = ["/blog", "/actualites", "/actus", "/news", "/presse", "/press"]
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 OBFUSCATED_RE = re.compile(r"([\w.+-]+)\s*[\[(]\s*(?:at|arobase)\s*[\])]\s*([\w-]+(?:\s*[\[(]\s*(?:dot|point)\s*[\])]\s*[\w-]+)+)", re.I)
@@ -122,7 +128,7 @@ def _emails_in(html: str) -> list[str]:
     return [e for e in dict.fromkeys(found) if not e.endswith((".png", ".jpg", ".svg", ".webp", ".gif"))]
 
 
-def fetch_site(url: str, get: Callable[[str], tuple[int, str, str]] = _http_get, max_pages: int = 10,
+def fetch_site(url: str, get: Callable[[str], tuple[int, str, str]] = _http_get, max_pages: int = 12,
                pause: tuple[float, float] = (0.8, 2.0)) -> Site:
     from app.agents.sourcer import html_to_text
     if not url.startswith("http"):
@@ -274,7 +280,7 @@ def _created_today(db: Session, now: datetime) -> int:
         Offer.source == SOURCE, Offer.scraped_at >= local_midnight(now), Offer.status != OfferStatus.REJECTED)) or 0
 
 
-def _description(company: str, site: Site, a: Analyse, email: Optional[tuple[str, str]]) -> str:
+def _description(company: str, site: Site, a: Analyse, email: Optional[tuple[str, str]], contact=None, reg=None) -> str:
     head = [
         "[CANDIDATURE SPONTANÉE — aucune offre publiée]",
         f"Structure : {company} ({site.url})",
@@ -285,18 +291,51 @@ def _description(company: str, site: Site, a: Analyse, email: Optional[tuple[str
     if a.citation:
         head.append(f"Preuve : « {a.citation} » ({a.source_url})")
     head.append(f"Adresse publique : {email[0]} (publiée sur {email[1]})" if email else "Adresse publique : aucune trouvée")
+    if contact is not None:
+        how = (f"adresse publiée par la structure" if contact.nature == "publiee"
+               else f"adresse déduite du format {contact.format}, prouvé par {contact.preuve_format}")
+        head.append(f"Destinataire : {contact.nom} ({contact.role}), nommé sur {contact.preuve_url} — {contact.email}, {how}")
+    if reg is not None:
+        head.append(f"Annuaire des entreprises : {reg.effectif} salariés, code NAF {reg.naf} ({reg.fiche})")
     head.append(f"Évaluation : {a.note}/5 — {a.justification}")
     return "\n".join(head) + "\n\n--- EXTRAIT DU SITE ---\n" + site.text(6000)
 
 
+def _effectif_max(eff: str) -> int:
+    m = re.match(r"(\d+)", eff or "")
+    return int(m.group(1)) if m else 0
+
+
+def decision_maker(db: Session, site: Site, reg=None, mx=None):
+    """Contact nominatif (decideurs.py) si la fonction est active et que les limites le permettent, sinon None."""
+    from app.agents import decideurs
+    dc = decideurs.config()
+    if not dc.get("actif"):
+        return None
+    if reg is not None and _effectif_max(reg.effectif) > int(dc["effectif_max"]):
+        return None                     # grande structure : le dirigeant n'est pas celui qui recrute
+    contact = decideurs.find_contact(site, reg.dirigeants if reg else [], bool(reg and reg.opposition), mx=mx)
+    if contact is not None and contact.nature == "deduite":
+        ok, why = decideurs.may_deduce(db, dc)
+        if not ok:
+            log.info("Spontanée %s : %s, adresse générique gardée", site.domain, why)
+            return None
+    return contact
+
+
 def create_target(db: Session, company: str, site: Site, a: Analyse, c: dict, poste: str, ville: Optional[str],
-                  llm_label: str = "") -> Offer:
+                  llm_label: str = "", reg=None, mx=None) -> Offer:
     """Crée la fiche de la cible ; statut SCORED si elle peut être rédigée, REJECTED sinon (avec la raison)."""
     email = pick_public_email(site)
+    contact = decision_maker(db, site, reg, mx) if a.structure_active and a.raison else None
     title = f"{TITLE_PREFIX} – {poste}"[:300]
+    info = None
+    if contact is not None:
+        info = contact.as_dict() | {"generique": email[0] if email else None}
     o = Offer(source=SOURCE, external_id=site.domain, url=site.url, apply_url=None, ats_type="email",
-              title=title, company=company[:200], location=ville, description=_description(company, site, a, email),
-              contact_email=email[0] if email else None,
+              title=title, company=company[:200], location=ville,
+              description=_description(company, site, a, email, contact, reg),
+              contact_email=contact.email if contact else (email[0] if email else None), contact_info=info,
               content_hash=Offer.compute_hash(company, title, ville), other_sources=[])
     db.add(o)
     db.flush()
@@ -308,7 +347,7 @@ def create_target(db: Session, company: str, site: Site, a: Analyse, c: dict, po
         o.set_status(OfferStatus.REJECTED, f"spontanée : note {a.note}/5 — {a.justification}"[:500])
     elif not a.raison:
         o.set_status(OfferStatus.REJECTED, NO_REASON)
-    elif not email:
+    elif not o.contact_email:
         o.set_status(OfferStatus.REJECTED, f"{NO_ADDRESS} (à compléter)")
     else:
         o.set_status(OfferStatus.SCORED, f"candidature spontanée qualifiée ({a.note}/5)")
@@ -316,8 +355,59 @@ def create_target(db: Session, company: str, site: Site, a: Analyse, c: dict, po
     return o
 
 
+def _site_names(site: Site, names: list[str]) -> bool:
+    text = _norm(" ".join(site.pages.values())[:20000])
+    return any((k := company_key(n)) and k.split()[0] in text for n in names)
+
+
+def _names_company(html: str, e) -> bool:
+    """La page nomme-t-elle la structure en entier (« Kerlab Conseil », pas seulement « Kerlab ») ?"""
+    text = _norm(re.sub(r"<[^>]+>", " ", html[:300000]))
+    flat = text.replace(" ", "")
+    for n in [e.nom, *e.noms_alternatifs]:
+        k = company_key(n)
+        if k and len(k.replace(" ", "")) >= 4 and (re.search(rf"\b{re.escape(k)}\b", text) or k.replace(" ", "") in flat):
+            return True
+    return False
+
+
+def registry_targets(c: dict, villes: list[str], want: int, get: Callable, names: set[str], domains: set[str],
+                     registry_get: Optional[Callable] = None) -> tuple[list[Cible], dict[str, Any], list[str]]:
+    """Structures de l'annuaire officiel : (cibles dont le site est trouvé, annuaire par domaine, noms sans site)."""
+    from app.agents import registre
+    kwargs = {"get": registry_get, "remember": False} if registry_get else {}
+    found, by_domain, unresolved = [], {}, []
+    for i, e in enumerate(registre.search(c, villes, want * 3, **kwargs)):
+        if i >= want * 4:
+            break                                  # chaque essai de site coûte des requêtes : on s'arrête là
+        if company_key(e.nom) in names:
+            continue
+        hit = None
+        for url in registre.domain_guesses(e):
+            if root_domain(url) in domains:
+                break
+            try:
+                code, final, html = get(url)
+            except Exception:  # noqa: BLE001
+                continue
+            if code < 400 and html and root_domain(final) == root_domain(url) and _names_company(html, e):
+                hit = final
+                break
+        if hit:
+            found.append(Cible(nom=(e.noms_alternatifs[0] if e.noms_alternatifs else e.nom)[:120], site=hit[:200],
+                               ville=e.ville or None))
+            by_domain[root_domain(hit)] = e
+        else:
+            unresolved.append(e.nom)
+            by_domain[company_key(e.nom)] = e
+        if len(found) >= want:
+            break
+    return found, by_domain, unresolved
+
+
 def run_spontaneous(db: Session, llm=None, get: Optional[Callable] = None, now: Optional[datetime] = None,
-                    pause: tuple[float, float] = (0.8, 2.0)) -> list[int]:
+                    pause: tuple[float, float] = (0.8, 2.0), registry_get: Optional[Callable] = None,
+                    mx: Optional[Callable] = None) -> list[int]:
     """Une passe : nouvelles cibles évaluées. Retourne les ids prêts pour la rédaction (statut SCORED)."""
     from app import features
     from app.llm import LLMClient
@@ -344,9 +434,24 @@ def run_spontaneous(db: Session, llm=None, get: Optional[Callable] = None, now: 
     plain = [x for x in explicit if x not in sites]
     targets += [Cible(nom=(urls.host(u if "//" in u else "https://" + u).removeprefix("www.").split(".")[0] or u).capitalize(),
                       site=u if "//" in u else "https://" + u) for u in sites]
+    registry: dict[str, Any] = {}
+    unresolved: list[str] = []
+    if c.get("decouverte_registre"):
+        try:
+            found, registry, unresolved = registry_targets(c, villes, budget * 2, get or _http_get, names, domains,
+                                                           registry_get)
+            targets += found
+        except Exception as e:  # noqa: BLE001 — annuaire indisponible : les autres sources continuent
+            log.warning("Annuaire des entreprises indisponible : %s", e)
     try:
         targets += resolve_sites(llm, [n for n in plain if company_key(n) not in names])
-        if c.get("decouverte_ia"):
+        if unresolved and len(targets) < budget * 2:   # site introuvable par son nom : l'IA le cherche (vérifié ensuite)
+            for t in resolve_sites(llm, unresolved[: budget * 3]):
+                if (e := registry.get(company_key(t.nom))) is not None:
+                    registry[root_domain(t.site)] = e
+                    t.ville = t.ville or e.ville
+                targets.append(t)
+        if c.get("decouverte_ia") and len(targets) < budget * 2:
             targets += discover(llm, c, profile, {*names, *domains}, max(5, budget * 3))
     except Exception as e:  # noqa: BLE001 — IA indisponible : on traite ce qu'on a
         log.warning("Recherche de cibles spontanées incomplète : %s", e)
@@ -366,7 +471,8 @@ def run_spontaneous(db: Session, llm=None, get: Optional[Callable] = None, now: 
         if not site.pages:
             log.info("Spontanée : site injoignable, cible écartée (%s, %s)", t.nom, t.site)
             continue
-        if company_key(t.nom).split()[0] not in _norm(" ".join(site.pages.values())[:20000]):
+        reg = registry.get(dom)
+        if not _site_names(site, [t.nom, *((reg.noms_alternatifs + [reg.nom]) if reg else [])]):
             log.info("Spontanée : le site ne nomme pas %s, cible écartée (%s)", t.nom, t.site)
             continue
         try:
@@ -374,7 +480,8 @@ def run_spontaneous(db: Session, llm=None, get: Optional[Callable] = None, now: 
         except Exception as e:  # noqa: BLE001
             log.warning("Spontanée : analyse impossible pour %s (%s)", t.nom, e)
             continue
-        o = create_target(db, t.nom, site, a, c, poste, t.ville or (villes[0] if villes else None), llm.label)
+        o = create_target(db, t.nom, site, a, c, poste, t.ville or (villes[0] if villes else None), llm.label,
+                          reg=reg, mx=mx)
         if o.status == OfferStatus.SCORED:
             ready.append(o.id)
     db.flush()

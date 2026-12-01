@@ -484,3 +484,72 @@ document.addEventListener("submit", function (e) {
   var h = (location.hash || "").slice(1);
   if (root && (h === "profil" || h === "recherche")) location.replace("/" + h);
 })();
+
+/* Bouton « Lancer le sourcing » : pourcentage d'avancement en direct (collecte, annonces complètes, notation). */
+(function () {
+  var forms = Array.prototype.slice.call(document.querySelectorAll("[data-sourcing]"));
+  if (!forms.length || !window.fetch) return;
+  var timer = null, doneTimer = null;
+
+  function render(st) {
+    forms.forEach(function (f) {
+      var btn = f.querySelector("[data-sourcing-btn]");
+      var text = f.querySelector("[data-sourcing-text]");
+      var live = f.querySelector("[data-sourcing-live]");
+      if (st.running) {
+        f.dataset.state = "running";
+        btn.style.setProperty("--p", st.percent);
+        text.innerHTML = "";
+        var b = document.createElement("b");
+        b.textContent = st.percent + " %";
+        text.appendChild(document.createTextNode(st.label + " · "));
+        text.appendChild(b);
+        btn.title = st.detail || "";
+        btn.setAttribute("aria-label", st.label + ", " + st.percent + " %. " + (st.detail || ""));
+        if (live && Math.floor(st.percent / 25) !== Number(f.dataset.lastQuarter || -1)) {
+          f.dataset.lastQuarter = Math.floor(st.percent / 25);
+          live.textContent = "Recherche d'offres : " + st.percent + " %";
+        }
+      } else if (st.done) {
+        f.dataset.state = "done";
+        btn.style.setProperty("--p", 100);
+        text.textContent = "✓ " + (st.detail || "Terminé");
+        btn.title = st.long || "";
+        btn.setAttribute("aria-label", "Recherche terminée : " + (st.long || st.detail || "") + ". Relancer une recherche");
+        if (live) live.textContent = "Recherche terminée. " + (st.long || st.detail || "");
+      } else {
+        delete f.dataset.state;
+        delete f.dataset.lastQuarter;
+        btn.style.setProperty("--p", 0);
+        text.textContent = f.dataset.idle;
+        btn.title = "";
+        btn.removeAttribute("aria-label");
+      }
+    });
+  }
+
+  function poll() {
+    fetch("/sourcing/progress", { credentials: "same-origin", cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (st) {
+        render(st);
+        clearTimeout(timer);
+        if (st.running) timer = setTimeout(poll, document.hidden ? 10000 : 2000);
+        else if (st.done && !doneTimer) doneTimer = setTimeout(function () { doneTimer = null; poll(); }, 20000);
+      })
+      .catch(function () { clearTimeout(timer); timer = setTimeout(poll, 10000); });
+  }
+
+  forms.forEach(function (f) {
+    f.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      if (f.dataset.state === "running") return;
+      render({ running: true, percent: 0, label: "Démarrage", detail: "" });
+      fetch(f.action, { method: "POST", credentials: "same-origin", headers: { Accept: "application/json" } })
+        .then(function () { setTimeout(poll, 800); })
+        .catch(function () { f.submit(); });
+    });
+  });
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) poll(); });
+  poll();   // une recherche déjà en cours (celle de 7 h 40, ou lancée depuis l'autre page) s'affiche aussi
+})();

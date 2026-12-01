@@ -101,6 +101,8 @@ class Offer(Base):
     salary_max: Mapped[Optional[int]] = mapped_column(Integer)
     description: Mapped[str] = mapped_column(Text)
     contact_email: Mapped[Optional[str]] = mapped_column(String(255))
+    # Destinataire nommé (candidatures spontanées) : nom, rôle, adresse publiée ou déduite, preuves (decideurs.py)
+    contact_info: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON)
     deadline: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())   # date limite de candidature
 
     # Déduplication inter-sources (même offre publiée sur 2 sites)

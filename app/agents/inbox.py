@@ -11,6 +11,9 @@ Toutes les 2 heures :
 
 Les rebonds (« Adresse introuvable », mailer-daemon) sont reconnus aussi : la candidature repasse dans
 « À traiter » avec la raison, et l'adresse n'est plus jamais utilisée.
+
+Une réponse « stop » (ou « ne plus me contacter », « unsubscribe »…) inscrit l'adresse et la personne dans
+data/oppositions.json : JobHunter ne leur écrit plus jamais (ni relance, ni nouvelle candidature spontanée).
 """
 from __future__ import annotations
 
@@ -339,6 +342,24 @@ class InboxReport:
     rebonds: int = 0
 
 
+def apply_stop(offer: Offer, m: Mail, notify=None) -> bool:
+    """« stop » reçu : opposition enregistrée pour l'expéditeur, l'adresse écrite et la personne nommée."""
+    from app.agents import decideurs
+    if not decideurs.is_stop(m.subject, m.body):
+        return False
+    info = offer.contact_info or {}
+    parts = (info.get("nom") or "").split(" ", 1)
+    from app.agents.spontaneous import root_domain
+    decideurs.record_opposition(m.sender, root_domain(m.domain) if m.domain else "", parts[0] if len(parts) == 2 else "",
+                                parts[1] if len(parts) == 2 else "")
+    if offer.contact_email and offer.contact_email.lower() != m.sender.lower():
+        decideurs.record_opposition(offer.contact_email)
+    from app.notify import notify as default_notify, offer_link
+    (notify or default_notify)(f"🛑 {m.sender} demande à ne plus être contacté ({offer.company}). "
+                               f"C'est noté : plus aucun email ni relance. {offer_link(offer.id)}")
+    return True
+
+
 def run_inbox(db: Session, mails: Optional[Iterable[Mail]] = None, llm=None, notify=None) -> InboxReport:
     """Une passe de lecture. `mails` et `llm` injectables (tests) ; par défaut : Gmail + IA du .env."""
     from app import features
@@ -371,6 +392,7 @@ def run_inbox(db: Session, mails: Optional[Iterable[Mail]] = None, llm=None, not
             continue
         apply_reply(db, offer, m, classify(m, offer, llm), how, notify)
         rep.reponses += 1
+        apply_stop(offer, m, notify)
     db.flush()
     log.info("Boîte mail : %d emails reliés, %d réponses, %d rebonds", rep.lus, rep.reponses, rep.rebonds)
     return rep

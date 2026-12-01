@@ -2,6 +2,9 @@
 
 Mise en page volontairement ATS-friendly : une colonne, vrai texte sélectionnable,
 titres de sections standards, pas de tableau de mise en page, pas d'image de texte.
+
+Version « design » (cv_design.html.j2) : deux colonnes, photo facultative, pour un email lu par une personne
+(candidatures spontanées). Même contenu, toujours du vrai texte ; jamais envoyée à un ATS.
 """
 from __future__ import annotations
 
@@ -20,10 +23,10 @@ MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "
 LABELS = {
     "fr": {"experience": "Expérience professionnelle", "skills": "Compétences", "education": "Formation",
            "languages": "Langues & certifications", "subject": "Objet :", "now": "aujourd’hui",
-           "age": "{} ans", "permis": "Permis B", "interests": "Centres d’intérêt"},
+           "age": "{} ans", "permis": "Permis B", "interests": "Centres d’intérêt", "contact": "Contact"},
     "en": {"experience": "Professional experience", "skills": "Skills", "education": "Education",
            "languages": "Languages & certifications", "subject": "Subject:", "now": "present",
-           "age": "{} years old", "permis": "Driving licence", "interests": "Interests"},
+           "age": "{} years old", "permis": "Driving licence", "interests": "Interests", "contact": "Contact"},
 }
 MOIS_LONGS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
               "septembre", "octobre", "novembre", "décembre"]
@@ -92,6 +95,22 @@ def render_cv_html(profile: MasterProfile, cv: TailoredCV, lang: str = "fr") -> 
 
 def render_cv_pdf(profile: MasterProfile, cv: TailoredCV, out: Path, lang: str = "fr") -> Path:
     return _write_pdf(render_cv_html(profile, cv, lang), out)
+
+
+def _photo_uri(photo: Path | None) -> str:
+    import base64
+    if photo is None or not Path(photo).exists():
+        return ""
+    return "data:image/png;base64," + base64.b64encode(Path(photo).read_bytes()).decode()
+
+
+def render_cv_design_html(profile: MasterProfile, cv: TailoredCV, lang: str = "fr", photo: Path | None = None) -> str:
+    return env.get_template("cv_design.html.j2").render(**build_cv_context(profile, cv, lang), photo=_photo_uri(photo))
+
+
+def render_cv_design_pdf(profile: MasterProfile, cv: TailoredCV, out: Path, lang: str = "fr",
+                         photo: Path | None = None) -> Path:
+    return _write_pdf(render_cv_design_html(profile, cv, lang, photo), out)
 
 
 def letter_date(lang: str = "fr", today: date | None = None) -> str:

@@ -62,3 +62,16 @@
   <span class="switch-text"><b>{{ label }}</b>{% if hint %}<span class="hint">{{ hint }}</span>{% endif %}</span>
 </label>
 {%- endmacro %}
+
+{# Bouton de recherche d'offres : devient une barre d'avancement en pourcentage pendant la recherche
+   (ui.js interroge /sourcing/progress). Sans JavaScript : un simple bouton qui lance la recherche. #}
+{% macro sourcing_button(label='Lancer le sourcing', title='') -%}
+<form method="post" action="/sourcing/run" class="sourcing" data-sourcing data-idle="{{ label }}"{% if title %} title="{{ title }}"{% endif %}>
+  <button class="btn btn-progress" type="submit" data-sourcing-btn style="--p: 0">
+    <span class="btn-progress-fill" aria-hidden="true"></span>
+    <span class="btn-progress-icon" aria-hidden="true">{{ icon('play') }}</span>
+    <span class="btn-progress-text" data-sourcing-text>{{ label }}</span>
+  </button>
+  <span class="sr-only" role="status" aria-live="polite" data-sourcing-live></span>
+</form>
+{%- endmacro %}

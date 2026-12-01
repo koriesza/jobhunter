@@ -54,20 +54,35 @@ def _complete_partial_offers() -> list[int]:
 def source_all() -> int:
     """Collecte complète. Chaque source est indépendante : une source en erreur n'empêche pas les autres
     de rapporter leurs offres, ni leur notation."""
+    from app import progress
     from app.agents.alerts import run_alert_sourcing
-    ids: list[int] = []
-    if features.enabled("pages_carrieres"):
+    if not progress.start():
+        log.info("Recherche déjà en cours : pas de seconde recherche en parallèle")
+        return 0
+    try:
+        ids: list[int] = []
+        if features.enabled("pages_carrieres"):
+            try:
+                with session_scope() as db:
+                    ids = run_sourcing(db)
+            except Exception:  # noqa: BLE001
+                log.exception("Pages carrières : collecte en échec")
+        progress.step("Alertes email")
         try:
             with session_scope() as db:
-                ids = run_sourcing(db)
+                ids += run_alert_sourcing(db).created
         except Exception:  # noqa: BLE001
-            log.exception("Pages carrières : collecte en échec")
-    try:
-        with session_scope() as db:
-            ids += run_alert_sourcing(db).created
-    except Exception:  # noqa: BLE001
-        log.exception("Alertes email : collecte en échec")
-    ids = list(dict.fromkeys(ids + _complete_partial_offers()))
+            log.exception("Alertes email : collecte en échec")
+        progress.phase("complement")
+        ids = list(dict.fromkeys(ids + _complete_partial_offers()))
+    except Exception as e:  # noqa: BLE001
+        progress.finish(str(e))
+        raise
+    progress.notation(ids if llm_configured() else [])
+    if not ids:
+        progress.set_summary("Rien de neuf", "Aucune nouvelle offre")
+    elif not llm_configured():
+        progress.set_summary(f"{len(ids)} à noter", f"{len(ids)} nouvelles offres, en attente d'une IA pour la notation")
     for oid in ids:
         enqueue_pipeline(oid)
     return len(ids)
@@ -190,6 +205,12 @@ def maj_tick() -> dict:
 @task
 def spontaneous_tick() -> int:
     """Candidatures spontanées : nouvelles cibles qualifiées, puis rédaction comme pour une offre."""
+    from app.agents import decideurs
+    try:   # conservation minimale : adresses déduites jamais utilisées effacées (même sans IA branchée)
+        with session_scope() as db:
+            decideurs.purge_unused(db)
+    except Exception:  # noqa: BLE001
+        log.exception("Effacement des adresses déduites en échec")
     if not llm_configured():
         return 0
     from app.agents.spontaneous import run_spontaneous

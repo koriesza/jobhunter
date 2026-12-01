@@ -27,7 +27,7 @@ from app.llm import LLMClient
 from app.safety import bait_words
 from app.models import Application, Offer, OfferStatus
 from app import ats
-from app.pdf.render import render_cv_pdf, render_letter_pdf
+from app.pdf.render import render_cv_design_pdf, render_cv_pdf, render_letter_pdf
 from app.profile import get_profile, profile_for_prompt
 from app.schemas import CoverLetter, MailSpontane, MasterProfile, TailoredCV
 
@@ -337,8 +337,11 @@ class WriterAgent:
         max_words = int(spont_config().get("longueur_max_mots", 250))
         poste = offer.title.split("–", 1)[-1].strip() if "–" in offer.title else offer.title
         dispo = self._availability()
+        dest = recipient_name(offer)
         user = (
-            f"# CANDIDAT : {p.identite.prenom} {p.identite.nom}, {p.identite.ville}\n"
+            (f"# DESTINATAIRE : {dest} (nommé sur le site de la structure). Salutation : « Bonjour {dest}, » "
+             f"(en anglais : « Dear {dest}, »).\n" if dest else "")
+            + f"# CANDIDAT : {p.identite.prenom} {p.identite.nom}, {p.identite.ville}\n"
             f"# PROFIL\n{profile_for_prompt(p)}\n\n# CV ADAPTÉ\n{cv.model_dump_json(indent=1)}\n\n"
             f"# STRUCTURE ET RAISON DU CONTACT\n{offer.description[:7000]}\n\n"
             f"# POSTE VISÉ : {poste}\n# DISPONIBILITÉ : {('à partir du ' + dispo) if dispo else 'non précisée (ne pas en parler)'}\n"
@@ -369,6 +372,8 @@ class WriterAgent:
                               "Demande s'il existe une opportunité.")
             if _norm(offer.company) not in _norm(body):
                 errors.append(f"L'email ne nomme pas la structure ({offer.company}).")
+            if dest and _norm(dest) not in _norm(m.salutation):
+                errors.append(f"La salutation doit nommer le destinataire : « Bonjour {dest}, ».")
             if name not in _norm(m.objet):
                 errors.append(f"L'objet doit contenir le prénom et le nom du candidat ({p.identite.prenom} {p.identite.nom}).")
             if copied := copied_from_reference(body, ref_text):
@@ -453,11 +458,21 @@ class WriterAgent:
             except Exception as e:  # noqa: BLE001
                 log.warning("Tri IA indisponible : %s", e)
 
+        if spontaneous and use_design_cv():
+            # Email lu par une personne : CV « design » en pièce jointe ; la version ATS est gardée à côté
+            ats_copy = cv_pdf.with_name(f"CV_{base}_ATS.pdf")
+            cv_pdf.replace(ats_copy)
+            photo = get_settings().data_dir / "photo_profil.png"
+            cv_pdf = render_cv_design_pdf(self.profile, cv, out_dir / f"CV_{base}.pdf", self._lang,
+                                          photo if photo.exists() else None)
+
         app = offer.application or Application(offer_id=offer.id)
         data_dir = get_settings().data_dir
         if spontaneous:   # email court, CV en pièce jointe, pas de lettre séparée
             mail = self.write_spontaneous(offer, cv)
-            app.letter_json = {"kind": "spontane", **mail.model_dump()}
+            from app.agents.decideurs import transparency_line
+            app.letter_json = {"kind": "spontane", **mail.model_dump(),
+                               "ps": transparency_line(offer.contact_info, self._lang)}
             app.letter_pdf_path = None
             app.short_message = f"{mail.salutation}\n\n" + "\n\n".join(mail.paragraphes) + f"\n\n{mail.formule_fin}"
             app.email_subject = mail.objet
@@ -481,6 +496,19 @@ class WriterAgent:
         session.flush()
         log.info("Brouillon prêt pour l'offre %s (%s)", offer.id, out_dir)
         return app
+
+
+def use_design_cv() -> bool:
+    """CV « design » pour les candidatures spontanées (spontanees.cv_design, activé par défaut)."""
+    return bool(((load_criteres() or {}).get("spontanees") or {}).get("cv_design", True))
+
+
+def recipient_name(offer: Offer) -> str:
+    """Nom du destinataire d'une candidature spontanée adressée à une personne (decideurs.py), sinon ''."""
+    info = offer.contact_info or {}
+    if info.get("efface") or info.get("nature") not in ("publiee", "deduite"):
+        return ""
+    return (info.get("nom") or "") if offer.contact_email == info.get("email") else ""
 
 
 def copied_from_reference(text: str, reference: str, n: int = 10) -> str:

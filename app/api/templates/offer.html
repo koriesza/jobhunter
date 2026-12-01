@@ -27,7 +27,7 @@
         <div><dt>Salaire</dt><dd class="num">{{ sal or 'Non précisé' }}</dd></div>
         <div><dt>Trouvée</dt><dd>{{ ui.when(o.scraped_at) }} <span class="muted">via {{ o.source }}</span></dd></div>
         {% set dl = deadline_label(o) %}{% if o.deadline %}<div><dt>Date limite</dt><dd>{{ ui.when(o.deadline, 'local') }}{% if dl == 'date limite dépassée' %} <span class="muted">(dépassée)</span>{% endif %}</dd></div>{% endif %}
-        {% if o.contact_email %}<div><dt>Contact</dt><dd>{{ o.contact_email }}</dd></div>{% endif %}
+        {% if o.contact_email %}<div><dt>Contact</dt><dd>{{ o.contact_email }}{% set ci = o.contact_info or {} %}{% if ci.email == o.contact_email and ci.nature in ('publiee', 'deduite') %}<br><span class="muted">{{ ci.nom }} ({{ ci.role }}) · {{ 'adresse publiée par la structure' if ci.nature == 'publiee' else 'adresse déduite (format ' ~ ci.format ~ ', prouvé par ' ~ ci.preuve_format ~ ')' }} · <a href="{{ ci.preuve_url }}" target="_blank" rel="noopener">nommé ici</a></span>{% endif %}</dd></div>{% endif %}
         {% if o.other_sources %}<div><dt>Aussi publiée sur</dt><dd>{% for x in o.other_sources %}<a href="{{ x.url }}" target="_blank" rel="noopener">{{ x.source | replace('alerte_', '') }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</dd></div>{% endif %}
       </dl>
       <p class="offer-links">
@@ -235,6 +235,7 @@
       <form method="post" action="/offers/{{ o.id }}/approve" class="message-edit" style="margin-block-start: var(--s-5)">
         <label for="msg-{{ o.id }}">Message court <span class="muted">(modifiable avant validation)</span></label>
         <textarea id="msg-{{ o.id }}" name="message">{{ a.short_message }}</textarea>
+        {% if (a.letter_json or {}).get('ps') %}<p class="hint">Ajouté après ta signature : « {{ a.letter_json.ps }} »</p>{% endif %}
         <div class="actionbar">
           <button class="btn btn-primary" onclick="this.disabled=true;this.textContent='Envoi en cours…';this.form.submit()">{{ ui.icon('check') }}Approuver et envoyer</button>
           <button class="btn" formaction="/offers/{{ o.id }}/regenerate">{{ ui.icon('refresh') }}Régénérer</button>
@@ -276,6 +277,15 @@
           {% if o.score.summary %}<p class="summary">{{ o.score.summary }}</p>{% endif %}
           {% for flag in o.score.red_flags %}<div class="callout" data-tone="stop">{{ ui.icon('flag') }}<div class="body">{{ flag }}</div></div>{% endfor %}
         </div>
+        {% set ex = score_explain(o) %}
+        {% if ex %}
+        <div class="callout"{% if ex.plafonds %} data-tone="gate"{% endif %}>{{ ui.icon('target') }}<div class="body">
+          <strong>Pourquoi {{ ex.en_base }}/100</strong>
+          <p>Somme des critères pondérés : {{ ex.brut }} points{% for c in ex.plafonds %}, plafonnée à {{ c.max }} car {{ c.raison }}{% endfor %}.{% if ex.calcule != ex.en_base %} <span class="muted">(Avec tes poids actuels : {{ ex.calcule }}/100.)</span>{% endif %}</p>
+          {% if ex.forts %}<p><b>Ce qui colle :</b> {% for d in ex.forts %}{{ ui.dim_label(d) }}{% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+          {% if ex.faibles or ex.critiques_manquants %}<p><b>Ce qui coince :</b> {% for d in ex.faibles %}{{ ui.dim_label(d) }}{% if not loop.last %}, {% endif %}{% endfor %}{% if ex.faibles and ex.critiques_manquants %} ; {% endif %}{% if ex.critiques_manquants %}exigences critiques absentes de ton profil : {{ ex.critiques_manquants | join(', ') }}{% endif %}.</p>{% endif %}
+        </div></div>
+        {% endif %}
         {% if o.score.breakdown %}
         <h3>Détail par critère</h3>
         <ul class="dims">
@@ -285,7 +295,8 @@
             <span class="name">{{ ui.dim_label(dim) }}</span>
             <span class="meter" aria-hidden="true"><span style="width: {{ (note or 0) * 10 }}%"></span></span>
             <span class="val">{{ note if note is not none else '—' }}<span class="muted" style="font-weight: 400">/10</span></span>
-            {% if v.justification %}<span class="why">{{ v.justification }}</span>{% endif %}
+            {% set pt = (ex.parts | selectattr('dim', 'equalto', dim) | list) if ex else [] %}
+            {% if v.justification or pt %}<span class="why">{% if pt %}<b>{{ ('%g' % pt[0].points) | replace('.', ',') }} pts sur {{ pt[0].poids }}</b>{% if v.justification %} · {% endif %}{% endif %}{{ v.justification }}</span>{% endif %}
           </li>
           {% endfor %}
         </ul>
@@ -307,7 +318,7 @@
       {% if waiting_for_address(o) %}
       <section class="panel" aria-labelledby="adr-h">
         <h2 id="adr-h">Adresse à trouver</h2>
-        <p class="hint">Candidature spontanée qualifiée, mais {{ o.company }} ne publie aucune adresse générique sur son site (recrutement@, jobs@, contact@…). Si tu en trouves une <b>publiée par la structure elle-même</b>, saisis-la : le CV et l’email seront rédigés. Jamais d’adresse devinée.</p>
+        <p class="hint">Candidature spontanée qualifiée, mais {{ o.company }} ne publie aucune adresse générique sur son site (recrutement@, jobs@, contact@…). Si tu en trouves une <b>publiée par la structure elle-même</b>, saisis-la : le CV et l’email seront rédigés.</p>
         <form method="post" action="/offers/{{ o.id }}/adresse" class="field-row">
           <div class="field"><label for="adr-{{ o.id }}">Adresse publique</label><input type="email" id="adr-{{ o.id }}" name="email" required placeholder="recrutement@…"></div>
           <div class="form-actions">

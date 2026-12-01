@@ -34,12 +34,14 @@ def build_message(to: str, subject: str, body: str, attachments: list[Path] = ()
 
 
 def candidature_body(message: str, full_name: str, phone: str = "", linkedin: str = "", lang: Optional[str] = "fr",
-                     complete: bool = False) -> str:
+                     complete: bool = False, ps: str = "") -> str:
     """Corps d'un email de candidature. `complete` : le message contient déjà salutation et formule de fin
-    (mail de candidature spontanée) ; on n'ajoute que la signature."""
+    (mail de candidature spontanée) ; on n'ajoute que la signature. `ps` : post-scriptum après la signature
+    (transparence quand l'adresse du destinataire a été déduite, voir decideurs.py)."""
     sign = "\n".join(x for x in (full_name, phone, linkedin) if x)
+    tail = f"\n\n{ps.strip()}" if ps and ps.strip() else ""
     if complete:
-        return f"{message.strip()}\n\n{sign}".rstrip()
+        return f"{message.strip()}\n\n{sign}".rstrip() + tail
     hello, bye = ("Hello,", "Kind regards,") if lang == "en" else ("Bonjour,", "Cordialement,")
     return f"{hello}\n\n{message.strip()}\n\n{bye}\n{sign}".rstrip()
 

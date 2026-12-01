@@ -116,6 +116,13 @@
         <li><b><code>suivre_entreprises_detectees</code></b> ({{ val(src.get('suivre_entreprises_detectees', true)) }}) : une entreprise qui t'a envoyé une offre par alerte est ensuite suivie automatiquement.</li>
         <li>Seules les offres dont l'intitulé ressemble à tes <code>postes_cibles</code> ou <code>titres_proches</code> sont gardées. Les stages et alternances sont écartés dès la collecte.</li>
       </ul>
+      <h3>Sites d'offres à API publique</h3>
+      <ul>
+        <li><b>Jooble</b> ({{ 'active' if (src.get('jooble') or {}).get('actif') else 'coupée' }}) : offres françaises agrégées depuis de nombreux sites, autour de tes villes. Clé gratuite sur demande (formulaire sur fr.jooble.org/api/about), à coller dans Réglages → Connexions ; 100 requêtes par jour. Jooble ne donne qu'un extrait : l'annonce complète est cherchée chez l'employeur, sinon l'offre passe « à compléter ».</li>
+        <li><b>Adzuna</b> ({{ 'active' if (src.get('adzuna') or {}).get('actif') else 'coupée' }}) : offres françaises agrégées depuis de nombreux sites, autour de tes villes. Clé payante : essai limité à 25 appels par mois, puis à partir de 8 £/mois (developer.adzuna.com), à coller dans Réglages → Connexions. Adzuna ne donne qu'un extrait : l'offre est marquée partielle et JobHunter cherche l'annonce complète chez l'employeur (comme pour Indeed), sinon elle passe « à compléter ».</li>
+        <li><b>Himalayas</b> ({{ 'active' if (src.get('himalayas') or {}).get('actif') else 'coupée' }}) et <b>Jobicy</b> ({{ 'active' if (src.get('jobicy') or {}).get('actif') else 'coupée' }}) : offres en télétravail, gardées seulement si elles sont ouvertes depuis la France (ou sans restriction de pays). Sans clé. Mots-clés en anglais.</li>
+        <li>Même pré-filtre sur l'intitulé que pour les pages carrières, et même dédoublonnage : une annonce vue sur plusieurs sites n'est gardée qu'une fois.</li>
+      </ul>
       <h3>Import manuel</h3>
       <p>Bouton « Importer une offre » du tableau de bord : colle l'URL et, si possible, le texte de l'annonce.</p>
       <h3>France Travail</h3>
@@ -211,11 +218,12 @@
       <h2>Candidatures spontanées <span class="st" data-tone="{{ 'done' if feature('spontanees', c) else 'neutral' }}">{{ 'actives' if feature('spontanees', c) else 'coupées' }}</span></h2>
       <p>Pour les structures qui n’ont rien publié. Chaque matin à 8 h 20, au plus {{ val((c.get('spontanees') or {}).get('max_par_jour', 3)) }} nouvelles cibles :</p>
       <ol>
-        <li>tes structures (Réglages → Sources), puis celles proposées par l’IA selon tes secteurs et tes villes. Chaque site est ouvert : une structure dont le site ne répond pas ou ne la nomme pas est écartée ;</li>
+        <li>tes structures (Réglages → Sources), puis des entreprises réelles de l’<b>annuaire officiel des entreprises</b> (API Recherche d’entreprises de l’État : tes secteurs en codes NAF, tes départements, 10 à 199 salariés par défaut), puis, s’il en manque, celles proposées par l’IA. Chaque site est ouvert : une structure dont le site ne répond pas ou ne la nomme pas est écartée ;</li>
         <li>l’IA lit le site, note l’adéquation de 1 à 5 et cite le fait précis qui justifie le contact (levée, produit, ouverture…). La citation doit figurer <b>mot pour mot</b> sur la page ;</li>
-        <li>l’adresse doit être <b>générique et publiée sur leur propre site</b> (recrutement@, jobs@, contact@…). Jamais d’adresse devinée ni de prenom.nom@ ;</li>
+        <li>l’adresse doit être <b>publiée sur leur propre site</b> : générique (recrutement@, jobs@, contact@…) ou, avec l’option « Écrire au dirigeant » ({{ 'active' if ((c.get('spontanees') or {}).get('decideurs') or {}).get('actif') else 'coupée' }}), celle du dirigeant ;</li>
+        <li><b>Dirigeant</b> : il doit être nommé sur le site (page équipe, mentions légales). Son adresse est prise telle quelle si le site la publie ; sinon elle est déduite (prenom.nom@…) <b>seulement</b> si une autre adresse publiée prouve ce format, qu’un seul format existe et que le domaine reçoit du courrier. L’email dit, après ta signature, où son nom a été trouvé et qu’un « stop » suffit ; un « stop » reçu est respecté pour toujours (data/oppositions.json). Au plus {{ val(((c.get('spontanees') or {}).get('decideurs') or {}).get('max_par_jour', 3)) }} adresses déduites par jour, arrêt au-delà de 5 % de rebonds, adresse inutilisée effacée après 30 jours. Cadre : fiches CNIL du 16 octobre 2026 sur la reconstitution d’adresses professionnelles ;</li>
         <li>pas de raison ou note sous {{ val((c.get('spontanees') or {}).get('note_min', 4)) }}/5 : écartée. Pas d’adresse : « Adresse à trouver » sur la fiche, tu peux la saisir ;</li>
-        <li>sinon : CV adapté + email de moins de 250 mots, CV en pièce jointe, qui ne prétend jamais qu’un poste est ouvert. Tu relis et approuves (ou le pilote l’envoie si tu l’as autorisé). Une structure n’est jamais contactée deux fois.</li>
+        <li>sinon : CV adapté (version « design » à deux colonnes, avec ta photo si tu en as mis une ; la version ATS reste enregistrée à côté) + email de moins de 250 mots, CV en pièce jointe, qui ne prétend jamais qu’un poste est ouvert. Tu relis et approuves (ou le pilote l’envoie si tu l’as autorisé). Une structure n’est jamais contactée deux fois.</li>
       </ol>
     </section>
 
@@ -268,7 +276,7 @@
           <tr><td>Chaque jour à 8 h 20</td><td>Candidatures spontanées : nouvelles cibles évaluées puis rédigées</td></tr>
         </tbody>
       </table>
-      <p class="hint">Le bouton « Lancer le sourcing » du tableau de bord lance la collecte complète tout de suite. JobHunter démarre avec Windows et tourne en arrière-plan : si le PC était éteint à 7 h 40 ou 8 h 20, la collecte et les candidatures spontanées du jour sont rattrapées au démarrage.</p>
+      <p class="hint">Le bouton « Lancer le sourcing » du tableau de bord lance la collecte complète tout de suite et affiche l’avancement en pourcentage (collecte, annonces complètes, notation par l’IA), puis le nombre d’offres qualifiées. JobHunter démarre avec Windows et tourne en arrière-plan : si le PC était éteint à 7 h 40 ou 8 h 20, la collecte et les candidatures spontanées du jour sont rattrapées au démarrage.</p>
     </section>
 
     <section class="panel" id="criteres">

@@ -145,6 +145,10 @@ def tick(db: Session, now: Optional[datetime] = None, notify=None,
         if suivi.address_bounced(db, original.to_addr):
             a.followup_note = "Pas de relance : l'adresse a renvoyé un email en erreur"
             continue
+        from app.agents.decideurs import is_opposed
+        if is_opposed(original.to_addr):
+            a.followup_note = "Pas de relance : le destinataire a demandé à ne plus être contacté"
+            continue
         if suivi.email_budget_left(db, env, now) <= 0 or not suivi.spacing_ok(db, env, now):
             break
         try:

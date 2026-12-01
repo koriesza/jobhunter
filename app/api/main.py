@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import Depends, FastAPI, Form, HTTPException
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -95,6 +95,17 @@ def _waiting_for_address(o: Offer) -> bool:
 
 
 templates.env.globals["waiting_for_address"] = _waiting_for_address
+
+
+def _score_explain(o):
+    from app.agents.scorer import explain
+    try:
+        return explain(o.score)
+    except Exception:  # noqa: BLE001 — l'explication est un bonus d'affichage
+        return None
+
+
+templates.env.globals["score_explain"] = _score_explain
 REPLY_LABELS = {"accuse_reception": "accusé de réception", "refus": "refus", "entretien": "entretien proposé",
                 "test": "test ou étude de cas", "offre": "proposition d'embauche", "autre": "réponse à lire",
                 "rebond": "adresse invalide (rebond)", "ignore": "sans rapport"}
@@ -656,7 +667,29 @@ def recap_send_now(s: Session = Depends(db)):
 
 
 @app.post("/sourcing/run")
-def sourcing_now():
+def sourcing_now(request: Request):
+    from app import progress
     from app.worker.tasks import source_all
-    source_all.delay()
+    if not progress.busy():
+        source_all.delay()
+    if "application/json" in request.headers.get("accept", ""):
+        return JSONResponse({"ok": True})
     return _back()
+
+
+@app.get("/sourcing/progress")
+def sourcing_progress(s: Session = Depends(db)):
+    """Avancement de la recherche en cours (bouton du dashboard, interrogé toutes les 2 s pendant une recherche)."""
+    from app import progress
+    ids = progress.ids()
+    left = None
+    if ids:
+        rows = s.execute(select(Offer.id, Offer.status).where(Offer.id.in_(ids))).all()
+        left = sum(1 for _, st in rows if st == OfferStatus.SCRAPED)
+        if left == 0 and progress.running():
+            kept = sum(1 for _, st in rows if st != OfferStatus.REJECTED)
+            progress.set_summary(f"{kept} qualifiée{'s' if kept > 1 else ''}",
+                                 f"{len(ids)} nouvelle{'s' if len(ids) > 1 else ''} offre{'s' if len(ids) > 1 else ''} trouvée"
+                                 f"{'s' if len(ids) > 1 else ''}, {kept} qualifiée{'s' if kept > 1 else ''} par l'IA")
+            progress.finish()
+    return JSONResponse(progress.snapshot(left))

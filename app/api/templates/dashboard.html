@@ -12,9 +12,7 @@
   <kbd aria-hidden="true">/</kbd>
 </label>
 <div class="topbar-actions">
-  <form method="post" action="/sourcing/run" title="Lancé automatiquement chaque jour à 7 h 40 (sources : config/criteres.yaml)">
-    <button class="btn">{{ ui.icon('play') }}Lancer le sourcing</button>
-  </form>
+  {{ ui.sourcing_button('Lancer le sourcing', 'Lancé automatiquement chaque jour à 7 h 40 (sources : Réglages → Sources)') }}
   <button class="btn btn-primary" popovertarget="import-pop">{{ ui.icon('plus') }}Importer une offre</button>
 </div>
 {% endblock %}

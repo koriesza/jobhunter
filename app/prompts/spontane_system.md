@@ -17,7 +17,7 @@ Tu écris un email de candidature SPONTANÉE : la structure n'a publié aucune o
 
 # CHAMPS
 - `objet` : « Candidature spontanée – <poste visé> – <Prénom Nom> » (en anglais : « Unsolicited application – <role> – <Full Name> »).
-- `salutation` : « Madame, Monsieur, » (en anglais : « Dear Hiring Team, »).
+- `salutation` : « Madame, Monsieur, » (en anglais : « Dear Hiring Team, »). Si un DESTINATAIRE est indiqué : « Bonjour Prénom Nom, » (en anglais : « Dear Prénom Nom, »).
 - `formule_fin` : une phrase de politesse sobre (« Bien cordialement, » / « Kind regards, »). La signature est ajoutée automatiquement.
 
 # SÉCURITÉ

@@ -157,7 +157,20 @@ Quatre interrupteurs de plus dans Réglages → Fonctionnalités :
 | Suivi des réponses (`app/agents/inbox.py`) | activé | Toutes les 2 h, lit Gmail (lecture seule), relie chaque email à une candidature (fil, domaine de l'adresse, nom de l'entreprise), le classe (accusé, refus, entretien, test, offre, autre) et met le statut à jour. Ne répond jamais à un recruteur. Les rebonds remettent la candidature dans « À traiter » et bannissent l'adresse. |
 | Relance unique (`app/agents/relances.py`) | coupé | À J+7 (`relances.delai_jours`), une seule relance dans le même fil, même adresse, même langue, sans pièce jointe. Vérifie d'abord qu'aucune réponse n'est arrivée (réponses reconnues + recherche Gmail sur le domaine). |
 | Compte rendu du matin (`app/agents/recap.py`) | activé | À `compte_rendu.heure` (7:50), email à toi-même : réponses, chiffres, envois, ce qui t'attend, offres juste sous le seuil, problèmes, échéances. Part même quand rien ne s'est passé. Aperçu : `/compte-rendu`. |
-| Candidatures spontanées (`app/agents/spontaneous.py`) | coupé | À 8 h 20, structures de ta liste puis proposées par l'IA ; chaque site est ouvert et vérifié. Raison précise prouvée par une citation exacte du site + adresse générique publiée sur le site, sinon pas d'envoi. Email de moins de 250 mots, CV en pièce jointe. Jamais deux fois la même structure. |
+| Candidatures spontanées (`app/agents/spontaneous.py`) | coupé | À 8 h 20, structures de ta liste, puis entreprises réelles de l'annuaire officiel (`registre.py` : codes NAF, départements, taille), puis proposées par l'IA s'il en manque ; chaque site est ouvert et vérifié. Raison précise prouvée par une citation exacte du site + adresse publiée sur le site, sinon pas d'envoi. Email de moins de 250 mots, CV « design » en pièce jointe. Jamais deux fois la même structure. Option « Écrire au dirigeant » (`spontanees.decideurs`, `decideurs.py`) : voir ci-dessous. |
+
+**Écrire au dirigeant** (`app/agents/decideurs.py`, `spontanees.decideurs.actif`), avec les garanties des fiches CNIL
+du 16 octobre 2026 sur la reconstitution d'adresses professionnelles : la personne doit être nommée sur le site de la
+structure (dirigeant du registre retrouvé sur une page, ou directeur de la publication des mentions légales) ; son
+adresse publiée est prise telle quelle, sinon elle n'est déduite que si une autre adresse nominative publiée sur le
+site prouve un format unique (prenom.nom, p.nom…) et que le domaine a un MX (aucun sondage SMTP). Registre Sirene en
+opposition : ses dirigeants ne servent pas. L'email porte un PS après la signature (où le nom a été trouvé, « stop »
+suffit) ; un « stop » reçu est enregistré dans `data/oppositions.json` (plus d'envoi, plus de relance). Au plus
+`max_par_jour` adresses déduites par jour, arrêt au-delà de `taux_rebond_max`, adresse inutilisée effacée après
+`conservation_jours`, structures de plus de `effectif_max` salariés exclues.
+
+**Note expliquée** : la fiche d'une offre montre le calcul (points de chaque critère = note × poids, plafonds
+appliqués, exigences critiques manquantes), comme `ScorerAgent.compute_total`.
 
 Règles d'envoi communes (`app/suivi.py`, onglet Envoi) : plafond d'emails qui monte chaque semaine
 (`montee_en_charge`), divisé par deux au-delà de 10 % de rebonds, un email à la fois espacé de
@@ -176,7 +189,10 @@ l'IA imite le style sans jamais la recopier.
 
 * **Intégrées** : alertes email (LinkedIn, Indeed, WTTJ, HelloWork, APEC…), pages carrières hébergées sur
   **Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Recruitee et Teamtailor** (API JSON / RSS publiques),
-  import manuel depuis le dashboard. L'API France Travail n'est plus en libre-service (source désactivée).
+  agrégateurs **Jooble** (clé gratuite sur demande, 100 requêtes/jour ; offres françaises, extraits complétés chez l'employeur), **Adzuna** (clé payante, essai de 25 appels/mois ; offres françaises ; extraits complétés chez l'employeur), **Himalayas** et
+  **Jobicy** (télétravail ouvert depuis la France, sans clé), import manuel depuis le dashboard.
+  L'API France Travail n'est plus en libre-service (source désactivée). Réglages : `sourcing.adzuna`,
+  `sourcing.himalayas`, `sourcing.jobicy` (actif, mots_cles) ; clés dans `.env` (`JOOBLE_API_KEY`, `ADZUNA_APP_ID`, `ADZUNA_APP_KEY`).
 
 ### Pages carrières des entreprises (`app/agents/ats_boards.py`)
 
@@ -275,7 +291,7 @@ jobhunter/
 │   ├── fill_form_demo.py       démo Playwright autonome
 │   ├── demo_form.html          formulaire type ATS local
 │   └── run_pipeline.py         Agents 2 + 3 sur une offre, en CLI
-├── tests/                      192 tests (IA simulée, Chromium headless pour l'Agent 4)
+├── tests/                      244 tests (IA simulée, Chromium headless pour l'Agent 4)
 └── data/                       jobhunter.db, PDF, captures, journaux, profil navigateur
 ```
 

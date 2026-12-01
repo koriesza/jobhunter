@@ -127,6 +127,20 @@ spontanees:
   max_par_jour: 3
   note_min: 4                 # sur 5
   envoi_automatique: false    # true = le pilote peut les envoyer seul (sinon tu relis et approuves)
+  # Annuaire officiel des entreprises (API Recherche d'entreprises de l'État, gratuite) : des structures RÉELLES
+  # de ton secteur et de ta zone, au lieu de noms proposés par l'IA. Chaque matin, la page suivante de l'annuaire.
+  decouverte_registre: true
+  codes_naf: [73.11Z, 73.12Z, 70.21Z, 70.22Z, 62.01Z, 62.02A, 58.29C, 63.12Z]   # pub, communication, conseil, informatique, logiciels, portails
+  tranches_effectif: ["11", "12", "21", "22"]   # 10-19, 20-49, 50-99, 100-199 salariés
+  departements: []            # vide = déduits de localisation.villes (Rennes 35, Vannes 56, Paris 75…)
+  # Écrire au dirigeant plutôt qu'à contact@ (garanties CNIL : app/agents/decideurs.py). Seulement s'il est
+  # NOMMÉ sur le site ; adresse publiée, ou déduite d'un format prouvé par une autre adresse publiée.
+  decideurs:
+    actif: false
+    max_par_jour: 3           # adresses déduites par jour
+    taux_rebond_max: 0.05     # au-delà de 5 % de rebonds sur les adresses déduites : déduction suspendue
+    conservation_jours: 30    # adresse déduite jamais utilisée : effacée après 30 jours
+    effectif_max: 249         # au-delà, le dirigeant n'est pas celui qui recrute : adresse générique
 
 # ───────────── Questions personnalisées des formulaires (Répondeur) ─────────────
 # Tes réponses factuelles (prétentions, dispo, permis…) sont dans profil_maitre.json → reponses_types.
@@ -158,3 +172,27 @@ sourcing:
     mots_cles: ["marketing digital", "growth", "partenariats", "automatisation IA"]
     departements: ["35", "56"]   # Ille-et-Vilaine, Morbihan
   max_offres_par_source: 50
+  # ── Agrégateurs à API publique ──
+  # Jooble : offres françaises de nombreux sites. Clé gratuite sur demande (formulaire sur fr.jooble.org/api/about),
+  # à coller dans Réglages → Connexions. 100 requêtes par jour ; extrait seulement, complété chez l'employeur.
+  jooble:
+    actif: true
+    mots_cles: ["marketing digital", "growth", "partenariats", "automatisation IA"]   # vide = postes_cibles
+    lieux: []                 # vide = localisation.villes
+    rayon_km: 40              # valeurs Jooble : 0, 4, 8, 16, 26, 40, 80
+  # Adzuna : offres françaises de nombreux sites. Clé payante : essai limité à 25 appels par mois, puis à partir de 8 £/mois (developer.adzuna.com), à coller dans
+  # Réglages → Connexions. L'API ne donne qu'un extrait : JobHunter cherche l'annonce complète chez l'employeur.
+  adzuna:
+    actif: false
+    mots_cles: ["marketing digital", "growth", "partenariats", "automatisation IA"]   # vide = postes_cibles
+    lieux: []                 # vide = localisation.villes
+    distance_km: 30
+    jours: 7                  # offres publiées depuis moins de 7 jours
+  # Himalayas et Jobicy : offres en télétravail ouvertes depuis la France, sans clé. Mots-clés en anglais.
+  himalayas:
+    actif: true
+    mots_cles: ["growth marketing", "marketing automation", "AI automation", "partnerships"]
+  jobicy:
+    actif: true
+    mots_cles: ["growth", "marketing automation", "automation", "partnerships"]
+    zones: [france]

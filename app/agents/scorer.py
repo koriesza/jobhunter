@@ -298,3 +298,33 @@ def refilter_rejected(db, days: int = 30) -> list[int]:
     db.flush()
     log.info("Filtres réappliqués : %d offres renotées sur %d écartées", len(reopened), len(offers))
     return reopened
+
+
+def explain(score, weights: Optional[dict] = None) -> Optional[dict]:
+    """Comment la note se calcule, pour la fiche : points de chaque critère (note × poids), plafonds appliqués
+    et mots-clés critiques manquants. Même calcul que ScorerAgent.compute_total, à partir de ce qui est en base."""
+    if score is None or not isinstance(score.breakdown, dict):
+        return None
+    if weights is None:
+        weights = ((load_criteres() or {}).get("scoring") or {}).get("poids") or {}
+    b = score.breakdown
+    if not all(isinstance(b.get(d), dict) and b[d].get("note") is not None for d in ScoringResult.DIMENSIONS):
+        return None          # candidature spontanée ou ancienne fiche : pas de calcul par critère
+    parts = [{"dim": d, "note": b[d]["note"], "poids": weights.get(d, 0),
+              "points": round(b[d]["note"] * weights.get(d, 0) / 10, 1)} for d in ScoringResult.DIMENSIONS]
+    raw = sum(p["points"] for p in parts)
+    caps = []
+    if b["adequation_poste"]["note"] <= 3:
+        caps.append((50, "le métier ne correspond pas (adéquation du poste ≤ 3/10)"))
+    if b["localisation_teletravail"]["note"] == 0:
+        caps.append((40, "lieu ou télétravail impossible"))
+    crit = [k for k in (score.ats_keywords or []) if k.get("importance") == "critique"]
+    missing = [k["terme"] for k in crit if not k.get("present_dans_profil")]
+    if crit and len(missing) / len(crit) > 0.5:
+        caps.append((65, f"plus de la moitié des exigences critiques ne sont pas prouvées par ton profil ({len(missing)}/{len(crit)})"))
+    applied = [c for c in caps if c[0] < raw]
+    final = min([raw] + [c[0] for c in applied])
+    best = sorted(parts, key=lambda p: -p["note"])
+    return {"parts": parts, "brut": round(raw), "plafonds": [{"max": m, "raison": r} for m, r in applied],
+            "calcule": round(final), "en_base": score.total, "forts": [p["dim"] for p in best if p["note"] >= 8][:3],
+            "faibles": [p["dim"] for p in best[::-1] if p["note"] <= 5][:3], "critiques_manquants": missing}

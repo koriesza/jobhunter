@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     notify_by_email: bool = True      # notifications envoyées à ta propre adresse si Discord/Telegram absents
 
     france_travail_client_id: str = ""
+    jooble_api_key: str = ""          # fr.jooble.org/api/about (gratuit sur demande, 100 requêtes/jour)
+    adzuna_app_id: str = ""           # developer.adzuna.com (payant) : offres françaises agrégées
+    adzuna_app_key: str = ""
     france_travail_client_secret: str = ""
 
     @property

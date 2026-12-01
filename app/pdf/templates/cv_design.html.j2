@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="{{ lang or 'fr' }}">
+<head>
+  <meta charset="utf-8">
+  <title>CV {{ p.identite.prenom }} {{ p.identite.nom }}</title>
+  {# Version « design » : pour un email lu par une personne (candidature spontanée, dirigeant). Le texte reste
+     du vrai texte sélectionnable ; la version une colonne (cv.html.j2) reste celle des ATS. #}
+  <style>
+    @page { size: A4; margin: 0; }
+    :root { --ink: #1b2230; --muted: #5d6677; --accent: #1f4e79; --accent-soft: #e8eef5; --rule: #d5dce6; }
+    * { box-sizing: border-box; }
+    html { font-family: "Liberation Sans", "DejaVu Sans", Arial, sans-serif; color: var(--ink); font-size: 9.6pt; line-height: 1.4;
+           font-variant-ligatures: none; }
+    body { margin: 0; }
+    .page { display: grid; grid-template-columns: 64mm 1fr; min-height: 297mm; }
+    aside { background: var(--accent-soft); padding: 14mm 7mm 12mm 9mm; }
+    main { padding: 13mm 13mm 12mm 10mm; }
+    .photo { width: 32mm; height: 32mm; border-radius: 50%; object-fit: cover; display: block; margin: 0 auto 7mm;
+             border: 1.2mm solid #fff; }
+    aside h2 { font-size: 8.6pt; letter-spacing: .12em; text-transform: uppercase; color: var(--accent);
+               margin: 7mm 0 2.2mm; padding-bottom: 1.2mm; border-bottom: .5pt solid #b9c7d8; }
+    aside h2:first-of-type { margin-top: 0; }
+    aside p, aside li { margin: 0 0 1.6mm; font-size: 9pt; overflow-wrap: anywhere; }
+    aside ul { list-style: none; margin: 0; padding: 0; }
+    aside .skill { display: inline-block; background: #fff; border: .5pt solid #c9d5e3; border-radius: 2mm;
+                   padding: .6mm 2mm; margin: 0 1.2mm 1.4mm 0; font-size: 8.6pt; }
+    .muted { color: var(--muted); }
+    h1 { font-size: 24pt; line-height: 1.05; margin: 0; letter-spacing: -.01em; }
+    h1 .last { color: var(--accent); }
+    .headline { font-size: 12pt; font-weight: 600; margin: 2.5mm 0 4mm; color: var(--ink); }
+    .summary { margin: 0 0 6mm; padding-left: 3.5mm; border-left: 1mm solid var(--accent); }
+    main h2 { font-size: 10pt; letter-spacing: .1em; text-transform: uppercase; color: var(--accent); margin: 0 0 3mm; }
+    .exp { position: relative; padding: 0 0 4.2mm 5mm; border-left: .6pt solid var(--rule); break-inside: avoid; }
+    .exp::before { content: ""; position: absolute; left: -1.25mm; top: 1.2mm; width: 2.2mm; height: 2.2mm;
+                   border-radius: 50%; background: var(--accent); }
+    .exp-head { display: flex; justify-content: space-between; gap: 3mm; align-items: baseline; }
+    .exp-title { font-weight: 700; font-size: 10.2pt; }
+    .exp-dates { color: var(--muted); font-size: 8.6pt; white-space: nowrap; }
+    .exp-company { color: var(--accent); font-weight: 600; font-size: 9.2pt; }
+    .exp-context { color: var(--muted); font-size: 8.8pt; margin: .5mm 0 1mm; }
+    .exp ul { margin: 1mm 0 0; padding-left: 4mm; }
+    .exp li { margin: .7mm 0; }
+  </style>
+</head>
+<body>
+<div class="page">
+  <aside>
+    {% if photo %}<img class="photo" src="{{ photo }}" alt="">{% endif %}
+    <h2>{{ L.contact }}</h2>
+    <ul>
+      <li>{{ p.identite.email }}</li>
+      {% if p.identite.telephone %}<li>{{ p.identite.telephone }}</li>{% endif %}
+      {% if p.identite.ville %}<li>{{ p.identite.ville }}{% if age_txt %} · {{ age_txt }}{% endif %}</li>{% elif age_txt %}<li>{{ age_txt }}</li>{% endif %}
+      {% if p.identite.linkedin %}<li>{{ p.identite.linkedin | replace("https://www.", "") | replace("https://", "") }}</li>{% endif %}
+      {% if p.identite.portfolio %}<li>{{ p.identite.portfolio | replace("https://", "") }}</li>{% endif %}
+    </ul>
+
+    <h2>{{ L.skills }}</h2>
+    <div>{% for s in cv.competences_mises_en_avant %}<span class="skill">{{ s }}</span>{% endfor %}</div>
+
+    {% if p.formations %}
+    <h2>{{ L.education }}</h2>
+    {% for f in p.formations %}<p><strong>{{ f.diplome }}</strong><br><span class="muted">{{ f.etablissement }} · {{ f.annee }}</span></p>{% endfor %}
+    {% endif %}
+
+    {% if p.langues or p.certifications or permis %}
+    <h2>{{ L.languages }}</h2>
+    <ul>
+      {% for l in p.langues %}<li>{{ l.langue }}{% if l.niveau %} <span class="muted">· {{ l.niveau }}</span>{% endif %}</li>{% endfor %}
+      {% for c in p.certifications %}<li>{{ c }}</li>{% endfor %}
+      {% if permis %}<li>{{ L.permis }}</li>{% endif %}
+    </ul>
+    {% endif %}
+
+    {% if p.centres_interet %}
+    <h2>{{ L.interests }}</h2>
+    <p>{{ p.centres_interet | join(" · ") }}</p>
+    {% endif %}
+  </aside>
+
+  <main>
+    <h1>{{ p.identite.prenom }} <span class="last">{{ p.identite.nom }}</span></h1>
+    <div class="headline">{{ cv.titre_cv }}</div>
+    <p class="summary">{{ cv.accroche }}</p>
+
+    <h2>{{ L.experience }}</h2>
+    {% for item in experiences %}
+    <section class="exp">
+      <div class="exp-head">
+        <span class="exp-title">{{ item.exp.poste }}</span>
+        <span class="exp-dates">{{ item.exp.debut | mois(lang) }} – {{ item.exp.fin | mois(lang) }}</span>
+      </div>
+      <div class="exp-company">{{ item.exp.entreprise }}{% if item.exp.lieu %}<span class="muted"> · {{ item.exp.lieu }}</span>{% endif %}</div>
+      {% if item.contexte %}<div class="exp-context">{{ item.contexte }}</div>{% endif %}
+      <ul>{% for b in item.bullets %}<li>{{ b }}</li>{% endfor %}</ul>
+    </section>
+    {% endfor %}
+  </main>
+</div>
+</body>
+</html>
