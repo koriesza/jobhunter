@@ -46,7 +46,7 @@
 
   {% if p.langues or p.certifications or permis %}
   <h2>{{ L.languages }}</h2>
-  {% if p.langues %}<p class="line">{% for l in p.langues %}{{ l.langue }}{% if l.niveau %} : {{ l.niveau }}{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+  {% if p.langues %}<p class="line">{% for l in p.langues %}{{ l.langue | langue(lang) }}{% if l.niveau %} : {{ l.niveau }}{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
   {% if p.certifications or permis %}<p class="line">{{ (p.certifications + ([L.permis] if permis else [])) | join(" · ") }}</p>{% endif %}
   {% endif %}
 

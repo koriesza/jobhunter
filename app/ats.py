@@ -87,6 +87,8 @@ EN_FR = {
     "event": "evenementiel", "events": "evenementiel", "social": "sociaux", "media": "reseaux",
     "creative": "creativite", "communication": "communication", "strategy": "strategie",
     "negotiation": "negociation", "pricing": "pricing", "prospecting": "prospection", "lead": "prospect",
+    "english": "anglais", "french": "francais", "german": "allemand", "spanish": "espagnol",
+    "italian": "italien", "portuguese": "portugais", "dutch": "neerlandais", "chinese": "chinois",
 }
 
 
@@ -95,7 +97,8 @@ def _translate(term_norm: str) -> str:
 
 
 def profile_corpus(profile: MasterProfile) -> str:
-    parts = [profile.titre, profile.resume, *profile.all_skills(), *profile.certifications]
+    parts = [profile.titre, profile.resume, *profile.all_skills(), *profile.certifications,
+             *(f"{l.langue} {l.niveau or ''}" for l in profile.langues)]
     for e in profile.experiences:
         parts += [e.poste, e.contexte, *(f"{r.texte} {' '.join(r.tags)}" for r in e.realisations)]
     parts += [f"{f.diplome} {f.etablissement}" for f in profile.formations]

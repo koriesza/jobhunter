@@ -387,13 +387,17 @@ class WriterAgent:
     # ───────────────────────── Rapport ATS ─────────────────────────
 
     def coverage_warnings(self, offer: Offer, cv: TailoredCV) -> list[str]:
+        from app.pdf.render import language_name
+        # Ce que le PDF affiche : contenu rédigé + rubrique langues et certifications (tirée du profil)
+        langues = [f"{language_name(l.langue, self._lang)} {l.langue} {l.niveau or ''}" for l in self.profile.langues]
         text = _norm(" ".join([cv.titre_cv, cv.accroche, *cv.competences_mises_en_avant,
-                               *(b.texte for e in cv.experiences for b in e.bullets)]))
+                               *(b.texte for e in cv.experiences for b in e.bullets),
+                               *langues, *self.profile.certifications]))
         warns = []
         for k in (offer.score.ats_keywords if offer.score else []):
             if k.get("importance") != "critique":
                 continue
-            if _norm(k["terme"]) not in text:
+            if not ats.proven_in_profile(k["terme"], text):
                 why = "non prouvé par ton profil" if not k.get("present_dans_profil") else "prouvé mais pas placé"
                 warns.append(f"Mot-clé critique absent du CV : « {k['terme']} » ({why})")
         return warns

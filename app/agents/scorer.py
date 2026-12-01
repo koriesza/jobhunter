@@ -134,6 +134,8 @@ class ScorerAgent:
             missing_terms = []
             for kw in res.mots_cles_ats:
                 # « r21, r22 » : plusieurs preuves citées -> la première qui existe
+                if kw.preuve_profil and kw.preuve_profil.lower() in ("langues", "langue", "certifications", "certification"):
+                    kw.preuve_profil = "competences"      # langues et certifications : rubrique du profil, comme les compétences
                 if kw.preuve_profil and kw.preuve_profil not in known_ids and kw.preuve_profil != "competences":
                     ids = [x for x in re.split(r"[\s,;/]+", kw.preuve_profil) if x]
                     kw.preuve_profil = next((x for x in ids if x in known_ids or x == "competences"), kw.preuve_profil)

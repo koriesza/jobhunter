@@ -162,7 +162,7 @@ class ATSKeyword(Strict):
     importance: Literal["critique", "important", "secondaire"]
     present_dans_profil: bool
     preuve_profil: Optional[str] = Field(
-        default=None, description="id de réalisation (ex: r3), 'competences', ou null"
+        default=None, description="id de réalisation (ex: r3), 'competences' (compétences, langues, certifications), ou null"
     )
 
 
