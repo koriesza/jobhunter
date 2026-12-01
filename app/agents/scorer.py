@@ -133,14 +133,24 @@ class ScorerAgent:
             errors: list[str] = []
             missing_terms = []
             for kw in res.mots_cles_ats:
+                # « r21, r22 » : plusieurs preuves citées -> la première qui existe
+                if kw.preuve_profil and kw.preuve_profil not in known_ids and kw.preuve_profil != "competences":
+                    ids = [x for x in re.split(r"[\s,;/]+", kw.preuve_profil) if x]
+                    kw.preuve_profil = next((x for x in ids if x in known_ids or x == "competences"), kw.preuve_profil)
                 if kw.present_dans_profil and not kw.preuve_profil:
                     errors.append(f"mots_cles_ats '{kw.terme}' : present_dans_profil=true exige preuve_profil (id de réalisation ou 'competences')")
                 if kw.preuve_profil and kw.preuve_profil != "competences" and kw.preuve_profil not in known_ids:
                     errors.append(f"mots_cles_ats '{kw.terme}' : preuve_profil '{kw.preuve_profil}' n'existe pas. Ids valides : {sorted(known_ids)} ou 'competences'")
                 if _norm(kw.terme) not in offer_text:
                     missing_terms.append(kw.terme)
-            if len(missing_terms) > max(2, len(res.mots_cles_ats) * 0.3):
-                errors.append(f"Ces mots-clés n'apparaissent pas dans l'offre, recopie-les tels qu'écrits : {missing_terms}")
+            if missing_terms:
+                kept = [k for k in res.mots_cles_ats if k.terme not in missing_terms]
+                if len(kept) >= 5:
+                    # Mots-clés absents de l'offre (souvent des compétences du profil) : retirés, la notation reste
+                    log.info("Mots-clés absents de l'offre retirés : %s", missing_terms)
+                    res.mots_cles_ats = kept
+                else:
+                    errors.append(f"Ces mots-clés n'apparaissent pas dans l'offre, recopie-les tels qu'écrits : {missing_terms}")
             return errors
 
         return validate

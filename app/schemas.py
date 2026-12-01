@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import ClassVar, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class Strict(BaseModel):
@@ -139,9 +139,22 @@ class ReponsesFormulaire(Strict):
 
 # ───────────────────────── Agent 2 : Scorer ─────────────────────────
 
+def _cut(text, limit: int):
+    """Texte trop long (certains modèles, comme Mistral, sont bavards) : coupé proprement plutôt que rejeté."""
+    if not isinstance(text, str) or len(text) <= limit:
+        return text
+    cut = text[: limit - 1].rsplit(" ", 1)[0].rstrip(" ,;:")
+    return cut + "…"
+
+
 class DimensionScore(Strict):
     note: int = Field(ge=0, le=10)
     justification: str = Field(max_length=400)
+
+    @field_validator("justification", mode="before")
+    @classmethod
+    def _court(cls, v):
+        return _cut(v, 400)
 
 
 class ATSKeyword(Strict):
@@ -176,6 +189,11 @@ class ScoringResult(Strict):
     red_flags: list[str] = Field(default_factory=list, max_length=8)
     infos_extraites: InfosExtraites
     resume: str = Field(max_length=500, description="2 phrases : pourquoi postuler ou non")
+
+    @field_validator("resume", mode="before")
+    @classmethod
+    def _resume_court(cls, v):
+        return _cut(v, 500)
 
     DIMENSIONS: ClassVar[tuple[str, ...]] = (
         "adequation_poste", "competences_stack", "seniorite",

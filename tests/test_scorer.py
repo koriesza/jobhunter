@@ -45,12 +45,34 @@ def test_trop_d_exigences_critiques_non_prouvees(session, offer):
 
 
 def test_mots_cles_inventes_rejetes(session, offer):
+    """Presque tous absents de l'offre : sortie rejetée, le modèle doit recopier les termes de l'offre."""
     d = copy.deepcopy(good_scoring())
-    for k in d["mots_cles_ats"][:4]:
+    n = len(d["mots_cles_ats"])
+    for k in d["mots_cles_ats"][: n - 4]:
         k["terme"] = k["terme"] + " avancé niveau expert"      # absent du texte de l'offre
     llm = FakeLLM([d, good_scoring()])
     ScorerAgent(llm=llm).score_offer(session, offer)
     assert "n'apparaissent pas dans l'offre" in llm.calls[1]["messages"][-1]["content"]
+
+
+def test_quelques_mots_cles_absents_retires_sans_nouvel_essai(session, offer):
+    d = copy.deepcopy(good_scoring())
+    d["mots_cles_ats"].append({"terme": "Zapier", "importance": "secondaire", "present_dans_profil": True,
+                               "preuve_profil": "competences"})               # compétence du profil, pas de l'offre
+    llm = FakeLLM([d])
+    out = ScorerAgent(llm=llm).score_offer(session, offer)
+    assert len(llm.calls) == 1 and "Zapier" not in [k["terme"] for k in offer.score.ats_keywords]
+
+
+def test_reponse_bavarde_et_preuves_multiples_acceptees(session, offer):
+    d = copy.deepcopy(good_scoring())
+    d["competences_stack"]["justification"] = "Très long. " * 80                # > 400 caractères
+    d["resume"] = "Résumé interminable. " * 40
+    known = next(k for k in d["mots_cles_ats"] if (k.get("preuve_profil") or "").startswith("r"))
+    known["preuve_profil"] = f"r999, {known['preuve_profil']}"
+    llm = FakeLLM([d])
+    ScorerAgent(llm=llm).score_offer(session, offer)
+    assert len(llm.calls) == 1
 
 
 @pytest.mark.parametrize("title,location,desc,expected", [

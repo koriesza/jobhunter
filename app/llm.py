@@ -29,9 +29,17 @@ class LLMError(RuntimeError):
     pass
 
 
+def _text(content) -> str:
+    """Contenu d'un message : texte simple, ou liste de morceaux (réflexion + texte, chez Mistral)."""
+    if isinstance(content, list):
+        return "".join(c.get("text", "") if isinstance(c, dict) and c.get("type", "text") == "text" else
+                       (c if isinstance(c, str) else "") for c in content)
+    return content or ""
+
+
 def extract_json(raw: str) -> str:
     """Récupère l'objet JSON même si le modèle l'a entouré de ```json ou de texte."""
-    raw = raw.strip()
+    raw = _text(raw).strip()
     fence = re.search(r"```(?:json)?\s*(\{.*\})\s*```", raw, re.S)
     if fence:
         return fence.group(1)
@@ -166,7 +174,7 @@ class LLMClient:
             },
         )
         r.raise_for_status()
-        return r.json()["choices"][0]["message"]["content"]
+        return _text(r.json()["choices"][0]["message"]["content"])
 
     def _openai(self, system, messages, schema, temperature) -> str:
         # Pas de `temperature` : les modèles GPT-5 et suivants raisonnent et la refusent (seule valeur admise : 1)
