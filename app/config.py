@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     adzuna_app_id: str = ""           # developer.adzuna.com (payant) : offres françaises agrégées
     adzuna_app_key: str = ""
     france_travail_client_secret: str = ""
+    firecrawl_api_key: str = ""       # firecrawl.dev : lecture des annonces Indeed (option, Réglages → Sources)
 
     @property
     def output_dir(self) -> Path:

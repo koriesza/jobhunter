@@ -179,6 +179,9 @@ ENV_FIELDS: list[tuple[str, str, str, str]] = [
     ("ADZUNA_APP_ID", "Adzuna : identifiant d'application", "text",
      "Payant (essai de 25 appels par mois, puis à partir de 8 £/mois) : compte sur developer.adzuna.com, puis « Dashboard » > « API Access Details ». Active la source dans Réglages > Sources."),
     ("ADZUNA_APP_KEY", "Adzuna : clé d'application", "secret", ""),
+    ("FIRECRAWL_API_KEY", "Firecrawl : clé d'API (annonces Indeed)", "secret",
+     "Compte sur firecrawl.dev, puis « API Keys » ; la clé commence par fc-. Gratuit : 1 000 annonces lues par mois. "
+     "Active ensuite « Indeed : lire l'annonce complète » dans Réglages > Sources."),
 ]
 ENV_KEYS = {k for k, *_ in ENV_FIELDS}
 _ENV_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=")
@@ -450,7 +453,7 @@ def criteres_changes(section: str, form) -> dict[tuple, Any]:
             ("sourcing", "suivre_entreprises_detectees"): checked(f, "suivre_detectees"),
             ("sourcing", "completer_offres_partielles"): checked(f, "completer_partielles"),
             ("sourcing", "max_offres_par_source"): to_int(f.get("max_par_source", 50), "Offres max par source", 1, 1000),
-        } | _agregateurs_changes(f) | _spontanees_changes(f)
+        } | _agregateurs_changes(f) | _spontanees_changes(f) | _firecrawl_changes(f)
     if section == "envoi":
         debut = to_int(f.get("heure_debut", 9), "Heure de début", 0, 23)
         fin = to_int(f.get("heure_fin", 18), "Heure de fin", 1, 24)
@@ -494,6 +497,16 @@ def _envoi_extra_changes(f) -> dict[tuple, Any]:
          AUTO["delai_meme_entreprise_jours"])
     _opt(out, cur, ("relances", "delai_jours"), to_int(f.get("relance_delai", 7), "Délai de relance", 3, 60), 7)
     _opt(out, cur, ("compte_rendu", "heure"), _heure(f.get("recap_heure", "7:50")), "7:50")
+    return out
+
+
+def _firecrawl_changes(f) -> dict[tuple, Any]:
+    """Lecture des annonces Indeed avec Firecrawl (champ présent seulement dans les versions récentes du formulaire)."""
+    if "firecrawl_form" not in f:
+        return {}
+    from app.config import load_criteres
+    out: dict[tuple, Any] = {}
+    _opt(out, load_criteres() or {}, ("alertes_email", "firecrawl"), checked(f, "alertes_firecrawl"), False)
     return out
 
 

@@ -136,7 +136,11 @@ modèles disponibles sur ton compte (ils changent souvent).
 **Alertes** (`app/agents/alerts.py`) : crée des alertes emploi sur LinkedIn, Welcome to the Jungle, Indeed,
 France Travail, HelloWork, APEC. Toutes les 2 heures (7 h - 21 h), JobHunter lit ces emails dans ton Gmail
 (lecture seule), extrait les liens d'offres, ouvre chaque fiche publique une fois et en lit la description
-structurée (schema.org JobPosting). Réglages : section `alertes_email` de `criteres.yaml`.
+structurée (schema.org JobPosting). Les pages Indeed ne sont jamais ouvertes depuis ton PC (blocage de l'adresse IP) :
+l'annonce est cherchée chez l'employeur, puis, en option (`alertes_email.firecrawl`, clé `FIRECRAWL_API_KEY`),
+lue par Firecrawl (firecrawl.dev, 1 000 pages gratuites par mois) pour les offres qui passent les filtres.
+Indeed interdit la lecture automatique de ses pages dans ses conditions d'utilisation : option coupée par défaut.
+Réglages : section `alertes_email` de `criteres.yaml`.
 
 **Pilote automatique** (`app/agents/autopilot.py`), section `envoi_automatique` de `criteres.yaml` :
 - approuve seul les brouillons ≥ `score_min`, sans signal d'alerte, dans la limite de `max_par_jour` ;

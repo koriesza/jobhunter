@@ -14,7 +14,8 @@ os.environ.pop("HOST_DATABASE_URL", None)
 # Jamais tes vraies clés pendant les tests : ni appel à l'IA, ni email, ni Discord/Telegram.
 # Les réglages viennent d'un .env vide propre aux tests (ton .env n'est ni lu ni modifié).
 for _k in ("MISTRAL_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GMAIL_ADDRESS",
-           "GMAIL_APP_PASSWORD", "DISCORD_WEBHOOK_URL", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "LLM_PROVIDER"):
+           "GMAIL_APP_PASSWORD", "DISCORD_WEBHOOK_URL", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "LLM_PROVIDER",
+           "FIRECRAWL_API_KEY"):
     os.environ.pop(_k, None)
 (_TMP / ".env").write_text("", encoding="utf-8")
 import app.config as _config  # noqa: E402

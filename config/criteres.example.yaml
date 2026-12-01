@@ -77,6 +77,10 @@ alertes_email:
   jours: 3                    # emails des 3 derniers jours (ceux déjà lus sont ignorés)
   expediteurs: [linkedin.com, indeed.com, welcometothejungle.com, francetravail.fr, hellowork.com, apec.fr]
   max_offres_par_passage: 40
+  # Indeed : lire l'annonce complète avec Firecrawl (clé FIRECRAWL_API_KEY) quand elle n'est pas chez l'employeur.
+  # 1 crédit par annonce, seulement pour les offres qui passent les filtres. Indeed interdit la lecture
+  # automatique de ses pages dans ses conditions d'utilisation : coupé par défaut.
+  firecrawl: false
 
 # ───────────── Contrôle ATS de chaque CV (app/ats.py) ─────────────
 ats:

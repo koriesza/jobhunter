@@ -113,6 +113,7 @@ def _context(**extra: Any) -> dict:
         "profil_text": json.dumps(p, ensure_ascii=False, indent=2) if p else "",
         "profil_is_example": not R.profil_path().exists(),
         "flash": None, "active": "fonctionnalites",
+        "has_firecrawl": bool(R.read_env().get("FIRECRAWL_API_KEY", "").strip()),
     }
     ctx.update(extra)
     page = ctx.pop("page", None) or PAGE_OF.get(ctx["active"], "reglages")

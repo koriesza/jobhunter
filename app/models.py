@@ -111,6 +111,8 @@ class Offer(Base):
     other_sources: Mapped[Optional[list[Any]]] = mapped_column(JSON, default=list)
     # Dernière recherche de l'annonce complète chez l'employeur (app/agents/enrich.py)
     enrich_tried_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
+    # Dernière lecture de la page Indeed via Firecrawl (app/agents/indeed.py)
+    firecrawl_tried_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
 
     status: Mapped[OfferStatus] = mapped_column(
         Enum(OfferStatus, native_enum=False, length=20), default=OfferStatus.SCRAPED, index=True

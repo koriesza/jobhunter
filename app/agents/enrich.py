@@ -8,6 +8,8 @@ un extrait, et la candidature passerait par Indeed. Ici, pour chaque offre parti
   3. si on la trouve : annonce complète, salaire, lieu, et lien de candidature directe chez
      l'employeur (le pilote automatique peut alors remplir le formulaire) ; une offre déjà notée
      avec l'extrait est renotée.
+  4. sinon, en option (Réglages → Sources), la page Indeed de l'offre est lue avec Firecrawl
+     (app/agents/indeed.py).
 """
 from __future__ import annotations
 
@@ -19,7 +21,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.agents import ats_boards, dedup
+from app.agents import ats_boards, dedup, indeed
 from app.config import load_criteres
 from app.matching import is_unknown_company, location_compatible, location_tokens, title_similarity
 from app.models import Offer, OfferStatus, utcnow
@@ -45,8 +47,18 @@ def best_match(offer: Offer, board: ats_boards.Board) -> Optional[dict]:
     return scored[0][1]
 
 
-def enrich_offer(db: Session, offer: Offer, cache: Optional[ats_boards.Cache] = None) -> str:
-    """'introuvable', 'alias', 'complete' ou 'renoter' (voir dedup.merge)."""
+def enrich_offer(db: Session, offer: Offer, cache: Optional[ats_boards.Cache] = None,
+                 reader=None, employer: bool = True) -> str:
+    """'introuvable', 'alias', 'complete' ou 'renoter' (voir dedup.merge).
+    `reader` (indeed.FirecrawlReader) : lecture de la page Indeed si l'employeur ne publie pas l'annonce."""
+    res = _from_employer(db, offer, cache) if employer else "introuvable"
+    if res == "introuvable" and reader is not None and reader.applies(offer):
+        offer.firecrawl_tried_at = utcnow()
+        res = reader.complete(offer)
+    return res
+
+
+def _from_employer(db: Session, offer: Offer, cache: Optional[ats_boards.Cache] = None) -> str:
     offer.enrich_tried_at = utcnow()
     if is_unknown_company(offer.company):
         return "introuvable"
@@ -72,7 +84,7 @@ def enrich_offer(db: Session, offer: Offer, cache: Optional[ats_boards.Cache] = 
     return dedup.merge(offer, fields)
 
 
-def enrich_partial_offers(db: Session, limit: int = 30) -> list[int]:
+def enrich_partial_offers(db: Session, limit: int = 50) -> list[int]:
     """Complète les offres partielles récentes. Retourne les offres à (re)passer dans le pipeline."""
     cfg = (load_criteres().get("sourcing") or {}).get("completer_offres_partielles", True)
     if cfg is False:
@@ -83,14 +95,25 @@ def enrich_partial_offers(db: Session, limit: int = 30) -> list[int]:
         Offer.scraped_at >= now - timedelta(days=MAX_AGE_DAYS),
         Offer.description.like(f"{dedup.PARTIAL_MARK}%"),
     ).order_by(Offer.id.desc())).all()
+    reader = None
+    if indeed.enabled():
+        reader = indeed.FirecrawlReader()
+
+    def due(at) -> bool:
+        return at is None or _aware(at) < now - timedelta(days=RETRY_DAYS)
+
+    def firecrawl_due(o: Offer) -> bool:
+        return reader is not None and o.source in indeed.SOURCES and due(o.firecrawl_tried_at)
+
     todo = [o for o in candidates
-            if (o.enrich_tried_at is None or _aware(o.enrich_tried_at) < now - timedelta(days=RETRY_DAYS))
+            if (due(o.enrich_tried_at) or firecrawl_due(o))
             and (o.status != OfferStatus.REJECTED or dedup.auto_rejected(o))][:limit]
     cache = ats_boards.Cache()
     out, stats = [], {"complete": 0, "renoter": 0, "introuvable": 0, "alias": 0}
     for o in todo:
         try:
-            res = enrich_offer(db, o, cache)
+            res = enrich_offer(db, o, cache, reader=reader if firecrawl_due(o) else None,
+                               employer=due(o.enrich_tried_at))
         except Exception as e:  # noqa: BLE001  une entreprise en panne ne bloque pas les autres
             log.warning("Complément de l'offre %s impossible : %s", o.id, e)
             continue
@@ -99,8 +122,9 @@ def enrich_partial_offers(db: Session, limit: int = 30) -> list[int]:
             out.append(o.id)
     db.commit()
     if todo:
-        log.info("Offres partielles : %d examinées, %d complétées, %d renotées, %d sans annonce employeur",
-                 len(todo), stats["complete"], stats["renoter"], stats["introuvable"])
+        log.info("Offres partielles : %d examinées, %d complétées, %d renotées, %d sans annonce complète "
+                 "(Firecrawl : %d crédits)", len(todo), stats["complete"], stats["renoter"], stats["introuvable"],
+                 reader.used if reader else 0)
     return out
 
 
