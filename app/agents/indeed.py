@@ -1,10 +1,11 @@
-"""Annonce Indeed complète, lue avec Firecrawl (option, coupée par défaut).
+"""Annonce Indeed (ou Jooble) complète, lue avec Firecrawl (option, coupée par défaut).
 
 Les emails d'alerte Indeed ne donnent que l'intitulé, l'entreprise, la ville et parfois le salaire. JobHunter
 n'ouvre plus les pages Indeed lui-même : Indeed bloque les navigateurs automatisés et peut bannir l'adresse IP
 de ta box. Avec cette option, la page publique de l'offre (celle du lien reçu par email) est lue par Firecrawl
 (firecrawl.dev), un service en ligne, depuis ses propres serveurs.
 
+  - Jooble ne donne qu'un extrait par son API : sa page « desc » de l'offre contient l'annonce entière.
   - Clé FIRECRAWL_API_KEY (Réglages → Connexions) + interrupteur dans Réglages → Sources.
   - 1 crédit par annonce ; formule gratuite : 1 000 crédits par mois.
   - Utilisé seulement si l'annonce n'a pas été trouvée chez l'employeur (app/agents/enrich.py) et si l'offre
@@ -29,7 +30,8 @@ from app.models import Offer
 
 log = logging.getLogger(__name__)
 API = "https://api.firecrawl.dev/v2/scrape"
-SOURCES = {"alerte_indeed"}
+SOURCES = {"alerte_indeed", "jooble"}
+JOOBLE_ID = re.compile(r"(https://[a-z]+\.jooble\.org)/(?:desc|away)/(-?\d+)")
 MIN_DESCRIPTION = 300
 
 
@@ -99,6 +101,39 @@ def parse_indeed_page(html: str, markdown: str = "") -> dict:
             "contract_type": contract or None, "salary_min": smin, "salary_max": smax}
 
 
+def page_url(url: Optional[str]) -> Optional[str]:
+    """Page à lire : celle d'Indeed, ou la page « desc » de Jooble (un lien « away » redirige vers une
+    recherche, mais la même offre a sa page « desc » avec le même numéro)."""
+    u = url or ""
+    if "indeed." in u and "jk=" in u:
+        return u
+    m = JOOBLE_ID.search(u)
+    return f"{m.group(1)}/desc/{m.group(2)}" if m else None
+
+
+def readable(url: Optional[str]) -> bool:
+    return page_url(url) is not None
+
+
+_JOOBLE_NOISE = re.compile(r"^(\[Postuler\]\(.*\)|Ce poste exige une présence locale.*|L'offre d'emploi a été publiée.*|"
+                           r"Signaler cette offre d'emploi|.*€.*Estimé)$")
+
+
+def parse_jooble_page(markdown: str) -> dict:
+    """Page « desc » de Jooble : intitulé (titre de niveau 1) puis l'annonce, jusqu'aux offres similaires."""
+    m = re.search(r"(?m)^# (.+)$", markdown or "")
+    if not m:
+        return {"title": "", "description": ""}
+    body = markdown[m.end():]
+    for end in ("Signaler cette offre d'emploi", "Offres d'emploi similaires"):
+        if (i := body.find(end)) >= 0:
+            body = body[:i]
+    lines = [l.strip() for l in body.splitlines() if l.strip() and not _JOOBLE_NOISE.match(l.strip())]
+    # en tête : salaire estimé, entreprise, ville (liens) ; l'annonce est le premier long paragraphe et la suite
+    start = next((i for i, l in enumerate(lines) if len(l) > 120), len(lines))
+    return {"title": m.group(1).strip(), "description": "\n\n".join(lines[start:]).strip()}
+
+
 class FirecrawlReader:
     """Un lecteur par passage : s'arrête au premier refus du service (clé invalide, crédits épuisés, quota)."""
 
@@ -114,7 +149,7 @@ class FirecrawlReader:
             self._filters = lambda o: None
 
     def applies(self, offer: Offer) -> bool:
-        if self.stopped or not self.key or offer.source not in SOURCES or "indeed." not in (offer.url or ""):
+        if self.stopped or not self.key or offer.source not in SOURCES or not readable(offer.url):
             return False
         return self._filters(offer) is None    # offre écartée d'avance (titre, lieu, contrat…) : pas de crédit
 
@@ -135,14 +170,17 @@ class FirecrawlReader:
     def complete(self, offer: Offer) -> str:
         """Résultat de dedup.merge ('complete', 'renoter', 'alias'), ou 'introuvable'."""
         try:
-            html, md = self.scrape(offer.url)
+            html, md = self.scrape(page_url(offer.url))
         except Exception as e:  # noqa: BLE001  réseau, service indisponible, offre expirée…
             log.info("Firecrawl : offre %s illisible (%s)", offer.id, e.__class__.__name__)
             return "introuvable"
         if is_blocked_page(html[:20000], md):
             log.info("Firecrawl : page anti-robot pour l'offre %s", offer.id)
             return "introuvable"
-        fields = parse_indeed_page(html, md)
+        if JOOBLE_ID.search(offer.url or ""):
+            fields = parse_jooble_page(md)
+        else:
+            fields = parse_indeed_page(html, md)
         if len(fields["description"]) < MIN_DESCRIPTION or dedup.is_partial(fields["description"]):
             return "introuvable"
         fields = {k: v for k, v in fields.items() if v}

@@ -138,7 +138,8 @@ France Travail, HelloWork, APEC. Toutes les 2 heures (7 h - 21 h), JobHunter lit
 (lecture seule), extrait les liens d'offres, ouvre chaque fiche publique une fois et en lit la description
 structurée (schema.org JobPosting). Les pages Indeed ne sont jamais ouvertes depuis ton PC (blocage de l'adresse IP) :
 l'annonce est cherchée chez l'employeur, puis, en option (`alertes_email.firecrawl`, clé `FIRECRAWL_API_KEY`),
-lue par Firecrawl (firecrawl.dev, 1 000 pages gratuites par mois) pour les offres qui passent les filtres.
+lue par Firecrawl (firecrawl.dev, 1 000 pages gratuites par mois) pour les offres qui passent les filtres ;
+même chose pour les extraits Jooble (page « desc » de l'offre).
 Indeed interdit la lecture automatique de ses pages dans ses conditions d'utilisation : option coupée par défaut.
 Réglages : section `alertes_email` de `criteres.yaml`.
 

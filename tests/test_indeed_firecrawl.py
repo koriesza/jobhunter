@@ -148,3 +148,31 @@ def test_interrupteur_du_formulaire():
     assert R._firecrawl_changes({}) == {}
     assert R._firecrawl_changes({"firecrawl_form": "1", "alertes_firecrawl": "on"}) == {("alertes_email", "firecrawl"): True}
     assert R._firecrawl_changes({"firecrawl_form": "1"}) == {}       # coupé et absent du fichier : rien n'est écrit
+
+
+JOOBLE_MD = ("[aller sur la page d'accueil](https://fr.jooble.org/)\n\nCréer un profil\n\n# Growth Manager, Acquisition\n\n"
+             "2 500 € a 3 100 €Estimé\n\nUpway\n\n[Paris](https://fr.jooble.org/emploi/Paris)\n\n"
+             "[Postuler](https://fr.jooble.org/away/42?p=1)\n\nCe poste exige une présence locale. Veuillez consulter les offres.\n\n"
+             + MISSIONS + "\n\nKey Responsibilities : Google Ads, Meta Ads.\n\n[Postuler](https://fr.jooble.org/away/42)\n\n"
+             "L'offre d'emploi a été publiée il y a 3 jours\n\nSignaler cette offre d'emploi\n\nOffres d'emploi similaires\n\n- [Assistant social](x)")
+
+
+def test_page_jooble():
+    f = indeed.parse_jooble_page(JOOBLE_MD)
+    assert f["title"] == "Growth Manager, Acquisition"
+    assert f["description"].startswith("Vos missions") and f["description"].endswith("Meta Ads.")
+    assert "Postuler" not in f["description"] and "Estimé" not in f["description"] and "Assistant social" not in f["description"]
+
+
+def test_lien_jooble_away_lu_par_sa_page_desc():
+    assert indeed.page_url("https://fr.jooble.org/away/-850?p=1&pos=43") == "https://fr.jooble.org/desc/-850"
+    assert indeed.page_url("https://fr.jooble.org/desc/316?ckey=growth") == "https://fr.jooble.org/desc/316"
+    assert indeed.page_url("https://www.welcometothejungle.com/fr/jobs/x") is None
+
+
+def test_offre_jooble_completee(session, fc):
+    fc.responses = [(200, {"data": {"rawHtml": "<html></html>", "markdown": JOOBLE_MD}})]
+    o = _indeed(session, source="jooble", external_id="j42", url="https://fr.jooble.org/away/42?p=1", ats_type="jooble",
+                title="Growth Manager, Acquisition", company="Upway", location="Rennes")
+    assert enrich.enrich_partial_offers(session) == [o.id]
+    assert fc.calls[0]["url"] == "https://fr.jooble.org/desc/42" and "Google Ads" in o.description

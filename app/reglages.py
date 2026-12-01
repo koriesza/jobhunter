@@ -179,9 +179,9 @@ ENV_FIELDS: list[tuple[str, str, str, str]] = [
     ("ADZUNA_APP_ID", "Adzuna : identifiant d'application", "text",
      "Payant (essai de 25 appels par mois, puis à partir de 8 £/mois) : compte sur developer.adzuna.com, puis « Dashboard » > « API Access Details ». Active la source dans Réglages > Sources."),
     ("ADZUNA_APP_KEY", "Adzuna : clé d'application", "secret", ""),
-    ("FIRECRAWL_API_KEY", "Firecrawl : clé d'API (annonces Indeed)", "secret",
+    ("FIRECRAWL_API_KEY", "Firecrawl : clé d'API (annonces Indeed et Jooble)", "secret",
      "Compte sur firecrawl.dev, puis « API Keys » ; la clé commence par fc-. Gratuit : 1 000 annonces lues par mois. "
-     "Active ensuite « Indeed : lire l'annonce complète » dans Réglages > Sources."),
+     "Active ensuite « Indeed et Jooble : lire l'annonce complète » dans Réglages > Sources."),
 ]
 ENV_KEYS = {k for k, *_ in ENV_FIELDS}
 _ENV_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=")
