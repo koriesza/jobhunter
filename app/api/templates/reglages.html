@@ -229,6 +229,9 @@
           {{ ui.switch('adzuna_actif', 'Adzuna : offres françaises de nombreux sites', adz.get('actif', false), 'Clé payante : essai limité à 25 appels par mois, puis à partir de 8 £/mois, à coller dans l’onglet Connexions. Adzuna ne donne qu’un extrait : l’annonce complète est cherchée chez l’employeur.') }}
           {{ ui.switch('himalayas_actif', 'Himalayas : télétravail ouvert depuis la France', him.get('actif', false), 'Sans clé. Mots-clés en anglais.') }}
           {{ ui.switch('jobicy_actif', 'Jobicy : télétravail ouvert depuis la France', jcy.get('actif', false), 'Sans clé. Mots-clés en anglais.') }}
+          {% set anw = src.get('arbeitnow') or {} %}<input type="hidden" name="arbeitnow_form" value="1">
+          {{ ui.switch('arbeitnow_actif', 'Arbeitnow : France et télétravail en Europe', anw.get('actif', false), 'Sans clé. Pas de mots-clés : tri sur tes intitulés cibles. Annonces en anglais ou en français seulement, sans allemand exigé, et télétravail ouvert depuis la France.') }}
+          {{ ui.switch('arbeitnow_etranger', 'Arbeitnow : garder le télétravail pour des entreprises à l’étranger', anw.get('teletravail_etranger', true)) }}
         </div>
         <div class="grid-3">
           {{ list_field('jooble_mots', 'Mots-clés Jooble', joo.get('mots_cles'), 'ex. marketing digital, growth', 4) }}

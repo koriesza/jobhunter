@@ -498,7 +498,7 @@ def _envoi_extra_changes(f) -> dict[tuple, Any]:
 
 
 def _agregateurs_changes(f) -> dict[tuple, Any]:
-    """Adzuna, Himalayas, Jobicy (champs présents seulement dans les versions récentes du formulaire)."""
+    """Jooble, Adzuna, Himalayas, Jobicy, Arbeitnow (champs présents seulement dans les versions récentes du formulaire)."""
     if "himalayas_mots" not in f:
         return {}
     names = ("jooble", "adzuna", "himalayas", "jobicy") if "jooble_mots" in f else ("adzuna", "himalayas", "jobicy")
@@ -508,6 +508,9 @@ def _agregateurs_changes(f) -> dict[tuple, Any]:
     for name in names:
         _opt(out, cur, ("sourcing", name, "actif"), checked(f, f"{name}_actif"), False)
         _opt(out, cur, ("sourcing", name, "mots_cles"), lines(f.get(f"{name}_mots")), [])
+    if "arbeitnow_form" in f:          # Arbeitnow : pas de mots-clés (l'API ne cherche pas), tri sur les intitulés
+        _opt(out, cur, ("sourcing", "arbeitnow", "actif"), checked(f, "arbeitnow_actif"), False)
+        _opt(out, cur, ("sourcing", "arbeitnow", "teletravail_etranger"), checked(f, "arbeitnow_etranger"), True)
     return out
 
 

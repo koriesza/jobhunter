@@ -190,9 +190,10 @@ l'IA imite le style sans jamais la recopier.
 * **Intégrées** : alertes email (LinkedIn, Indeed, WTTJ, HelloWork, APEC…), pages carrières hébergées sur
   **Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Recruitee et Teamtailor** (API JSON / RSS publiques),
   agrégateurs **Jooble** (clé gratuite sur demande, 100 requêtes/jour ; offres françaises, extraits complétés chez l'employeur), **Adzuna** (clé payante, essai de 25 appels/mois ; offres françaises ; extraits complétés chez l'employeur), **Himalayas** et
-  **Jobicy** (télétravail ouvert depuis la France, sans clé), import manuel depuis le dashboard.
+  **Jobicy** (télétravail ouvert depuis la France, sans clé), **Arbeitnow** (sans clé ; postes en France et
+  télétravail en Europe ouvert depuis la France, annonces en anglais ou en français sans allemand exigé), import manuel depuis le dashboard.
   L'API France Travail n'est plus en libre-service (source désactivée). Réglages : `sourcing.adzuna`,
-  `sourcing.himalayas`, `sourcing.jobicy` (actif, mots_cles) ; clés dans `.env` (`JOOBLE_API_KEY`, `ADZUNA_APP_ID`, `ADZUNA_APP_KEY`).
+  `sourcing.himalayas`, `sourcing.jobicy` (actif, mots_cles), `sourcing.arbeitnow` (actif, teletravail_etranger, jours) ; clés dans `.env` (`JOOBLE_API_KEY`, `ADZUNA_APP_ID`, `ADZUNA_APP_KEY`).
 
 ### Pages carrières des entreprises (`app/agents/ats_boards.py`)
 

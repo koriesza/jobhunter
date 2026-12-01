@@ -196,3 +196,13 @@ sourcing:
     actif: true
     mots_cles: ["growth", "marketing automation", "automation", "partnerships"]
     zones: [france]
+  # Arbeitnow : API publique sans clé, base surtout allemande. Pas de recherche par mot-clé : JobHunter lit les
+  # offres des derniers jours et ne garde que les postes en France et les postes en télétravail à l'étranger
+  # ouverts depuis la France (UE / Europe, sans obligation de résider ailleurs), en anglais ou en français,
+  # sans allemand (ni autre langue) exigé. Tri par intitulé : postes_cibles + titres_proches.
+  arbeitnow:
+    actif: true
+    teletravail_etranger: true   # garder le télétravail pour des entreprises hors de France
+    jours: 3                     # offres publiées depuis moins de 3 jours (environ 500 offres par jour)
+    pages_max: 15                # 300 offres par page
+    entreprises_exclues: [Jobgether]   # republie les annonces d'autres entreprises

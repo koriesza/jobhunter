@@ -7,7 +7,8 @@ Sources intégrées (toutes officielles ou publiques, sans contournement anti-bo
     détection automatique de l'ATS à partir du nom de l'entreprise (`entreprises_cibles`)
   - Agrégateurs à API publique : Jooble (clé gratuite sur demande, 100 requêtes par jour, offres françaises,
     extraits complétés chez l'employeur), Adzuna (clé payante, offres françaises, extraits complétés chez
-    l'employeur), Himalayas et Jobicy (télétravail, sans clé)
+    l'employeur), Himalayas et Jobicy (télétravail, sans clé), Arbeitnow (sans clé : France + télétravail
+    accessible depuis la France, annonces en anglais ou en français)
   - Import manuel depuis le dashboard (URL + texte collé) pour LinkedIn, WTTJ, Indeed…
   - `fetch_page_text` : rendu Playwright d'une page carrière précise, à rythme humain
 
@@ -352,6 +353,190 @@ def from_jobicy(c: dict) -> Iterable[dict]:
             polite_pause(0.8, 1.6)
 
 
+# ───────────────────────── Arbeitnow ─────────────────────────
+# Base très germanique (un tiers des annonces en allemand) : on ne garde que les postes en France (sur site,
+# hybride ou télétravail) et les postes en télétravail à l'étranger ACCESSIBLES depuis la France : pays de l'UE,
+# de l'EEE ou Suisse, aucune obligation de résider ailleurs, et annonce en anglais ou en français sans langue
+# exigée autre que l'anglais / le français (l'allemand « apprécié » passe, l'allemand exigé non).
+
+ARBEITNOW_URL = "https://www.arbeitnow.com/api/job-board-api"
+
+# Mots-outils propres à chaque langue (aucun mot commun à deux listes)
+_STOP = {
+    "en": {"the", "and", "you", "with", "our", "are", "will", "your", "for", "this", "that", "have", "from", "who"},
+    "fr": {"le", "les", "et", "vous", "nous", "des", "pour", "avec", "une", "du", "est", "dans", "sur", "votre"},
+    "de": {"und", "der", "die", "das", "wir", "sie", "mit", "für", "ist", "nicht", "auf", "ein", "eine", "bei",
+           "oder", "auch", "sind", "werden", "deine", "dein", "ihre", "unser", "unsere", "zu", "von", "dich", "uns"},
+    "nl": {"het", "een", "wij", "voor", "zijn", "jouw", "bij", "naar", "ook", "jij", "je", "onze", "wordt", "werken"},
+}
+
+# Langues qu'on ne parle pas : exigées dans l'annonce => poste hors profil
+_LANGUES = r"german|deutsch|dutch|nederlands|italian|spanish|polish|swedish|danish|norwegian|finnish|czech|portuguese"
+_EXIGE = re.compile(r"\b(fluent|fluency|native|mother tongue|proficien\w*|excellent|strong|business|professional|"
+                    r"very good|good|working|full|required|mandatory|must|essential|c1|c2|b2|verhandlungssicher|"
+                    r"fließend|fliessend|sehr gute?)\b")
+_OPTION = re.compile(r"\b(plus|nice[- ]to[- ]have|bonus|advantage\w*|asset|helpful|beneficial|preferred|ideally|"
+                     r"optional|not required|not a must|is welcome|a benefit|would be great|wünschenswert|von vorteil)\b")
+_LANGUE_TITRE = re.compile(rf"\b({_LANGUES})\b|\bdach\b|\bbenelux\b|\(m/w/d\)|\bwerkstudent", re.I)
+
+# Télétravail : pays d'où l'on peut travailler depuis la France
+_PAYS_UE = ("france|germany|deutschland|austria|österreich|belgium|netherlands|nederland|luxembourg|ireland|spain|"
+            "portugal|italy|switzerland|schweiz|suisse|poland|czech|denmark|sweden|norway|finland|estonia|latvia|"
+            "lithuania|greece|cyprus|malta|slovakia|slovenia|croatia|hungary|romania|bulgaria|iceland")
+_EUROPE = rf"europe|european union|\beu\b|\beea\b|emea|cet|cest|{_PAYS_UE}"
+_HORS_UE = re.compile(r"\b(uk|u\.k\.|united kingdom|england|scotland|wales|london|manchester|usa|u\.s\.|us|"
+                      r"united states|america|americas|north america|latam|canada|toronto|new york|san francisco|"
+                      r"birmingham|bristol|edinburgh|glasgow|leeds|cambridge|oxford|chelmsford|reading|belfast|"
+                      r"boston|seattle|austin|chicago|los angeles|"
+                      r"india|australia|singapore|apac|brazil|mexico|israel|uae|dubai|japan|south africa|"
+                      r"pst|est|cst)\b", re.I)
+# « must be based in Germany », « remote within Germany », « right to work in the UK », « deutschlandweit »…
+_RESIDENCE = re.compile(r"\b(?:must|need to|needs to|required to|have to|should|only|exclusively|currently)\b[^.\n]{0,30}?"
+                        r"\b(?:be |reside |live |located |based )?(?:based|located|living|residing|resident|reside|live)"
+                        r"\s+(?:in|within)\s+(?:the\s+)?([a-zäöü .-]{2,30})", re.I)
+_REMOTE_PAYS = re.compile(r"\bremote\s*(?:\(|-|–|within|in|from)\s*(?:the\s+)?([a-zäöü .]{2,25})", re.I)
+_DROIT_TRAVAIL = re.compile(r"\b(?:right|authori[sz]ation|authori[sz]ed|eligible|permit)\b[^.\n]{0,25}\bwork\b[^.\n]{0,15}"
+                            r"\bin\s+(?:the\s+)?([a-z .]{2,20})", re.I)
+# Télétravail ouvert à toute l'Europe (ou au monde) : mention explicite dans l'intitulé, le lieu ou le texte
+_LARGE = r"europe|european|\beu\b|\beea\b|emea|\bcet\b|\bcest\b|worldwide|anywhere|global|international"
+_OUVERT = re.compile(rf"\b(?:remote|anywhere|work from|distributed|home ?office|location)\b[^.\n]{{0,60}}(?:{_LARGE}|\bfrance\b)|"
+                     rf"(?:{_LARGE}|\bfrance\b)[^.\n]{{0,25}}\b(?:remote|based|timezones?|time zones?)\b", re.I)
+_HABILITATION = re.compile(r"\b(?:sc|dv|nv1|nv2|security|government) ?(?:clear(?:ed|ance)|vetted|vetting)\b|"
+                           r"\b(?:us|u\.s\.|uk) citizen", re.I)
+_FRANCE = re.compile(r"\b(france|paris|rennes|vannes|nantes|lyon|lille|bordeaux|toulouse|marseille|"
+                     r"[iî]le-de-france|bretagne|brittany)\b", re.I)
+_REMOTE_LIEU = re.compile(r"\b(remote|home ?office|télétravail|teletravail|anywhere|worldwide|distributed)\b", re.I)
+
+
+def langue_annonce(texte: str) -> str:
+    """'en', 'fr', 'de' ou 'nl' : la langue dont les mots-outils sont les plus fréquents."""
+    mots = re.findall(r"[a-zäöüßàâçéèêëîïôûùœ]+", texte.lower())
+    scores = {lg: sum(m in s for m in mots) for lg, s in _STOP.items()}
+    return max(scores, key=scores.get) if any(scores.values()) else "en"
+
+
+def langue_exigee(titre: str, texte: str) -> Optional[str]:
+    """Langue étrangère (hors anglais / français) exigée par l'annonce, sinon None."""
+    m = _LANGUE_TITRE.search(titre)
+    if m:
+        return m.group(0)
+    for phrase in re.split(r"(?<=[.!?;•\n])\s*|\s[-–•]\s", texte.lower()):
+        for lg in re.finditer(rf"\b({_LANGUES})\b", phrase):
+            if _EXIGE.search(phrase) and not _OPTION.search(phrase):
+                return lg.group(1)
+    return None
+
+
+def _zone_ok(zone: str) -> bool:
+    z = zone.strip().lower()
+    return bool(re.search(_EUROPE, z)) or bool(_FRANCE.search(z)) or z in {"remote", "anywhere", "worldwide"}
+
+
+def restriction_hors_france(titre: str, lieu: str, texte: str) -> Optional[str]:
+    """Obligation incompatible avec un candidat qui vit et travaille en France, sinon None."""
+    if _HORS_UE.search(lieu) and not re.search(_EUROPE, lieu.lower()):
+        return f"poste rattaché hors UE ({lieu})"
+    if _HORS_UE.search(titre) and not re.search(_EUROPE, titre.lower()):
+        return f"poste rattaché hors UE ({titre[:60]})"
+    if _HABILITATION.search(f"{titre} {texte}"):
+        return f"habilitation ou nationalité exigée ({_HABILITATION.search(f'{titre} {texte}').group(0)})"
+    for rx, quoi in ((_RESIDENCE, "résidence exigée"), (_REMOTE_PAYS, "télétravail limité"), (_DROIT_TRAVAIL, "permis de travail")):
+        for m in rx.finditer(texte):
+            zone = m.group(1)
+            if quoi == "permis de travail" and (re.search(_EUROPE, zone.lower()) or zone.lower().startswith("country")):
+                continue                    # droit de travailler dans l'UE (ou « dans le pays d'embauche ») : OK
+            if quoi != "permis de travail" and _zone_ok(zone):
+                continue
+            if quoi == "permis de travail" or _HORS_UE.search(zone) or re.search(_PAYS_UE, zone.lower()):
+                return f"{quoi} : {m.group(0).strip()[:80]}"
+    if re.search(r"deutschlandweit|bundesweit|remote within germany|wohnsitz in deutschland", texte, re.I):
+        return "télétravail limité à l'Allemagne"
+    return None
+
+
+def arbeitnow_eligible(j: dict, c: dict, cfg: dict) -> tuple[Optional[dict], str]:
+    """Champs de l'offre si elle correspond au profil, sinon (None, raison du rejet)."""
+    titre = html_to_text(j.get("title") or "")
+    entreprise = (j.get("company_name") or "").strip()
+    lieu = (j.get("location") or "").strip()
+    texte = html_to_text(j.get("description") or "")
+    if not _keep(titre, c):
+        return None, "intitulé hors cible"
+    exclues = {e.lower() for e in cfg.get("entreprises_exclues", ["Jobgether"])}
+    if entreprise.lower() in exclues:
+        return None, f"entreprise exclue ({entreprise})"
+    lg = langue_annonce(f"{titre} {texte}")
+    if lg not in ("en", "fr"):
+        return None, f"annonce rédigée en {'allemand' if lg == 'de' else 'néerlandais'}"
+    exigee = langue_exigee(titre, texte)
+    if exigee:
+        return None, f"langue exigée : {exigee}"
+
+    # Lieu sans « France » mais annonce en français (« Grimaud », « Cournon-d'Auvergne ») : en France. Le Scorer
+    # écartera ensuite, sans appel à l'IA, les villes hors de tes zones.
+    loc = c.get("localisation") or {}
+    villes = [str(v) for v in (loc.get("villes") or []) + (loc.get("zones_acceptees") or [])
+              if len(str(v)) > 2 and not _REMOTE_LIEU.search(str(v))]       # les villes de l'utilisateur (Strasbourg…)
+    chez_toi = any(re.search(rf"(?<![\w-]){re.escape(v)}(?![\w-])", lieu, re.I) for v in villes)
+    en_france = (bool(_FRANCE.search(lieu)) or chez_toi
+                 or (lg == "fr" and not re.search(_PAYS_UE, lieu.lower())))
+    distanciel = bool(j.get("remote")) or bool(_REMOTE_LIEU.search(f"{lieu} {titre} {' '.join(j.get('tags') or [])}"))
+    if en_france and not distanciel:
+        location, remote = lieu, None
+    elif distanciel and not en_france and not cfg.get("teletravail_etranger", True):
+        return None, f"télétravail à l'étranger coupé dans les réglages ({lieu})"
+    elif distanciel:
+        restriction = restriction_hors_france(titre, lieu, texte)
+        if restriction:
+            return None, restriction
+        # Hors de France, « remote » seul veut souvent dire « depuis le pays de l'entreprise » (Remote-Germany,
+        # Berlin + remote) : on exige une ouverture explicite à l'Europe, à la France ou au monde.
+        if not en_france and not (re.search(_LARGE, f"{titre} {lieu}".lower()) or _OUVERT.search(texte)):
+            return None, f"télétravail sans ouverture à la France ({lieu or 'lieu non précisé'})"
+        location = ("Télétravail (France)" if en_france else
+                    f"Télétravail depuis la France (entreprise : {lieu})" if lieu and not _REMOTE_LIEU.fullmatch(lieu)
+                    else "Télétravail (Europe)")
+        remote = "full_remote"
+    else:
+        return None, f"sur site hors de France ({lieu or 'lieu non précisé'})"
+
+    types = [t for t in (j.get("job_types") or []) if t]
+    return dict(
+        source="arbeitnow", external_id=str(j.get("slug") or j.get("url")),
+        url=j.get("url") or "",            # lien Arbeitnow conservé (demande de l'auteur de l'API)
+        apply_url=None, ats_type=None, title=titre[:300],
+        company=(entreprise or "Entreprise non précisée")[:200], location=location[:200], remote_policy=remote,
+        contract_type=", ".join(types)[:100] or None,
+        description=texte,
+    ), ""
+
+
+def from_arbeitnow(c: dict) -> Iterable[dict]:
+    """Arbeitnow : API publique sans clé (300 offres par page, triées de la plus récente à la plus ancienne,
+    sans recherche par mot-clé). On parcourt les pages des derniers jours et on filtre ici : intitulé, langue,
+    lieu et éligibilité depuis la France (voir arbeitnow_eligible)."""
+    cfg = _cfg(c, "arbeitnow")
+    limite = time.time() - 86400 * int(cfg.get("jours", 3))
+    rejets: dict[str, int] = {}
+    gardees = 0
+    for page in range(1, int(cfg.get("pages_max", 15)) + 1):
+        data = _get_json(ARBEITNOW_URL, {"page": page})
+        jobs = data.get("data") or []
+        for j in jobs:
+            fields, raison = arbeitnow_eligible(j, c, cfg)
+            if fields:
+                gardees += 1
+                yield fields
+            else:
+                cle = raison.split(" (")[0].split(" :")[0]
+                rejets[cle] = rejets.get(cle, 0) + 1
+        if not jobs or not (data.get("links") or {}).get("next") or min(int(j.get("created_at") or 0) for j in jobs) < limite:
+            break
+        polite_pause(1.0, 2.0)
+    log.info("Arbeitnow : %d offres gardées ; écartées : %s", gardees,
+             ", ".join(f"{k} {v}" for k, v in sorted(rejets.items(), key=lambda x: -x[1])) or "aucune")
+
+
 def fetch_page_text(url: str) -> str:
     """Texte d'une page carrière précise (pages rendues en JavaScript). Navigateur normal, sans maquillage."""
     from playwright.sync_api import sync_playwright
@@ -376,6 +561,7 @@ def _batch_label(batch) -> str:
         loc = frame.f_locals
         return f"Pages carrières · {loc.get('company') or loc.get('slug') or ''}".strip(" ·")
     return {"from_jooble": "Jooble", "from_adzuna": "Adzuna", "from_himalayas": "Himalayas", "from_jobicy": "Jobicy",
+            "from_arbeitnow": "Arbeitnow",
             "search": "France Travail"}.get(name, "Sources")
 
 
@@ -391,7 +577,8 @@ def run_sourcing(db: Session) -> list[int]:
         log.warning("Détection des pages carrières interrompue : %s", e)
     if src.get("france_travail", {}).get("actif"):
         batches.append(FranceTravail().search(c))
-    for name, fn in (("jooble", from_jooble), ("adzuna", from_adzuna), ("himalayas", from_himalayas), ("jobicy", from_jobicy)):
+    for name, fn in (("jooble", from_jooble), ("adzuna", from_adzuna), ("himalayas", from_himalayas), ("jobicy", from_jobicy),
+                     ("arbeitnow", from_arbeitnow)):
         if (src.get(name) or {}).get("actif"):
             batches.append(fn(c))
 
