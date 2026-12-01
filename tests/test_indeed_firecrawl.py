@@ -27,7 +27,7 @@ def page(desc_html: str = DESC_HTML) -> str:
 class Fake:
     """Firecrawl simulé : réponses données dans l'ordre, requêtes notées."""
     def __init__(self, *responses):
-        self.responses, self.calls = list(responses), []
+        self.responses, self.calls, self.pauses = list(responses), [], []
 
     def client(self):
         def handler(request):
@@ -47,7 +47,7 @@ def fc(monkeypatch):
     monkeypatch.setattr(ats_boards, "Cache", lambda *a, **k: None)
     monkeypatch.setattr(indeed, "enabled", lambda c=None: True)
     real = indeed.FirecrawlReader
-    monkeypatch.setattr(indeed, "FirecrawlReader", lambda: real(api_key="fc-test", client=fake.client()))
+    monkeypatch.setattr(indeed, "FirecrawlReader", lambda: real(api_key="fc-test", client=fake.client(), sleep=fake.pauses.append))
     return fake
 
 
@@ -176,3 +176,12 @@ def test_offre_jooble_completee(session, fc):
                 title="Growth Manager, Acquisition", company="Upway", location="Rennes")
     assert enrich.enrich_partial_offers(session) == [o.id]
     assert fc.calls[0]["url"] == "https://fr.jooble.org/desc/42" and "Google Ads" in o.description
+
+
+def test_limite_par_minute_pause_puis_reprise(session, fc):
+    fc.responses = [(429, {"error": "Rate limit exceeded"}), OK]
+    a = _indeed(session)
+    b = _indeed(session, external_id="jk5", url="https://fr.indeed.com/viewjob?jk=5", company="Breizh Auto")
+    assert sorted(enrich.enrich_partial_offers(session)) == sorted([a.id, b.id])
+    assert len(fc.calls) == 3 and 60 in fc.pauses              # pause, nouvel essai, puis l'offre suivante
+    assert all(p <= indeed.MIN_INTERVAL_S for p in fc.pauses if p != 60)

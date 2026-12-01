@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from typing import Optional
 
 import httpx
@@ -33,6 +34,7 @@ API = "https://api.firecrawl.dev/v2/scrape"
 SOURCES = {"alerte_indeed", "jooble"}
 JOOBLE_ID = re.compile(r"(https://[a-z]+\.jooble\.org)/(?:desc|away)/(-?\d+)")
 MIN_DESCRIPTION = 300
+MIN_INTERVAL_S = 6.5      # formule gratuite : 10 lectures par minute au plus
 
 
 def enabled(c: Optional[dict] = None) -> bool:
@@ -137,9 +139,11 @@ def parse_jooble_page(markdown: str) -> dict:
 class FirecrawlReader:
     """Un lecteur par passage : s'arrête au premier refus du service (clé invalide, crédits épuisés, quota)."""
 
-    def __init__(self, api_key: Optional[str] = None, client: Optional[httpx.Client] = None, timeout: float = 90):
+    def __init__(self, api_key: Optional[str] = None, client: Optional[httpx.Client] = None, timeout: float = 90,
+                 sleep=time.sleep, interval: float = MIN_INTERVAL_S):
         self.key = (api_key if api_key is not None else get_settings().firecrawl_api_key).strip()
         self.client = client or httpx.Client(timeout=timeout)
+        self.sleep, self.interval, self._last = sleep, interval, None
         self.stopped: Optional[str] = None
         self.used = 0
         try:
@@ -154,10 +158,23 @@ class FirecrawlReader:
         return self._filters(offer) is None    # offre écartée d'avance (titre, lieu, contrat…) : pas de crédit
 
     def scrape(self, url: str) -> tuple[str, str]:
-        """(html brut, texte en markdown) de la page, ou exception."""
-        r = self.client.post(API, headers={"Authorization": f"Bearer {self.key}"},
-                             json={"url": url, "formats": ["markdown", "rawHtml"], "onlyMainContent": True,
-                                   "timeout": 60000})
+        """(html brut, texte en markdown) de la page, ou exception. Rythme limité (10 lectures par minute en
+        formule gratuite) ; « trop de requêtes » : une pause, puis un seul nouvel essai."""
+        for attempt in (1, 2):
+            if self._last is not None:
+                self.sleep(max(0.0, self.interval - (time.monotonic() - self._last)))
+            r = self.client.post(API, headers={"Authorization": f"Bearer {self.key}"},
+                                 json={"url": url, "formats": ["markdown", "rawHtml"], "onlyMainContent": True,
+                                       "timeout": 60000})
+            self._last = time.monotonic()
+            if r.status_code != 429 or attempt == 2:
+                break
+            try:
+                wait = float(r.headers.get("retry-after") or 60)
+            except ValueError:
+                wait = 60.0
+            log.info("Firecrawl : limite par minute atteinte, pause de %.0f s", min(wait, 90))
+            self.sleep(min(wait, 90))
         if r.status_code in (401, 402, 403, 429):
             self.stopped = {401: "clé Firecrawl refusée", 402: "crédits Firecrawl épuisés",
                             403: "accès Firecrawl refusé", 429: "trop de requêtes Firecrawl"}[r.status_code]
