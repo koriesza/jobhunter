@@ -72,9 +72,10 @@ FEATURES: list[Feature] = [
             "Offres VIE (Volontariat International en Entreprise)",
             "Chaque matin, lit les offres VIE du site officiel de Business France (Mon Volontariat International) "
             "proches de tes postes, dans les pays que tu acceptes (Réglages → Sources). Elles portent l'étiquette VIE "
-            "et échappent au filtre de zone. Le site n'a pas d'API publique : JobHunter lit celle de sa page de "
-            "recherche, qui peut changer sans prévenir.",
-            off_effect="aucune offre VIE n'est lue."),
+            "et échappent au filtre de zone. Après ta candidature, suit l'offre (nombre de candidats, offre pourvue "
+            "ou expirée) et ferme la candidature quand l'offre est terminée. Le site n'a pas d'API publique : "
+            "JobHunter lit celle de sa page de recherche, qui peut changer sans prévenir.",
+            off_effect="aucune offre VIE n'est lue ni suivie."),
     Feature("recap", ("compte_rendu", "actif"), True,
             "Compte rendu du matin",
             "Chaque matin : réponses reçues, envois, ce qui t'attend, problèmes et échéances. Part même quand rien "

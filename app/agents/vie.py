@@ -10,12 +10,20 @@ API n'est ni publique ni documentée et peut changer sans prévenir ; la source 
 
 Filtres : VIE seulement (pas les VIA de l'administration), pays acceptés (sourcing.vie.pays ; vide = tous),
 intitulés proches de tes postes cibles. Les VIE échappent au filtre de zone (à l'étranger par nature).
+
+Suivi après candidature (suivre_candidatures, chaque matin) : le site ne publie aucun refus ni entretien, même dans
+ton onglet « Mes candidatures » ; il n'y affiche que « offre pourvue » ou « offre expirée ». JobHunter lit la même
+chose sans compte, sur la fiche publique de l'offre : nombre de candidats, fin de diffusion, motif de désactivation.
+Une offre pourvue, ou retirée avant la fin de sa diffusion, ferme la candidature (« Refus employeur ») ; une
+offre dont la diffusion est finie depuis 30 jours sans nouvelles aussi. Une candidature en entretien n'est jamais
+fermée : tu es seulement prévenu.
 """
 from __future__ import annotations
 
 import logging
 import re
 import unicodedata
+from datetime import datetime, timedelta, timezone
 from typing import Callable, Iterable, Optional
 
 import httpx
@@ -118,9 +126,122 @@ def vers_offre(o: dict) -> dict:
         ats_type=None, title=(o.get("missionTitle") or "").strip()[:300],
         company=(o.get("organizationName") or "Entreprise non précisée").strip()[:200],
         location=", ".join(x for x in (ville, pays) if x)[:200] or None, contract_type="VIE",
-        remote_policy="hybride" if teletravail else None,
+        remote_policy="hybride" if teletravail else None, deadline=fin_diffusion(o),
         description="\n".join(m for m in morceaux if m is not None).strip(),
     )
+
+
+def fin_diffusion(o: dict) -> Optional[datetime]:
+    """Dernier jour de diffusion, à 23 h 59 (heure de Paris) : endBroadcastDate quand elle est renseignée (la
+    recherche la donne, la fiche détaillée renvoie « 0001-01-01 »), sinon début + durée, comme le calcule le site."""
+    from app.suivi import parse_deadline
+    fin = str(o.get("endBroadcastDate") or "")
+    if fin[:4].isdigit() and int(fin[:4]) > 1900:
+        return parse_deadline(fin)
+    try:
+        debut = datetime.fromisoformat(str(o.get("startBroadcastDate"))[:10])
+        duree = float(o.get("durationBroadcast"))
+    except (TypeError, ValueError):
+        return None
+    if debut.year <= 1900 or duree <= 0:
+        return None
+    return parse_deadline((debut + timedelta(days=duree)).date().isoformat())
+
+
+# ───────────────────────── Suivi des candidatures envoyées ─────────────────────────
+
+ABSENCE_CONFIRMEE = timedelta(hours=20)    # une offre absente deux matins de suite est vraiment retirée
+DELAI_APRES_DIFFUSION = timedelta(days=30)  # l'entreprise choisit souvent après la fin de la diffusion
+
+
+class OffreAbsente(Exception):
+    pass
+
+
+def _http_get(url: str, key: str) -> dict:
+    """Fiche publique d'une offre. Une offre retirée n'est plus servie : l'API répond 500 (constaté le 02/12/2026),
+    parfois 404 ou une réponse vide."""
+    r = httpx.get(url, timeout=30, headers={"User-Agent": UA, "Accept": "application/json", "X-API-KEY": key,
+                                            "Origin": SITE, "Referer": PAGE_RECHERCHE})
+    if r.status_code in (204, 404, 410, 500) or (r.status_code == 200 and not r.content.strip()):
+        raise OffreAbsente(str(r.status_code))
+    r.raise_for_status()
+    return r.json()
+
+
+def _entier(v) -> Optional[int]:
+    try:
+        return int(float(str(v).replace(",", ".")))
+    except (TypeError, ValueError):
+        return None
+
+
+def suivre_candidatures(db, page: Callable[[str], str] = _http_page,
+                        post: Callable[[str, dict, str], dict] = _http_post,
+                        get: Callable[[str, str], dict] = _http_get,
+                        notify=None, now: Optional[datetime] = None) -> dict:
+    """Un passage : relit la fiche publique de chaque offre VIE où tu as postulé (envoyée ou en entretien)."""
+    from sqlalchemy import select
+
+    from app.models import Offer, OfferStatus
+    from app.notify import notify as default_notify, offer_link
+    from app.suivi import _aware
+    notify = notify or default_notify
+    now = now or datetime.now(timezone.utc)
+    rep = {"verifiees": 0, "fermees": 0, "signalees": 0}
+    offres = db.scalars(select(Offer).where(
+        Offer.source == SOURCE, Offer.status.in_([OfferStatus.APPLIED, OfferStatus.INTERVIEW]))).all()
+    if not offres:
+        return rep
+    base, cle = config_du_site(page(PAGE_RECHERCHE))
+    # L'API répond-elle ? Sinon une panne passerait pour des offres retirées.
+    post(f"{base}/search", {"skip": 0, "limit": 1, "query": "", "sort": 0}, cle)
+    for o in offres:
+        s = dict(o.suivi_vie or {})
+        s["verifie_le"] = now.isoformat()
+        raison = None
+        try:
+            d = get(f"{base}/details/{o.external_id}", cle)
+        except OffreAbsente:
+            d = None
+        if d is not None:
+            s.pop("absente_depuis", None)
+            if _entier(d.get("candidateCounter")) is not None:
+                s["candidats"] = _entier(d.get("candidateCounter"))
+            o.deadline = fin_diffusion(d) or o.deadline
+            if _entier(d.get("idMotifDesactivationOffre")) == 1:
+                raison = "offre pourvue (indiqué par Business France)"
+        fin = _aware(o.deadline)
+        if d is None:
+            depuis = datetime.fromisoformat(s.setdefault("absente_depuis", now.isoformat()))
+            if now - depuis >= ABSENCE_CONFIRMEE and (fin is None or now < fin):
+                raison = "offre retirée du site avant la fin de sa diffusion : sans doute pourvue"
+        if raison is None and fin is not None and now >= fin + DELAI_APRES_DIFFUSION:
+            raison = f"diffusion terminée le {fin.astimezone(_paris()).strftime('%d/%m/%Y')}, sans nouvelles depuis 30 jours"
+        s["etat"] = raison or ("retirée du site" if d is None else "en ligne")
+        o.suivi_vie = s
+        rep["verifiees"] += 1
+        if raison is None:
+            continue
+        if o.status == OfferStatus.APPLIED:
+            o.set_status(OfferStatus.EMPLOYER_REJECTED, f"VIE : {raison}"[:500])
+            rep["fermees"] += 1
+            notify(f"📪 VIE terminé : {o.title} — {o.company}\n{raison[0].upper() + raison[1:]}. Business France ne "
+                   f"publie pas les refus : c'est une déduction. Si l'entreprise te répond quand même, remets la "
+                   f"candidature en « Envoyée ». {offer_link(o.id)}", offer_id=o.id)
+        elif not s.get("signale"):
+            o.suivi_vie = {**s, "signale": True}
+            rep["signalees"] += 1
+            notify(f"📬 VIE en entretien : {o.title} — {o.company}\n{raison[0].upper() + raison[1:]}. Si ce n'est pas "
+                   f"pour toi, l'entreprise devrait te le dire. {offer_link(o.id)}", offer_id=o.id)
+    db.flush()
+    log.info("Suivi VIE : %s", rep)
+    return rep
+
+
+def _paris():
+    from zoneinfo import ZoneInfo
+    return ZoneInfo("Europe/Paris")
 
 
 def from_vie(c: dict, page: Callable[[str], str] = _http_page,

@@ -193,6 +193,16 @@ def inbox_tick() -> dict:
 
 
 @task
+def vie_tick() -> dict:
+    """Candidatures VIE : offre pourvue, retirée ou expirée (fiche publique de Business France)."""
+    if not features.enabled("vie"):
+        return {}
+    from app.agents.vie import suivre_candidatures
+    with session_scope() as db:
+        return suivre_candidatures(db)
+
+
+@task
 def relances_tick() -> dict:
     from app.agents import relances
     with session_scope() as db:

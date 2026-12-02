@@ -109,6 +109,17 @@ def _deadline_label(o: Offer) -> Optional[str]:
 templates.env.globals["deadline_label"] = _deadline_label
 
 
+def _iso_dt(value) -> Optional[datetime]:
+    """Date ISO gardée en texte dans une colonne JSON (suivi_vie…) -> datetime pour ui.when."""
+    try:
+        return datetime.fromisoformat(str(value)) if value else None
+    except ValueError:
+        return None
+
+
+templates.env.globals["iso_dt"] = _iso_dt
+
+
 def _linkedin_links(o: Offer) -> list:
     from app.agents.contacts import linkedin_links
     return linkedin_links(o)

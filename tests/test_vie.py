@@ -121,3 +121,149 @@ def test_donnees_reelles_de_l_api():
     assert "Indemnité mensuelle : 2 979 €" in o["description"] and "Télétravail possible" not in o["description"]
     assert vie.vers_offre(offre(1, teleworkingAvailable="True"))["remote_policy"] == "hybride"
     assert vie.pays_accepte({"countryName": "BELGIQUE", "countryNameEn": "BELGIUM"}, ["Belgique"])
+
+
+# ───────────────────────── Suivi des candidatures VIE ─────────────────────────
+
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+from app.models import OfferStatus  # noqa: E402
+
+MAINTENANT = datetime(2026, 12, 10, 8, 10, tzinfo=timezone.utc)
+
+
+def test_fin_de_diffusion():
+    """La recherche donne endBroadcastDate ; la fiche détaillée renvoie « 0001-01-01 » : début + durée."""
+    attendu = datetime(2027, 1, 1, 22, 59, tzinfo=timezone.utc)          # 01/01/2027 23 h 59, heure de Paris
+    assert vie.fin_diffusion({"endBroadcastDate": "2027-01-01T00:00:00"}) == attendu
+    assert vie.fin_diffusion({"endBroadcastDate": "0001-01-01T00:00:00", "startBroadcastDate": "2026-12-02T00:00:00",
+                              "durationBroadcast": 30.0}) == attendu
+    assert vie.fin_diffusion({"endBroadcastDate": "0001-01-01T00:00:00", "startBroadcastDate": "0001-01-01T00:00:00",
+                              "durationBroadcast": 30.0}) is None
+    assert vie.fin_diffusion({}) is None
+    assert vie.vers_offre(offre(1, endBroadcastDate="2027-01-01T00:00:00"))["deadline"] == attendu
+
+
+def _vie(session, ext="101", status=OfferStatus.APPLIED, **kw):
+    o = Offer(source="vie", external_id=ext, url=f"{vie.SITE}/offres/{ext}", title="Growth Manager",
+              company="Kerlab GmbH", description="Mission.", content_hash=ext, status=status, **kw)
+    session.add(o)
+    session.flush()
+    return o
+
+
+def _suivre(session, fiches, now=MAINTENANT):
+    """fiches : {id: dict | None (offre retirée)} ; renvoie (rapport, notifications, ids demandés)."""
+    notes, demandes = [], []
+
+    def get(url, cle):
+        assert cle == "cle/publique+test=" and url.startswith("https://api.exemple.test/api/Offers/details/")
+        ext = url.rsplit("/", 1)[1]
+        demandes.append(ext)
+        if fiches.get(ext) is None:
+            raise vie.OffreAbsente("500")
+        return fiches[ext]
+
+    rep = vie.suivre_candidatures(session, page=lambda u: PAGE, post=lambda u, b, k: {"result": []}, get=get,
+                                  notify=lambda t, **k: notes.append(t), now=now)
+    return rep, notes, demandes
+
+
+def test_offre_en_ligne_candidats_et_fin_de_diffusion(session):
+    o = _vie(session)
+    _vie(session, "102", status=OfferStatus.DRAFT_READY)            # pas encore postulé : pas suivie
+    rep, notes, demandes = _suivre(session, {"101": {"candidateCounter": "47", "idMotifDesactivationOffre": 0,
+                                                     "startBroadcastDate": "2026-12-02T00:00:00", "durationBroadcast": 30}})
+    assert demandes == ["101"] and notes == [] and rep == {"verifiees": 1, "fermees": 0, "signalees": 0}
+    assert o.status == OfferStatus.APPLIED
+    assert o.suivi_vie["candidats"] == 47 and o.suivi_vie["etat"] == "en ligne"
+    assert o.deadline == datetime(2027, 1, 1, 22, 59, tzinfo=timezone.utc)
+
+
+def test_offre_pourvue_ferme_la_candidature(session):
+    o = _vie(session)
+    rep, notes, _ = _suivre(session, {"101": {"candidateCounter": 12, "idMotifDesactivationOffre": 1}})
+    assert o.status == OfferStatus.EMPLOYER_REJECTED and rep["fermees"] == 1
+    assert "pourvue" in o.history[-1].note and notes[0].startswith("📪 VIE terminé : Growth Manager")
+    assert f"/offers/{o.id}" in notes[0]
+
+
+def test_offre_retiree_avant_la_fin_confirmee_le_lendemain(session):
+    o = _vie(session, deadline=MAINTENANT + timedelta(days=20))
+    rep, notes, _ = _suivre(session, {})                             # 1er matin absente : peut-être une panne
+    assert o.status == OfferStatus.APPLIED and notes == [] and o.suivi_vie["etat"] == "retirée du site"
+    _suivre(session, {}, now=MAINTENANT + timedelta(hours=2))        # même matin : toujours pas
+    assert o.status == OfferStatus.APPLIED
+    rep, notes, _ = _suivre(session, {}, now=MAINTENANT + timedelta(days=1))
+    assert o.status == OfferStatus.EMPLOYER_REJECTED and "retirée du site avant la fin" in notes[0]
+
+
+def test_offre_revenue_efface_l_absence(session):
+    o = _vie(session, deadline=MAINTENANT + timedelta(days=20))
+    _suivre(session, {})
+    _suivre(session, {"101": {"candidateCounter": 3}}, now=MAINTENANT + timedelta(hours=22))
+    assert "absente_depuis" not in o.suivi_vie
+    _suivre(session, {}, now=MAINTENANT + timedelta(days=2))         # nouvelle absence : on recompte
+    assert o.status == OfferStatus.APPLIED
+
+
+def test_diffusion_terminee_attend_30_jours(session):
+    fin = MAINTENANT - timedelta(days=5)
+    o = _vie(session, deadline=fin)
+    _suivre(session, {})                                             # disparue après sa fin : expirée, pas pourvue
+    _suivre(session, {}, now=MAINTENANT + timedelta(days=1))
+    assert o.status == OfferStatus.APPLIED
+    rep, notes, _ = _suivre(session, {}, now=fin + timedelta(days=30, hours=1))
+    assert o.status == OfferStatus.EMPLOYER_REJECTED and "sans nouvelles depuis 30 jours" in notes[0]
+
+
+def test_entretien_jamais_ferme_prevenu_une_fois(session):
+    o = _vie(session, status=OfferStatus.INTERVIEW)
+    rep, notes, _ = _suivre(session, {"101": {"idMotifDesactivationOffre": 1}})
+    assert o.status == OfferStatus.INTERVIEW and rep["signalees"] == 1 and notes[0].startswith("📬 VIE en entretien")
+    _, notes, _ = _suivre(session, {"101": {"idMotifDesactivationOffre": 1}}, now=MAINTENANT + timedelta(days=1))
+    assert notes == [] and o.suivi_vie["signale"] is True
+
+
+def test_api_en_panne_rien_ne_change(session):
+    o = _vie(session)
+
+    def panne(url, body, cle):
+        raise vie.httpx.ConnectError("hors ligne")
+    with pytest.raises(vie.httpx.ConnectError):
+        vie.suivre_candidatures(session, page=lambda u: PAGE, post=panne, get=None, notify=None, now=MAINTENANT)
+    assert o.status == OfferStatus.APPLIED and o.suivi_vie is None
+
+
+def test_sans_candidature_vie_aucun_appel(session):
+    def interdit(*a):
+        raise AssertionError("aucun appel attendu")
+    assert vie.suivre_candidatures(session, page=interdit, post=interdit, get=interdit) == \
+        {"verifiees": 0, "fermees": 0, "signalees": 0}
+
+
+def test_tache_coupee_avec_la_fonctionnalite(monkeypatch):
+    from app.worker import runtime, tasks
+    monkeypatch.setattr(vie, "suivre_candidatures", lambda db: pytest.fail("fonctionnalité coupée"))
+    monkeypatch.setattr(tasks.features, "enabled", lambda key, *a: False)
+    assert tasks.vie_tick() == {}
+    assert any(j.name == "suivi des VIE" and j.fn is tasks.vie_tick and j.catch_up for j in runtime.jobs())
+
+
+def test_fiche_affiche_le_suivi():
+    import uuid
+
+    from app.db import SessionLocal, init_db
+    init_db()
+    s = SessionLocal()
+    ext = uuid.uuid4().hex
+    o = Offer(source="vie", external_id=ext, url=f"{vie.SITE}/offres/{ext}", title="Growth Manager", company="Kerlab GmbH",
+              description="Mission.", content_hash=ext, status=OfferStatus.APPLIED,
+              deadline=datetime(2027, 1, 1, 22, 59, tzinfo=timezone.utc),
+              suivi_vie={"candidats": 47, "etat": "en ligne", "verifie_le": MAINTENANT.isoformat()})
+    s.add(o)
+    s.commit()
+    oid = o.id
+    s.close()
+    page = TestClient(app).get(f"/offers/{oid}").text
+    assert "Fin de diffusion" in page and "Suivi VIE" in page and "47</span> candidats" in page and "en ligne" in page

@@ -133,6 +133,7 @@ def jobs() -> list[Job]:
         Job("pilote automatique", T.autopilot_tick, every(10)),
         Job("réponses des recruteurs", T.inbox_tick, {35}, set(range(7, 22, 2))),
         Job("relances", T.relances_tick, every(30), set(range(8, 20))),
+        Job("suivi des VIE", T.vie_tick, {10}, {9}, catch_up=True),
         Job("compte rendu", T.recap_tick, every(10)),
         Job("candidatures spontanées", T.spontaneous_tick, {20}, {8}, catch_up=True),
         Job("pistes de contact", T.contacts_tick, {25}, set(range(7, 23))),

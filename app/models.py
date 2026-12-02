@@ -113,6 +113,8 @@ class Offer(Base):
     enrich_tried_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
     # Dernière lecture de la page Indeed via Firecrawl (app/agents/indeed.py)
     firecrawl_tried_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
+    # Offre VIE après candidature (app/agents/vie.py) : {"candidats", "verifie_le", "absente_depuis", "etat", "signale"}
+    suivi_vie: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON)
 
     status: Mapped[OfferStatus] = mapped_column(
         Enum(OfferStatus, native_enum=False, length=20), default=OfferStatus.SCRAPED, index=True
