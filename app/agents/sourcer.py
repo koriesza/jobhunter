@@ -592,6 +592,7 @@ def run_sourcing(db: Session) -> list[int]:
                 if not fields.get("description"):
                     continue
                 offer = upsert_offer(db, **fields)
+                db.commit()   # tout de suite : la base n'est jamais verrouillée pendant le téléchargement des sources
                 if offer:
                     new_ids.append(offer.id)
             polite_pause()

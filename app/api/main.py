@@ -12,6 +12,7 @@ from fastapi import Depends, FastAPI, Form, HTTPException
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from starlette.requests import Request
 
@@ -42,6 +43,25 @@ async def _transition_refusee(request: Request, exc: ValueError):
     return HTMLResponse(
         f"<p style='font-family:sans-serif'>Action impossible : {html.escape(str(exc))}</p>"
         "<p style='font-family:sans-serif'><a href='/'>Retour au tableau de bord</a></p>", status_code=409)
+
+
+@app.exception_handler(OperationalError)
+async def _base_occupee(request: Request, exc: OperationalError):
+    """SQLite verrouillée par une tâche de fond au-delà du délai d'attente : on le dit, au lieu d'une erreur 500.
+    Rien n'a été enregistré pour cette action : il suffit de la refaire."""
+    from fastapi.responses import HTMLResponse
+    import html
+    if "locked" not in str(exc).lower():
+        log.error("Erreur base de données : %s", exc)
+        msg = "Erreur de la base de données (détails dans data/jobhunter.log)."
+    else:
+        log.warning("Base occupée pendant %s %s : action non enregistrée", request.method, request.url.path)
+        msg = ("La base est occupée par une tâche de fond (recherche d'offres…). "
+               "Ton action n'a pas été enregistrée : refais-la dans quelques secondes.")
+    back = request.headers.get("referer") or "/"
+    return HTMLResponse(
+        f"<p style='font-family:sans-serif'>{html.escape(msg)}</p>"
+        f"<p style='font-family:sans-serif'><a href='{html.escape(back)}'>Revenir à la page</a></p>", status_code=503)
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
 

@@ -116,6 +116,11 @@ def enrich_partial_offers(db: Session, limit: int = 50) -> list[int]:
                                employer=due(o.enrich_tried_at))
         except Exception as e:  # noqa: BLE001  une entreprise en panne ne bloque pas les autres
             log.warning("Complément de l'offre %s impossible : %s", o.id, e)
+            res = None
+        # Offre par offre : sans ça, la base resterait verrouillée pendant tous les appels réseau / IA
+        # des offres suivantes, et les clics sur le tableau de bord échoueraient (« database is locked »).
+        db.commit()
+        if res is None:
             continue
         stats[res] = stats.get(res, 0) + 1
         if res == "renoter" or (res == "complete" and o.status == OfferStatus.SCRAPED):
