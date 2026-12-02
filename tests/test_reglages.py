@@ -172,7 +172,9 @@ def test_connexions_env(client, env_file):
     assert ("MISTRAL_API_KEY", "") in fields                       # champ secret vide = inchangé
     fields = _set(fields, "LLM_PROVIDER", "gemini")
     fields = _set(fields, "GEMINI_API_KEY", "nouvelle cle")
-    fields = _set(fields, "GMAIL_APP_PASSWORD", "abcd efgh ijkl mnop")
+    assert ("MAIL_ADDRESS", "moi@gmail.com") in fields and ("MAIL_PROVIDER", "gmail") in fields   # ancien GMAIL_ADDRESS
+    assert ("IMAP_HOST", "") in fields                             # serveurs de Gmail implicites, jamais recopiés
+    fields = _set(fields, "MAIL_PASSWORD", "abcd efgh ijkl mnop")
     r = client.post("/reglages/connexions", data=_data(fields), follow_redirects=False)
     assert r.status_code == 303
     text = env_file.read_text(encoding="utf-8")
@@ -181,7 +183,8 @@ def test_connexions_env(client, env_file):
     assert 'GEMINI_API_KEY="nouvelle cle"' in text
     s = get_settings()                                              # relu sans redémarrage
     assert s.llm_provider == "gemini" and s.gemini_api_key == "nouvelle cle"
-    assert s.gmail_app_password == "abcdefghijklmnop"
+    assert s.mail_password == "abcdefghijklmnop" and s.mail_address == "moi@gmail.com"
+    assert "IMAP_HOST" not in text and s.imap_host == "imap.gmail.com"
 
     fields = form_of(client, "/reglages/connexions") + [("clear_MISTRAL_API_KEY", "1")]
     assert client.post("/reglages/connexions", data=_data(fields), follow_redirects=False).status_code == 303

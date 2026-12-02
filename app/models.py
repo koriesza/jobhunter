@@ -208,6 +208,7 @@ class Application(Base):
     # Relance unique (app/agents/relances.py) : envoyée dans le fil de l'email de candidature
     followup_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
     followup_note: Mapped[Optional[str]] = mapped_column(Text)        # pourquoi pas de relance (réponse reçue…)
+    messages_vus_le: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())  # fil ouvert dans la Messagerie
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
     offer: Mapped[Offer] = relationship(back_populates="application")
@@ -230,13 +231,14 @@ class SentEmail(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     offer_id: Mapped[Optional[int]] = mapped_column(ForeignKey("offers.id", ondelete="SET NULL"), index=True)
-    kind: Mapped[str] = mapped_column(String(20), default="candidature")   # candidature | relance
+    kind: Mapped[str] = mapped_column(String(20), default="candidature")   # candidature | relance | reponse
     to_addr: Mapped[str] = mapped_column(String(255), index=True)
     subject: Mapped[str] = mapped_column(String(300), default="")
     message_id: Mapped[str] = mapped_column(String(500), index=True)
     sent_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
     bounced_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
     bounce_reason: Mapped[Optional[str]] = mapped_column(Text)
+    body: Mapped[Optional[str]] = mapped_column(Text)               # texte envoyé (Messagerie) ; vide avant la 2.6
 
 
 class InboxMessage(Base):
@@ -254,6 +256,7 @@ class InboxMessage(Base):
     summary: Mapped[Optional[str]] = mapped_column(Text)
     action: Mapped[Optional[str]] = mapped_column(Text)              # ce que tu dois faire, d'après le message
     matched_by: Mapped[Optional[str]] = mapped_column(String(30))    # fil | domaine | nom | rebond
+    body: Mapped[Optional[str]] = mapped_column(Text)                # texte reçu (Messagerie) ; vide avant la 2.6
     processed_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
     offer: Mapped[Optional[Offer]] = relationship(back_populates="messages")

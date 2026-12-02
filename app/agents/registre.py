@@ -24,10 +24,13 @@ from typing import Any, Callable, Optional
 
 import httpx
 
+from app import geo
 from app.config import get_settings
 
 log = logging.getLogger(__name__)
 API = "https://recherche-entreprises.api.gouv.fr/search"
+NEAR = "https://recherche-entreprises.api.gouv.fr/near_point"
+RAYON_MAX_KM = 50                      # plafond de la recherche autour d'un point (API de l'État)
 
 # Secteurs par défaut (codes NAF) : agences de pub et médias, conseil en communication, conseil aux entreprises,
 # informatique et édition de logiciels, portails internet. Modifiables dans criteres.yaml (spontanees.codes_naf).
@@ -36,11 +39,6 @@ DEFAULT_NAF = ["73.11Z", "73.12Z", "70.21Z", "70.22Z", "62.01Z", "62.02A", "58.2
 TRANCHES = {"00": "0", "01": "1-2", "02": "3-5", "03": "6-9", "11": "10-19", "12": "20-49", "21": "50-99",
             "22": "100-199", "31": "200-249", "32": "250-499", "41": "500-999", "42": "1000-1999"}
 DEFAULT_TRANCHES = ["11", "12", "21", "22"]
-DEPARTEMENTS = {"rennes": "35", "cesson-sevigne": "35", "saint-malo": "35", "vannes": "56", "lorient": "56",
-                "paris": "75", "nantes": "44", "brest": "29", "quimper": "29", "saint-brieuc": "22", "lyon": "69",
-                "bordeaux": "33", "lille": "59", "toulouse": "31", "marseille": "13", "angers": "49", "le mans": "72",
-                "caen": "14", "laval": "53", "nanterre": "92", "boulogne-billancourt": "92", "montpellier": "34",
-                "strasbourg": "67", "nice": "06", "grenoble": "38", "tours": "37", "rouen": "76"}
 DECIDEURS = re.compile(r"pr[ée]sident|g[ée]rant|directeur g[ée]n[ée]ral|directrice g[ée]n[ée]rale|associ[ée] g[ée]rant", re.I)
 
 
@@ -82,16 +80,11 @@ class Entreprise:
 
 
 def departements_of(villes: list[str], explicit: Optional[list[str]] = None) -> list[str]:
+    """Départements choisis dans les réglages, sinon ceux des villes de l'utilisateur (n'importe quelle ville
+    de France, via app/geo.py)."""
     if explicit:
         return [str(d).zfill(2) for d in explicit]
-    out = []
-    for v in villes or []:
-        key = _ascii(str(v)).lower().strip()
-        if re.fullmatch(r"\d{2,3}", key):
-            out.append(key)
-        elif key in DEPARTEMENTS:
-            out.append(DEPARTEMENTS[key])
-    return list(dict.fromkeys(out))
+    return geo.departements_of(villes or [])
 
 
 def _dirigeants(raw: list[dict]) -> list[Dirigeant]:
@@ -130,8 +123,32 @@ def parse(result: dict, departements: list[str]) -> Optional[Entreprise]:
     )
 
 
+def parse_proche(result: dict, centre: "geo.Lieu", rayon: float, tranches: list[str]) -> Optional[Entreprise]:
+    """Résultat d'une recherche autour d'un point : gardé si la structure a la bonne taille (ce mode de l'API
+    ignore le filtre de taille) et un établissement OUVERT à moins de `rayon` km de la ville."""
+    if tranches and str(result.get("tranche_effectif_salarie") or "") not in tranches:
+        return None
+    best = None
+    for e in result.get("matching_etablissements") or []:
+        if e.get("etat_administratif") != "A":
+            continue
+        try:
+            lieu = geo.Lieu(nom="", niveau="commune", departements=(), lat=float(e["latitude"]), lon=float(e["longitude"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+        d = geo.distance_km(centre, lieu)
+        if d is not None and d <= rayon and (best is None or d < best[0]):
+            best = (d, e)
+    if best is None:
+        return None
+    etab = best[1]
+    dep = str(etab.get("departement") or (etab.get("code_postal") or "")[:2])
+    return parse(result | {"matching_etablissements": [etab | {"departement": dep}]}, [dep])
+
+
 def _http_get(params: dict) -> dict:
-    r = httpx.get(API, params=params, timeout=20, headers={"User-Agent": "JobHunter/1.0 (recherche d'emploi personnelle)"})
+    url = NEAR if "lat" in params else API
+    r = httpx.get(url, params=params, timeout=20, headers={"User-Agent": "JobHunter/1.0 (recherche d'emploi personnelle)"})
     r.raise_for_status()
     return r.json()
 
@@ -155,36 +172,60 @@ def _save_cursor(cur: dict[str, int]) -> None:
         log.warning("Curseur de l'annuaire non enregistré : %s", e)
 
 
-def search(cfg: dict, villes: list[str], want: int, get: Callable[[dict], dict] = _http_get,
-           remember: bool = True) -> list[Entreprise]:
-    """Structures du secteur et de la zone, page suivante de l'annuaire à chaque appel (on repart du début
-    une fois la liste épuisée)."""
-    deps = departements_of(villes, cfg.get("departements"))
-    naf = [str(x) for x in cfg.get("codes_naf") or DEFAULT_NAF]
-    tranches = [str(x).zfill(2) for x in cfg.get("tranches_effectif") or DEFAULT_TRANCHES]
-    params: dict[str, Any] = {"activite_principale": ",".join(naf), "tranche_effectif_salarie": ",".join(tranches),
-                              "etat_administratif": "A", "per_page": 25}
-    if deps:
-        params["departement"] = ",".join(deps)
+def _pages(params: dict, want: int, get: Callable[[dict], dict], cursor: dict, keep: Callable[[dict], Optional[Entreprise]],
+           out: list[Entreprise], max_pages: int = 4) -> None:
+    """Page suivante de l'annuaire à chaque passage (on repart du début une fois la liste épuisée)."""
     key = json.dumps(params, sort_keys=True)
-    cursor = _load_cursor() if remember else {}
     page = int(cursor.get(key, 1))
-    out: list[Entreprise] = []
-    for _ in range(4):                                   # 4 pages max par passage (100 structures)
+    for _ in range(max_pages):
         data = get({**params, "page": page})
         results = data.get("results") or []
         total_pages = int(data.get("total_pages") or 1)
         for r in results:
-            e = parse(r, deps)
-            if e is not None:
+            e = keep(r)
+            if e is not None and all(x.siren != e.siren for x in out):
                 out.append(e)
         page = page + 1 if page < total_pages else 1
         if len(out) >= want or not results:
             break
+    cursor[key] = page
+
+
+def search(cfg: dict, villes: list[str], want: int, get: Callable[[dict], dict] = _http_get,
+           remember: bool = True, loc: Optional[dict] = None) -> list[Entreprise]:
+    """Structures du secteur autour de tes villes, chacune avec son rayon (localisation.rayons_km, 50 km au plus :
+    limite de l'API). Départements choisis à la main (spontanees.departements) : recherche par département."""
+    if loc is None:
+        from app.config import load_criteres
+        loc = (load_criteres() or {}).get("localisation") or {}
+    naf = [str(x) for x in cfg.get("codes_naf") or DEFAULT_NAF]
+    tranches = [str(x).zfill(2) for x in cfg.get("tranches_effectif") or DEFAULT_TRANCHES]
+    cursor = _load_cursor() if remember else {}
+    out: list[Entreprise] = []
+
+    explicit = cfg.get("departements")
+    zone = None if explicit else geo.zone_de({"villes": villes, "rayons_km": loc.get("rayons_km") or {},
+                                              "rayon_km": loc.get("rayon_km", geo.RAYON_DEFAUT_KM)})
+    # 1. Autour de chaque ville
+    for c in (zone.centres if zone else []):
+        rayon = max(1, min(c.rayon, RAYON_MAX_KM))
+        params = {"lat": round(c.lieu.lat, 4), "long": round(c.lieu.lon, 4), "radius": rayon,
+                  "activite_principale": ",".join(naf), "etat_administratif": "A", "per_page": 25}
+        _pages(params, want, get, cursor, lambda r, c=c, rayon=rayon: parse_proche(r, c.lieu, rayon, tranches), out,
+               max_pages=6)
+        if len(out) >= want:
+            break
+    # 2. Départements entiers : choisis à la main, ou « villes » qui sont un département ou une région
+    deps = [str(d).zfill(2) for d in explicit] if explicit else sorted(zone.aires) if zone else []
+    if deps and len(out) < want:
+        params = {"activite_principale": ",".join(naf), "tranche_effectif_salarie": ",".join(tranches),
+                  "etat_administratif": "A", "per_page": 25, "departement": ",".join(deps)}
+        _pages(params, want, get, cursor, lambda r: parse(r, deps), out)
     if remember:
-        cursor[key] = page
         _save_cursor(cursor)
-    log.info("Annuaire des entreprises : %d structures (secteurs %s, départements %s)", len(out), naf, deps or "tous")
+    log.info("Annuaire des entreprises : %d structures (secteurs %s, %s)", len(out), naf,
+             f"départements {deps}" if deps and not (zone and zone.centres) else
+             ", ".join(f"{c.ville} {min(c.rayon, RAYON_MAX_KM)} km" for c in zone.centres) if zone else "toute la France")
     return out
 
 

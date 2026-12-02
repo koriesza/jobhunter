@@ -113,7 +113,7 @@
           {% if o.last_error %}data-error{% endif %}>
         <td class="c-score">{{ ui.score(sc) }}</td>
         <td class="c-title">
-          <a class="row-link" href="/offers/{{ o.id }}">{{ o.title }}</a>
+          <a class="row-link" href="/offers/{{ o.id }}">{{ o.title }}</a>{% if o.source == 'vie' %} <span class="tag tag-vie" title="Volontariat International en Entreprise">VIE</span>{% endif %}
           <span class="row-sub"><span class="company">{{ o.company }}</span>{% if o.contract_type %}<span class="tag">{{ o.contract_type }}</span>{% endif %}</span>
         </td>
         <td class="c-place">{{ o.location or '—' }}{% if o.remote_policy %}<br><span class="tag">{{ o.remote_policy }}</span>{% endif %}</td>

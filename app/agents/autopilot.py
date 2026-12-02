@@ -7,7 +7,7 @@ Cycle (tâche de fond toutes les 10 min, app/worker/runtime.py) :
      utilisable, sont approuvés automatiquement (plafond quotidien respecté) et programmés après
      un délai d'annulation. Tu reçois une notification avec le lien pour annuler.
   2. À l'échéance, en jours ouvrés et dans la plage horaire, l'envoi part :
-       - email   : offre avec adresse de contact -> email depuis ton Gmail, CV + lettre en PJ ;
+       - email   : offre avec adresse de contact -> email depuis ta boîte mail, CV + lettre en PJ ;
        - formulaire : ATS (Greenhouse, Lever, Ashby, Workable, Teamtailor…) -> Chromium sans écran,
          envoi seulement si tout est rempli et sans CAPTCHA.
   3. Tout ce qui ne peut pas partir proprement retombe en manuel, avec une notification qui dit pourquoi.
@@ -181,6 +181,10 @@ def _applicant(offer: Offer):
     )
 
 
+# Texte du dernier email de candidature envoyé, par offre : gardé pour la Messagerie (suivi.record_sent)
+_derniers_corps: dict[int, str] = {}
+
+
 def send_by_email(offer: Offer) -> str:
     from app import mailer
 
@@ -192,9 +196,11 @@ def send_by_email(offer: Offer) -> str:
     msg = mailer.build_message(
         offer.contact_email, a.email_subject or f"Candidature : {offer.title}", body,
         [p for p in (d.cv_path, d.letter_path) if p and Path(p).exists()],
-        sender_name=d.full_name, reply_to=d.email if d.email != get_settings().gmail_address else None,
+        sender_name=d.full_name, reply_to=d.email if d.email != get_settings().mail_address else None,
     )
-    return mailer.send(msg)
+    mid = mailer.send(msg)
+    _derniers_corps[offer.id] = body
+    return mid
 
 
 def send_by_form(offer: Offer, c: dict, headless: bool = True) -> tuple[str, dict, Optional[Path]]:
@@ -233,7 +239,8 @@ def send_one(db: Session, offer: Offer, c: dict, notify=None) -> str:
             if _opposed(offer.contact_email):
                 raise RuntimeError(f"{offer.contact_email} a demandé à ne plus être contacté (« stop »)")
             mid = send_by_email(offer)
-            suivi.record_sent(db, offer.id, offer.contact_email, a.email_subject or f"Candidature : {offer.title}", mid)
+            suivi.record_sent(db, offer.id, offer.contact_email, a.email_subject or f"Candidature : {offer.title}", mid,
+                              body=_derniers_corps.pop(offer.id, None))
             a.send_log = f"Email envoyé à {offer.contact_email} ({mid})"
             outcome, shot, report = "submitted", None, {}
         else:

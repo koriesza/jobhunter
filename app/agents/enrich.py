@@ -23,7 +23,8 @@ from sqlalchemy.orm import Session
 
 from app.agents import ats_boards, dedup, indeed
 from app.config import load_criteres
-from app.matching import is_unknown_company, location_compatible, location_tokens, title_similarity
+from app.matching import (is_unknown_company, location_compatible, location_tokens, title_similarity,
+                          user_place_tokens)
 from app.models import Offer, OfferStatus, utcnow
 
 log = logging.getLogger(__name__)
@@ -33,7 +34,7 @@ MIN_SIMILARITY = 0.75
 
 
 def best_match(offer: Offer, board: ats_boards.Board) -> Optional[dict]:
-    noise = location_tokens(offer.location) | {"rennes", "paris", "vannes", "nantes"}
+    noise = location_tokens(offer.location) | user_place_tokens()
     scored = []
     for job in board.jobs:
         sim = title_similarity(offer.title, job.get("title"), noise | location_tokens(job.get("location")))

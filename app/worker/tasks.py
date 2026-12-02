@@ -143,6 +143,17 @@ def autopilot_tick() -> dict:
 
 
 @task
+def zone_tick() -> int:
+    """Villes ou rayons modifiés (ou mise à jour vers la 2.6) : les offres sont revues avec la nouvelle zone."""
+    from app.agents.scorer import reappliquer_zone_si_changee
+    with session_scope() as db:
+        ids = reappliquer_zone_si_changee(db)
+    for oid in ids:
+        enqueue_pipeline(oid)
+    return len(ids)
+
+
+@task
 def process_pending() -> int:
     """Relance ce qui est resté bloqué (worker redémarré, quota LLM atteint…)."""
     if not llm_configured():

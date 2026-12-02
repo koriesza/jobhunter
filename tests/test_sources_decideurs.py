@@ -86,7 +86,8 @@ RESULT = {
     "tranche_effectif_salarie": "12", "opposition_diffusion_commerciale": False,
     "siege": {"departement": "75", "libelle_commune": "PARIS", "liste_enseignes": ["KERLAB"]},
     "matching_etablissements": [{"etat_administratif": "A", "code_postal": "35000", "commune": "35238",
-                                 "departement": "35", "libelle_commune": "RENNES"}],
+                                 "departement": "35", "libelle_commune": "RENNES",
+                                 "latitude": "48.1125", "longitude": "-1.6800"}],
     "dirigeants": [
         {"type_dirigeant": "personne physique", "prenoms": "JEAN-MARC ANDRE", "nom": "DUPONT (MARTIN)", "qualite": "Président de SAS"},
         {"type_dirigeant": "personne physique", "prenoms": "OLIVIER", "nom": "AUDIT", "qualite": "Commissaire aux comptes titulaire"},
@@ -112,6 +113,28 @@ def test_annuaire_lecture_et_pagination(tmp_path):
     assert pages == [1, 2, 1]                       # page suivante chaque matin, puis on repart du début
     assert registre.parse(RESULT | {"matching_etablissements": [{"etat_administratif": "F", "code_postal": "35000"}]},
                           ["35"]) is None           # plus d'établissement ouvert dans la zone
+
+
+def test_annuaire_autour_des_villes_avec_leur_rayon():
+    vus = []
+
+    def get(params):
+        vus.append(params)
+        return {"results": [RESULT], "total_pages": 1}
+    loc = {"rayons_km": {"Rennes": 80, "Brest": 10}, "rayon_km": 40}
+    assert [e.nom for e in registre.search({}, ["Rennes"], 1, get=get, remember=False, loc=loc)] == ["Kerlab Conseil"]
+    assert vus[0]["radius"] == 50 and "lat" in vus[0]         # 80 km demandés : 50 km, plafond de l'API
+    assert "tranche_effectif_salarie" not in vus[0]           # ignoré dans ce mode : filtré par JobHunter
+    vus.clear()
+    assert registre.search({}, ["Brest"], 1, get=get, remember=False, loc=loc) == []   # Kerlab est à Rennes
+    assert vus[0]["radius"] == 10
+    petite = RESULT | {"tranche_effectif_salarie": "01"}
+    assert registre.search({}, ["Rennes"], 1, get=lambda p: {"results": [petite], "total_pages": 1},
+                           remember=False, loc=loc) == []
+    # Départements choisis à la main : recherche par département, comme avant
+    vus.clear()
+    registre.search({"departements": ["35"]}, ["Rennes"], 1, get=get, remember=False, loc=loc)
+    assert vus[0]["departement"] == "35" and "lat" not in vus[0]
 
 
 # ───────────────────────── Email du décideur ─────────────────────────

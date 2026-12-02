@@ -25,7 +25,7 @@
         {% if o.remote_policy %}<div><dt>Télétravail</dt><dd>{{ o.remote_policy }}</dd></div>{% endif %}
         {% if o.contract_type %}<div><dt>Contrat</dt><dd>{{ o.contract_type }}</dd></div>{% endif %}
         <div><dt>Salaire</dt><dd class="num">{{ sal or 'Non précisé' }}</dd></div>
-        <div><dt>Trouvée</dt><dd>{{ ui.when(o.scraped_at) }} <span class="muted">via {{ o.source }}</span></dd></div>
+        <div><dt>Trouvée</dt><dd>{{ ui.when(o.scraped_at) }} <span class="muted">via {{ 'Mon Volontariat International (Business France)' if o.source == 'vie' else o.source }}</span>{% if o.source == 'vie' %} <span class="tag tag-vie" title="Volontariat International en Entreprise">VIE</span>{% endif %}</dd></div>
         {% set dl = deadline_label(o) %}{% if o.deadline %}<div><dt>Date limite</dt><dd>{{ ui.when(o.deadline, 'local') }}{% if dl == 'date limite dépassée' %} <span class="muted">(dépassée)</span>{% endif %}</dd></div>{% endif %}
         {% if o.contact_email %}<div><dt>Contact</dt><dd>{{ o.contact_email }}{% set ci = o.contact_info or {} %}{% if ci.email == o.contact_email and ci.nature in ('publiee', 'deduite') %}<br><span class="muted">{{ ci.nom }} ({{ ci.role }}) · {{ 'adresse publiée par la structure' if ci.nature == 'publiee' else 'adresse déduite (format ' ~ ci.format ~ ', prouvé par ' ~ ci.preuve_format ~ ')' }} · <a href="{{ ci.preuve_url }}" target="_blank" rel="noopener">nommé ici</a></span>{% endif %}</dd></div>{% endif %}
         {% if o.other_sources %}<div><dt>Aussi publiée sur</dt><dd>{% for x in o.other_sources %}<a href="{{ x.url }}" target="_blank" rel="noopener">{{ x.source | replace('alerte_', '') }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</dd></div>{% endif %}

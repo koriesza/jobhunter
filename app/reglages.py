@@ -165,9 +165,20 @@ ENV_FIELDS: list[tuple[str, str, str, str]] = [
     ("OLLAMA_BASE_URL", "Adresse d'Ollama", "text", "Ollama installé sur ce PC : http://localhost:11434"),
     ("LLM_TIMEOUT_S", "Délai max d'une réponse IA (s)", "float", ""),
     ("LLM_MAX_RETRIES", "Essais max si la réponse est invalide", "int", ""),
-    ("GMAIL_ADDRESS", "Adresse Gmail", "text", "Lit tes alertes emploi et envoie les candidatures par email."),
-    ("GMAIL_APP_PASSWORD", "Mot de passe d'application Gmail", "secret",
-     "16 lettres, créé sur myaccount.google.com/apppasswords. Jamais ton vrai mot de passe Google."),
+    ("MAIL_PROVIDER", "Fournisseur", "select",
+     "gmail, outlook (Outlook.com, Hotmail, Live : connexion Microsoft) ou autre (serveurs ci-dessous)."),
+    ("MAIL_ADDRESS", "Adresse email", "text", "Lit tes alertes emploi et les réponses, envoie tes candidatures."),
+    ("MAIL_PASSWORD", "Mot de passe", "secret",
+     "Gmail : mot de passe d'application (16 lettres, myaccount.google.com/apppasswords), jamais ton vrai mot de "
+     "passe. Outlook : inutile, utilise « Se connecter avec Microsoft ». Autre : celui de ta boîte."),
+    ("IMAP_HOST", "Serveur de lecture (IMAP)", "text", "Vide = celui de ton fournisseur."),
+    ("IMAP_PORT", "Port IMAP", "port", "993 en général (SSL)."),
+    ("SMTP_HOST", "Serveur d'envoi (SMTP)", "text", "Vide = celui de ton fournisseur."),
+    ("SMTP_PORT", "Port SMTP", "port", "587 avec STARTTLS, 465 avec SSL. 0 = celui du fournisseur."),
+    ("SMTP_SECURITY", "Sécurité de l'envoi", "select", "starttls (port 587) ou ssl (port 465)."),
+    ("MS_CLIENT_ID", "Identifiant de l'application Microsoft", "text",
+     "Outlook seulement. Vide = celui de JobHunter. Pour ta propre application Microsoft Entra : son "
+     "« ID d'application (client) »."),
     ("NOTIFY_BY_EMAIL", "Notifications par email si ni Discord ni Telegram", "bool", ""),
     ("DISCORD_WEBHOOK_URL", "Webhook Discord", "secret", "Salon Discord > Modifier > Intégrations > Webhooks."),
     ("TELEGRAM_BOT_TOKEN", "Jeton du bot Telegram", "secret", ""),
@@ -184,6 +195,8 @@ ENV_FIELDS: list[tuple[str, str, str, str]] = [
      "Active ensuite « Indeed et Jooble : lire l'annonce complète » dans Réglages > Sources."),
 ]
 ENV_KEYS = {k for k, *_ in ENV_FIELDS}
+SELECTS = {"LLM_PROVIDER": LLM_PROVIDERS, "MAIL_PROVIDER": ["gmail", "outlook", "autre"],
+           "SMTP_SECURITY": ["starttls", "ssl"]}
 _ENV_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=")
 
 
@@ -226,10 +239,19 @@ def update_env(changes: dict[str, str]) -> None:
     get_settings.cache_clear()
 
 
+# Serveurs de la boîte mail : vides = ceux du fournisseur (affichés en indication, jamais recopiés dans .env)
+MAIL_SERVEURS = {"IMAP_HOST": "imap_host", "IMAP_PORT": "imap_port", "SMTP_HOST": "smtp_host",
+                 "SMTP_PORT": "smtp_port", "SMTP_SECURITY": "smtp_security"}
+
+
 def env_context() -> list[dict]:
+    from app.config import MAIL_PRESETS
     values = read_env()
     s = get_settings()
     current = {k: str(getattr(s, k.lower(), "") if values.get(k) is None else values[k]) for k in ENV_KEYS}
+    preset = MAIL_PRESETS.get(s.mail_provider, MAIL_PRESETS["autre"])
+    for k in MAIL_SERVEURS:
+        current[k] = values.get(k) or ""
     out = []
     for key, label, kind, hint in ENV_FIELDS:
         v = current.get(key, "")
@@ -237,7 +259,8 @@ def env_context() -> list[dict]:
             v = str(getattr(s, key.lower())).lower() in ("true", "1", "yes", "on")
         out.append({"key": key, "label": label, "kind": kind, "hint": hint,
                     "value": "" if kind == "secret" else v, "filled": bool(current.get(key)),
-                    "options": LLM_PROVIDERS if key == "LLM_PROVIDER" else None})
+                    "options": SELECTS.get(key),
+                    "placeholder": str(preset.get(MAIL_SERVEURS[key], "")) if key in MAIL_SERVEURS else ""})
     return out
 
 
@@ -249,14 +272,17 @@ def save_env_form(form) -> None:
                 changes[key] = ""
             elif str(form.get(key, "")).strip():
                 v = str(form.get(key)).strip()
-                changes[key] = v.replace(" ", "") if key == "GMAIL_APP_PASSWORD" else v
+                gmail = str(form.get("MAIL_PROVIDER", "")) == "gmail"
+                changes[key] = v.replace(" ", "") if key == "MAIL_PASSWORD" and gmail else v
             continue                                  # champ vide = clé inchangée
         if kind == "bool":
             changes[key] = "true" if checked(form, key) else "false"
             continue
         v = str(form.get(key, "")).strip()
-        if kind == "select" and v not in LLM_PROVIDERS:
-            raise ReglageError(f"{label} : choisis parmi {', '.join(LLM_PROVIDERS)}")
+        if kind == "select" and v not in SELECTS[key] and not (key == "SMTP_SECURITY" and not v):
+            raise ReglageError(f"{label} : choisis parmi {', '.join(SELECTS[key])}")
+        if kind == "port":                            # vide = valeur par défaut (jamais « PORT= » dans .env)
+            v = str(to_int(v, label, 0, 65535)) if v else str(C.Settings.model_fields[key.lower()].default)
         if kind == "int" and v:
             v = str(to_int(v, label, 1, 10))
         if kind == "float" and v:
@@ -269,8 +295,13 @@ def save_env_form(form) -> None:
             v = f"{f:g}"
         if key in ("LLM_MODEL_SCORER", "LLM_MODEL_WRITER") and not v:
             raise ReglageError(f"{label} : ne peut pas être vide")
-        if key == "GMAIL_ADDRESS" and v and "@" not in v:
-            raise ReglageError("Adresse Gmail invalide")
+        if key == "MAIL_ADDRESS" and v and ("@" not in v or " " in v):
+            raise ReglageError("Adresse email invalide")
+        if key in MAIL_SERVEURS and kind != "port":       # un port vide n'est jamais écrit (voir plus haut)
+            from app.config import MAIL_PRESETS
+            preset = MAIL_PRESETS.get(str(form.get("MAIL_PROVIDER", "")), {})
+            if v and v == str(preset.get(MAIL_SERVEURS[key], "")):
+                v = ""                                # = celui du fournisseur : rien à retenir
         changes[key] = v
     # Une clé absente du fichier et laissée à sa valeur par défaut n'est pas ajoutée (fichier plus lisible)
     present = read_env()
@@ -403,6 +434,28 @@ def _heure(value: Any) -> str:
     return f"{int(m.group(1))}:{int(m.group(2) or 0):02d}"
 
 
+def villes_rayons_form(form, defaut: int = 40) -> tuple[list[str], dict[str, int]]:
+    """Lignes « ville » + « rayon » (champs répétés) -> (villes, {ville: rayon en km}). Une ligne sans ville est
+    ignorée, un rayon vide prend le rayon par défaut. Ancien formulaire (une ville par ligne dans « villes ») :
+    accepté aussi, avec le rayon par défaut."""
+    from app import geo
+    getlist = getattr(form, "getlist", None)
+    villes_in = [str(v) for v in getlist("ville")] if getlist else []
+    rayons_in = [str(r) for r in getlist("rayon")] if getlist else []
+    if not villes_in and form.get("villes"):
+        villes_in = lines(form.get("villes"))
+    villes, rayons, vus = [], {}, set()
+    for i, v in enumerate(villes_in):
+        v = v.strip()
+        if not v or geo.norm(v) in vus:
+            continue
+        vus.add(geo.norm(v))
+        brut = rayons_in[i].strip() if i < len(rayons_in) else ""
+        villes.append(v)
+        rayons[v] = to_int(brut, f"Rayon autour de {v}", 0, 500) if brut else defaut
+    return villes, rayons
+
+
 def criteres_changes(section: str, form) -> dict[tuple, Any]:
     f = form
     if section == "fonctionnalites":
@@ -418,15 +471,21 @@ def criteres_changes(section: str, form) -> dict[tuple, Any]:
         refuses = keep_order("refuse", cur.get("refuses") or [])
         if not acceptes:
             raise ReglageError("Accepte au moins un type de contrat")
+        from app import geo
+        loc = load_criteres().get("localisation") or {}
+        villes, rayons = villes_rayons_form(f, int(loc.get("rayon_km", geo.RAYON_DEFAUT_KM) or 0))
+        probleme = geo.message_introuvables([*villes, *lines(f.get("zones_acceptees"))])
+        if probleme:
+            raise ReglageError(probleme)
         return {
             ("postes_cibles",): lines(f.get("postes_cibles")),
             ("titres_proches",): lines(f.get("titres_proches")),
             ("exclusions_titre",): lines(f.get("exclusions_titre")),
             ("entreprises_exclues",): lines(f.get("entreprises_exclues")),
-            ("localisation", "villes"): lines(f.get("villes")),
+            ("localisation", "villes"): villes,
+            ("localisation", "rayons_km"): rayons,
             ("localisation", "zones_acceptees"): lines(f.get("zones_acceptees")),
             ("localisation", "full_remote_accepte"): checked(f, "full_remote_accepte"),
-            ("localisation", "rayon_km"): to_int(f.get("rayon_km", 0), "Rayon", 0, 500),
             ("teletravail", "minimum_jours_par_semaine"): to_int(f.get("tt_min", 0), "Télétravail minimum", 0, 5),
             ("teletravail", "accepte_presentiel_si_ville_cible"): checked(f, "presentiel_ville_cible"),
             ("salaire", "brut_annuel_min"): to_int(f.get("salaire_min", 0), "Salaire minimum", 0, 500000),
@@ -533,6 +592,9 @@ def _agregateurs_changes(f) -> dict[tuple, Any]:
     for name in names:
         _opt(out, cur, ("sourcing", name, "actif"), checked(f, f"{name}_actif"), False)
         _opt(out, cur, ("sourcing", name, "mots_cles"), lines(f.get(f"{name}_mots")), [])
+    if "vie_form" in f:                # VIE : l'interrupteur est dans Fonctionnalités
+        _opt(out, cur, ("sourcing", "vie", "pays"), lines(f.get("vie_pays")), [])
+        _opt(out, cur, ("sourcing", "vie", "mots_cles"), lines(f.get("vie_mots")), [])
     if "arbeitnow_form" in f:          # Arbeitnow : pas de mots-clés (l'API ne cherche pas), tri sur les intitulés
         _opt(out, cur, ("sourcing", "arbeitnow", "actif"), checked(f, "arbeitnow_actif"), False)
         _opt(out, cur, ("sourcing", "arbeitnow", "teletravail_etranger"), checked(f, "arbeitnow_etranger"), True)

@@ -1,4 +1,4 @@
-"""Suivi des réponses : lit ta boîte Gmail (IMAP, lecture seule) et relie chaque réponse à ta candidature.
+"""Suivi des réponses : lit ta boîte mail (IMAP, lecture seule) et relie chaque réponse à ta candidature.
 
 Toutes les 2 heures :
   1. les emails récents sont lus EN-TÊTES SEULEMENT (expéditeur, objet, fil) ; rien n'est marqué lu ni supprimé ;
@@ -18,7 +18,6 @@ data/oppositions.json : JobHunter ne leur écrit plus jamais (ni relance, ni nou
 from __future__ import annotations
 
 import email
-import imaplib
 import logging
 import re
 from dataclasses import dataclass, field
@@ -122,15 +121,14 @@ def is_bounce(m: Mail) -> bool:
 def fetch_mails(days: int, wanted: Callable[[Mail], bool]) -> Iterable[Mail]:
     """Emails de la boîte de réception (et du dossier Spam) des `days` derniers jours.
     En-têtes d'abord ; le corps n'est téléchargé que pour les emails retenus par `wanted`."""
-    from app.agents.alerts import _junk_folders
+    from app import mailbox
     s = get_settings()
-    if not (s.gmail_address and s.gmail_app_password):
+    if not mailbox.configured(s):
         return
     since = (datetime.now() - timedelta(days=days)).strftime("%d-%b-%Y")
-    imap = imaplib.IMAP4_SSL(s.imap_host)
+    imap = mailbox.imap_connect()
     try:
-        imap.login(s.gmail_address, s.gmail_app_password.replace(" ", ""))
-        for box in ["INBOX", *_junk_folders(imap)]:
+        for box in ["INBOX", *mailbox.junk_folders(imap)]:
             typ, _ = imap.select(f'"{box}"', readonly=True)
             if typ != "OK":
                 continue
@@ -143,7 +141,7 @@ def fetch_mails(days: int, wanted: Callable[[Mail], bool]) -> Iterable[Mail]:
                     continue
                 head = email.message_from_bytes(raw[0][1], policy=default_policy)
                 m = mail_from_message(head, with_body=False)
-                if m.sender == s.gmail_address.lower() or not wanted(m):
+                if m.sender == s.mail_address.lower() or not wanted(m):
                     continue
                 typ, full = imap.fetch(num, "(BODY.PEEK[])")
                 if typ == "OK" and full and isinstance(full[0], tuple):
@@ -281,7 +279,7 @@ def apply_reply(db: Session, offer: Offer, m: Mail, r: ReponseRecruteur, how: st
     cat = r.categorie if r.concerne_candidature else "ignore"
     msg = InboxMessage(message_id=m.message_id[:500], offer_id=offer.id, sender=f"{m.sender_name} <{m.sender}>"[:300],
                        subject=m.subject[:500], received_at=m.date or datetime.now(timezone.utc), category=cat,
-                       summary=r.resume, action=r.action, matched_by=how)
+                       summary=r.resume, action=r.action, matched_by=how, body=(m.body or "")[:20000] or None)
     db.add(msg)
     a = offer.application
     if cat in ("refus", "entretien", "test", "offre", "autre") and a is not None:
@@ -297,7 +295,8 @@ def apply_reply(db: Session, offer: Offer, m: Mail, r: ReponseRecruteur, how: st
             a.interview_note = note[:2000]
     db.flush()
     if cat not in ("ignore", "accuse_reception"):
-        icon = {"refus": "📪", "offre": "🎉", "entretien": "🎉", "test": "📝"}.get(cat, "📬")
+        # L'icône donne aussi le type dans l'onglet Notifications (app/notifications.py) : 📅 = entretien
+        icon = {"refus": "📪", "offre": "🎉", "entretien": "📅", "test": "🧪"}.get(cat, "📬")
         todo = f"\nÀ faire : {r.action}" if r.action else ""
         notify(f"{icon} Réponse de {offer.company} ({LABELS[cat]}) : {offer.title}\n{r.resume}{todo}\n"
                f"Tu réponds toi-même depuis ta boîte mail. {offer_link(offer.id)}")
@@ -330,7 +329,8 @@ def apply_bounce(db: Session, m: Mail, notify=None) -> list[int]:
     if not db.scalar(select(InboxMessage.id).where(InboxMessage.message_id == m.message_id[:500])):
         db.add(InboxMessage(message_id=m.message_id[:500], offer_id=touched[0] if touched else None,
                             sender=m.sender[:300], subject=m.subject[:500], received_at=m.date, category="rebond",
-                            summary=", ".join(sorted(recipients & {r.to_addr for r in rows})) or None, matched_by="rebond"))
+                            summary=", ".join(sorted(recipients & {r.to_addr for r in rows})) or None, matched_by="rebond",
+                            body=(m.body or "")[:20000] or None))
     db.flush()
     return touched
 
@@ -361,7 +361,7 @@ def apply_stop(offer: Offer, m: Mail, notify=None) -> bool:
 
 
 def run_inbox(db: Session, mails: Optional[Iterable[Mail]] = None, llm=None, notify=None) -> InboxReport:
-    """Une passe de lecture. `mails` et `llm` injectables (tests) ; par défaut : Gmail + IA du .env."""
+    """Une passe de lecture. `mails` et `llm` injectables (tests) ; par défaut : ta boîte mail + IA du .env."""
     from app import features
     rep = InboxReport()
     if not features.enabled("suivi_reponses"):

@@ -27,9 +27,9 @@ class Feature:
 FEATURES: list[Feature] = [
     Feature("alertes", ("alertes_email", "actif"), False,
             "Alertes emploi par email",
-            "Lit dans Gmail les alertes LinkedIn, Indeed, Welcome to the Jungle… toutes les 2 h et crée les offres.",
-            needs="gmail",
-            off_effect="Gmail n'est plus lu."),
+            "Lit dans ta boîte mail les alertes LinkedIn, Indeed, Welcome to the Jungle… toutes les 2 h et crée les offres.",
+            needs="mail",
+            off_effect="Ta boîte mail n'est plus lue."),
     Feature("pages_carrieres", ("fonctionnalites", "pages_carrieres"), True,
             "Veille des pages carrières",
             "Chaque matin à 7 h 40, lit les offres des entreprises que tu vises (Teamtailor, Lever, Ashby…).",
@@ -52,15 +52,15 @@ FEATURES: list[Feature] = [
             off_effect="rien ne part sans ton clic."),
     Feature("suivi_reponses", ("suivi_reponses", "actif"), True,
             "Suivi des réponses des recruteurs",
-            "Lit ta boîte Gmail toutes les 2 h, reconnaît les réponses à tes candidatures (refus, entretien, test…) "
+            "Lit ta boîte mail toutes les 2 h, reconnaît les réponses à tes candidatures (refus, entretien, test…) "
             "et met le statut à jour. Ne répond jamais à ta place.",
-            needs="gmail",
+            needs="mail",
             off_effect="tu notes toi-même « Entretien obtenu » ou « Refus » sur chaque fiche."),
     Feature("relances", ("relances", "actif"), False,
             "Relance unique à J+7",
             "Relance une seule fois, dans le même fil, les candidatures envoyées par email restées sans réponse. "
             "Vérifie d'abord qu'aucune réponse n'est arrivée.",
-            needs="gmail",
+            needs="mail",
             off_effect="les candidatures à relancer sont listées sur le dashboard et dans le compte rendu."),
     Feature("spontanees", ("spontanees", "actif"), False,
             "Candidatures spontanées",
@@ -68,6 +68,13 @@ FEATURES: list[Feature] = [
             "leur adresse publique, puis prépare un email court avec ton CV.",
             needs="llm",
             off_effect="seules les offres publiées sont traitées."),
+    Feature("vie", ("sourcing", "vie", "actif"), False,
+            "Offres VIE (Volontariat International en Entreprise)",
+            "Chaque matin, lit les offres VIE du site officiel de Business France (Mon Volontariat International) "
+            "proches de tes postes, dans les pays que tu acceptes (Réglages → Sources). Elles portent l'étiquette VIE "
+            "et échappent au filtre de zone. Le site n'a pas d'API publique : JobHunter lit celle de sa page de "
+            "recherche, qui peut changer sans prévenir.",
+            off_effect="aucune offre VIE n'est lue."),
     Feature("recap", ("compte_rendu", "actif"), True,
             "Compte rendu du matin",
             "Chaque matin : réponses reçues, envois, ce qui t'attend, problèmes et échéances. Part même quand rien "
