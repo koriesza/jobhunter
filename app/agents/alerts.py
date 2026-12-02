@@ -439,23 +439,28 @@ def run_alert_sourcing(db: Session, messages: Optional[Iterable[tuple[str, str, 
             db.query(ProcessedEmail).filter(
                 ProcessedEmail.processed_at >= datetime.now().astimezone() - timedelta(days=int(cfg.get("jours", 3)) + 1)
             ).delete(synchronize_session=False)
-            db.flush()
+            db.commit()   # avant la lecture des emails : la base ne reste pas verrouillée pendant ce temps
         messages = fetch_alert_emails(int(cfg.get("jours", 3)), cfg.get("expediteurs", []))
 
     pending: list[tuple[JobLink, str]] = []
+    # Emails marqués « traités » seulement à la fin : les offres, elles, sont enregistrées une à une (la base
+    # n'est pas verrouillée pendant la lecture des pages) ; si le passage s'interrompt, les emails sont relus.
+    processed: list[ProcessedEmail] = []
+    seen: set[str] = set()
     for msg_id, sender, html in messages:
-        if db.scalar(select(ProcessedEmail.id).where(ProcessedEmail.message_id == msg_id[:500])):
+        if msg_id[:500] in seen or db.scalar(select(ProcessedEmail.id).where(ProcessedEmail.message_id == msg_id[:500])):
             continue
+        seen.add(msg_id[:500])
         rep.emails += 1
         links = extract_job_links(html)
         rep.links += len(links)
         pending += [(l, msg_id) for l in links]
-        db.add(ProcessedEmail(message_id=msg_id[:500], sender=sender[:300], offers_found=len(links)))
-    db.flush()
+        processed.append(ProcessedEmail(message_id=msg_id[:500], sender=sender[:300], offers_found=len(links)))
 
     limit = int(cfg.get("max_offres_par_passage", 40))
     pending = [(l, m) for l, m in pending if not _already(db, l)][:limit]
     if not pending:
+        db.add_all(processed)
         db.commit()
         return rep
 
@@ -495,6 +500,7 @@ def run_alert_sourcing(db: Session, messages: Optional[Iterable[tuple[str, str, 
                 salary_min=info["salary_min"], salary_max=info["salary_max"], description=info["description"],
                 deadline=parse_deadline(info.get("deadline")),
             )
+            db.commit()
             if offer:
                 rep.created.append(offer.id)
             time.sleep(random.uniform(2, 5))   # rythme humain
@@ -504,6 +510,7 @@ def run_alert_sourcing(db: Session, messages: Optional[Iterable[tuple[str, str, 
     else:
         with _browser_page() as page:
             work(page)
+    db.add_all(processed)
     db.commit()
     log.info("Alertes : %d emails, %d liens, %d nouvelles offres (%d partielles)",
              rep.emails, rep.links, len(rep.created), rep.partial)
