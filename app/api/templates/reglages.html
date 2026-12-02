@@ -135,17 +135,18 @@
       <div class="panel">
         <h2>Lieu et télétravail</h2>
         <div class="grid-2">
-          {{ list_field('villes', 'Villes visées', loc.get('villes'), 'Indiquées à l’IA pour la note de localisation.', 4) }}
-          {{ list_field('zones_acceptees', 'Zones acceptées (filtre sans IA)', loc.get('zones_acceptees'), 'Une offre dont le lieu ne contient aucun de ces mots, et qui ne parle pas de télétravail, est écartée avant l’IA. Mets villes, départements (« 35 ») et « remote ».', 8) }}
+          {% set rk = loc.get('rayons_km') or {} %}{% set vr = [] %}
+          {% for v in loc.get('villes') or [] %}{% set _ = vr.append((v, rk.get(v, loc.get('rayon_km', 40)))) %}{% endfor %}
+          {{ ui.villes_rayons(vr, loc.get('rayon_km', 40), 'Villes visées et rayon', 'N’importe où en France, chacune avec son rayon (ex. Rennes 40 km, Paris 10 km). Une offre plus loin, à vol d’oiseau, est écartée avant l’IA, sauf en télétravail complet.') }}
+          {{ list_field('zones_acceptees', 'Lieux acceptés en plus', loc.get('zones_acceptees'), 'Facultatif : un département entier (« Morbihan », « 56 ») ou une commune précise, sans rayon. Le télétravail est déjà accepté.', 6) }}
         </div>
         <div class="field-row">
-          {{ num('rayon_km', 'Rayon autour des villes', loc.get('rayon_km', 40), 0, 500, suffix='km', hint='Indicatif, pour l’IA.') }}
           {{ num('tt_min', 'Télétravail minimum hors villes visées', tt.get('minimum_jours_par_semaine', 2), 0, 5, suffix='jours / sem.') }}
           {{ num('salaire_min', 'Salaire minimum', sal.get('brut_annuel_min', 30000), 0, 500000, 1000, suffix='€ brut / an', hint='Écarte seulement les offres qui affichent un maximum plus bas.') }}
         </div>
         <div class="switches">
           {{ ui.switch('full_remote_accepte', 'Full remote accepté', loc.get('full_remote_accepte', true)) }}
-          {{ ui.switch('presentiel_ville_cible', 'Présentiel accepté dans mes villes', tt.get('accepte_presentiel_si_ville_cible', true), 'Un poste 100 % sur site à Rennes ou Vannes reste valable.') }}
+          {{ ui.switch('presentiel_ville_cible', 'Présentiel accepté dans mes villes', tt.get('accepte_presentiel_si_ville_cible', true), 'Un poste 100 % sur site dans une de tes villes reste valable.') }}
         </div>
       </div>
 
@@ -211,7 +212,7 @@
     <form method="post" action="/reglages/criteres/sources" data-dirty-form>
       <div class="panel">
         <h2>Alertes email</h2>
-        <div class="switches">{{ ui.switch('alertes_actif', 'Lire les alertes emploi dans Gmail', al.get('actif', true), 'Toutes les 2 h, de 7 h à 21 h. Lecture seule : rien n’est supprimé ni marqué comme lu.') }}
+        <div class="switches">{{ ui.switch('alertes_actif', 'Lire les alertes emploi dans ta boîte mail', al.get('actif', true), 'Toutes les 2 h, de 7 h à 21 h. Lecture seule : rien n’est supprimé ni marqué comme lu.') }}
           <input type="hidden" name="firecrawl_form" value="1">
           {{ ui.switch('alertes_firecrawl', 'Indeed et Jooble : lire l’annonce complète avec Firecrawl', al.get('firecrawl', false), 'Les alertes Indeed et Jooble ne donnent qu’un extrait. Si l’annonce n’est pas chez l’employeur, sa page Indeed ou Jooble est lue par Firecrawl (firecrawl.dev), depuis ses serveurs : ta box n’est pas exposée. Clé à coller dans l’onglet Connexions ; gratuit jusqu’à 1 000 annonces par mois, et seulement pour les offres qui passent tes filtres. Les conditions d’utilisation d’Indeed interdisent la lecture automatique de ses pages : à activer en connaissance de cause.' ~ ('' if has_firecrawl else ' Clé Firecrawl absente : rien ne sera lu.')) }}</div>
         <div class="grid-2">
@@ -248,6 +249,15 @@
           {{ list_field('adzuna_mots', 'Mots-clés Adzuna', adz.get('mots_cles'), 'ex. marketing digital, growth', 4) }}
           {{ list_field('himalayas_mots', 'Mots-clés Himalayas', him.get('mots_cles'), 'ex. growth marketing', 4) }}
           {{ list_field('jobicy_mots', 'Mots-clés Jobicy', jcy.get('mots_cles'), 'ex. marketing automation', 4) }}
+        </div>
+      </div>
+      <div class="panel" id="vie">
+        <h2>Offres VIE <span class="meta">Volontariat International en Entreprise</span></h2>
+        {% set vie = src.get('vie') or {} %}<input type="hidden" name="vie_form" value="1">
+        <p class="muted">Offres du site officiel de Business France (Mon Volontariat International), lues chaque matin si la fonctionnalité est active (onglet <a href="{{ tab_href('fonctionnalites') }}">Fonctionnalités</a> : {{ 'active' if feature('vie', c) else 'coupée' }}). Elles portent l’étiquette VIE et ne passent pas par le filtre de zone : seulement par les pays acceptés ci-dessous. Le VIE est ouvert de 18 à 28 ans, aux ressortissants de l’Espace économique européen.</p>
+        <div class="grid-2">
+          {{ list_field('vie_pays', 'Pays acceptés', vie.get('pays'), 'En français ou en anglais (« Allemagne », « Canada »). Vide = tous les pays.', 5) }}
+          {{ list_field('vie_mots', 'Mots-clés de recherche', vie.get('mots_cles'), 'Vide = tes postes cibles. Les intitulés sont ensuite triés comme pour les autres sources.', 5) }}
         </div>
       </div>
       <div class="panel">
@@ -297,7 +307,7 @@
           <div class="grid-3">
             {{ list_field('spont_naf', 'Codes NAF', sp.get('codes_naf'), 'ex. 73.11Z (agences de pub), 62.01Z (programmation). Vide = pub, communication, conseil, informatique, logiciels.', 6) }}
             {{ list_field('spont_tranches', 'Tranches d’effectif INSEE', sp.get('tranches_effectif'), '11 = 10-19, 12 = 20-49, 21 = 50-99, 22 = 100-199 salariés', 4) }}
-            {{ list_field('spont_deps', 'Départements', sp.get('departements'), 'Vide = déduits de tes villes (Rennes 35, Vannes 56, Paris 75…)', 4) }}
+            {{ list_field('spont_deps', 'Départements', sp.get('departements'), 'Vide = départements de tes villes, déduits automatiquement.', 4) }}
           </div>
         </details>
       </div>
@@ -533,7 +543,7 @@
     <form method="post" action="/reglages/connexions" data-dirty-form autocomplete="off">
       {% for group, keys in [
           ('Intelligence artificielle', ['LLM_PROVIDER','LLM_MODEL_SCORER','LLM_MODEL_WRITER','LLM_FALLBACK_MODEL','MISTRAL_API_KEY','GEMINI_API_KEY','OPENAI_API_KEY','ANTHROPIC_API_KEY','OLLAMA_BASE_URL','LLM_TIMEOUT_S','LLM_MAX_RETRIES']),
-          ('Gmail', ['GMAIL_ADDRESS','GMAIL_APP_PASSWORD']),
+          ('Boîte mail', ['MAIL_PROVIDER','MAIL_ADDRESS','MAIL_PASSWORD','IMAP_HOST','IMAP_PORT','SMTP_HOST','SMTP_PORT','SMTP_SECURITY','MS_CLIENT_ID']),
           ('Notifications', ['NOTIFY_BY_EMAIL','DISCORD_WEBHOOK_URL','TELEGRAM_BOT_TOKEN','TELEGRAM_CHAT_ID','DASHBOARD_URL']),
           ('Sources d’offres', ['JOOBLE_API_KEY','ADZUNA_APP_ID','ADZUNA_APP_KEY'])] %}
       <div class="panel">
@@ -553,6 +563,7 @@
           <div class="field">
             <label for="env-{{ f.key }}">{{ f.label }}</label>
             <select id="env-{{ f.key }}" name="{{ f.key }}">
+              {% if f.key == 'SMTP_SECURITY' %}<option value="" {% if not f.value %}selected{% endif %}>Celle du fournisseur{% if f.placeholder %} ({{ f.placeholder }}){% endif %}</option>{% endif %}
               {% for o in f.options %}<option value="{{ o }}" {% if o == f.value %}selected{% endif %}>{{ o }}</option>{% endfor %}
             </select>
             {% if f.hint %}<p class="hint">{{ f.hint }}</p>{% endif %}
@@ -560,7 +571,7 @@
           {% else %}
           <div class="field">
             <label for="env-{{ f.key }}">{{ f.label }}</label>
-            <input type="{{ 'number' if f.kind in ('int','float') else 'email' if f.key == 'GMAIL_ADDRESS' else 'text' }}" id="env-{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}" {% if f.kind == 'float' %}step="any"{% endif %} spellcheck="false">
+            <input type="{{ 'number' if f.kind in ('int','float','port') else 'email' if f.key == 'MAIL_ADDRESS' else 'text' }}" id="env-{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}" {% if f.placeholder %}placeholder="{{ f.placeholder }}"{% endif %} {% if f.kind == 'float' %}step="any"{% endif %} spellcheck="false">
             {% if f.hint %}<p class="hint">{{ f.hint }}</p>{% endif %}
           </div>
           {% endif %}
@@ -576,9 +587,21 @@
       <p class="muted">Enregistre d’abord, puis vérifie que tout répond.</p>
       <div class="test-btns">
         <form method="post" action="/reglages/tester/llm"><button class="btn" type="submit">{{ ui.icon('play') }}Tester l’IA</button></form>
-        <form method="post" action="/reglages/tester/gmail"><button class="btn" type="submit">{{ ui.icon('play') }}Tester Gmail</button></form>
+        <form method="post" action="/reglages/tester/mail"><button class="btn" type="submit" title="Lecture, puis envoi d’un email à toi-même et relecture (jusqu’à 30 s)">{{ ui.icon('play') }}Tester la boîte mail</button></form>
         <form method="post" action="/reglages/tester/notif"><button class="btn" type="submit">{{ ui.icon('send') }}Envoyer une notification de test</button></form>
       </div>
+    </div>
+    <div class="panel panel-after" id="outlook">
+      <h2>Outlook / Hotmail : connexion Microsoft</h2>
+      <p class="muted">Outlook.com n’accepte plus de mot de passe pour lire ou envoyer depuis une application : il faut te connecter avec ton compte Microsoft. Active aussi l’IMAP dans Outlook : <a href="https://outlook.live.com/mail/0/options/mail/forwarding" target="_blank" rel="noopener">Paramètres → Courrier → Transfert et IMAP {{ ui.icon('external') }}</a>.</p>
+      {% if boite.ms_connecte %}
+      <p><span class="tag tag-ok">connectée</span> {{ boite.ms_adresse or boite.adresse }}</p>
+      <form method="post" action="/mail/microsoft/deconnexion" class="test-btns"><input type="hidden" name="retour" value="/reglages#connexions"><button class="btn btn-quiet" type="submit">Se déconnecter</button></form>
+      {% elif boite.ms_disponible %}
+      <p class="test-btns"><a class="btn" href="/mail/microsoft/connexion?retour=/reglages%23connexions">{{ ui.icon('external') }}Se connecter avec Microsoft</a></p>
+      {% else %}
+      <p class="hint">Connexion Microsoft pas encore activée : il manque l’identifiant de l’application Microsoft (champ ci-dessus, ou fourni avec JobHunter).</p>
+      {% endif %}
     </div>
   </section>
   {% endif %}

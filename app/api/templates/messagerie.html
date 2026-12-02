@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Messagerie — JobHunter{% endblock %}
+
+{% block topbar %}
+<div class="topbar-actions">
+  <a class="btn btn-quiet" href="/">{{ ui.icon('back') }}Toutes les offres</a>
+</div>
+{% endblock %}
+
+{% macro statut(f) -%}<span class="st" data-tone="{{ f.ton }}">{{ f.statut }}</span>{%- endmacro %}
+
+{% block content %}
+<div class="msg"{% if courant %} data-fil-ouvert{% endif %}>
+  <aside class="msg-fils" aria-label="Fils de discussion">
+    <div class="listbar">
+      <h1>Messagerie</h1>
+      <span class="muted">{{ nb_tous }} fil{{ 's' if nb_tous != 1 }}</span>
+    </div>
+    <nav class="msg-filtres" aria-label="Filtrer les fils">
+      {% for key, label in filtres.items() %}
+      <a class="chip" href="{{ request.url.path }}{{ '?filtre=' ~ key if key }}" aria-pressed="{{ 'true' if filtre == key else 'false' }}">{{ label }}</a>
+      {% endfor %}
+    </nav>
+    {% if fils %}
+    <ul class="msg-liste">
+      {% for f in fils %}
+      <li>
+        <a class="msg-fil" href="/messagerie/{{ f.offer.id }}{{ '?filtre=' ~ filtre if filtre }}"{% if courant and courant.offer.id == f.offer.id %} aria-current="true"{% endif %}{% if f.non_lu %} data-non-lu{% endif %}>
+          <span class="msg-fil-haut">
+            <b class="msg-fil-ent">{{ f.offer.company }}</b>
+            {% if f.non_lu %}<span class="notif-dot" aria-hidden="true"></span><span class="sr-only">nouvelle réponse</span>{% endif %}
+            <span class="msg-fil-date">{{ ui.when(f.derniere) }}</span>
+          </span>
+          <span class="msg-fil-poste">{{ f.offer.title }}</span>
+          <span class="msg-fil-bas">{{ statut(f) }}<span class="msg-fil-apercu">{{ f.apercu }}</span></span>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <div class="panel empty">
+      <strong>{{ 'Aucun fil pour ce filtre' if filtre else 'Aucun échange pour l’instant' }}</strong>
+      {% if not filtre %}Tes candidatures envoyées, relances, réponses des recruteurs et rebonds s’afficheront ici, regroupés par entreprise.{% endif %}
+    </div>
+    {% endif %}
+  </aside>
+
+  <section class="msg-conv" aria-label="Conversation">
+    {% if courant %}
+    {% set o = courant.offer %}
+    <header class="msg-conv-head">
+      <a class="btn btn-quiet btn-sm msg-retour" href="/messagerie{{ '?filtre=' ~ filtre if filtre }}">{{ ui.icon('back') }}Tous les fils</a>
+      <div>
+        <h2>{{ o.company }}</h2>
+        <p class="muted">{{ o.title }} · {{ statut(courant) }} · <a href="/offers/{{ o.id }}">Voir l’offre</a></p>
+      </div>
+    </header>
+    {% if flash %}<div class="callout" data-tone="{{ flash.tone }}" role="status">{{ ui.icon('check') }}<p>{{ flash.text }}</p></div>{% endif %}
+
+    <ol class="msg-messages">
+      {% for m in courant.messages %}
+      <li class="msg-bulle" data-sens="{{ m.sens }}" data-ton="{{ m.ton }}">
+        <div class="msg-bulle-tete">
+          <b>{{ m.titre }}</b>
+          <span class="muted">{{ ui.when(m.quand, 'local') }}</span>
+        </div>
+        {% if m.sens != 'systeme' %}<p class="msg-adresses">{{ 'À' if m.sens == 'envoye' else 'De' }} : {{ m.a if m.sens == 'envoye' else m.de }}{% if m.objet %} · {{ m.objet }}{% endif %}</p>{% endif %}
+        {% if m.resume %}<p class="msg-resume">{{ m.resume }}</p>{% endif %}
+        {% if m.action %}<p class="msg-action"><b>À faire :</b> {{ m.action }}</p>{% endif %}
+        {% if m.texte %}
+          {% if m.resume %}
+          <details class="msg-complet"><summary>Lire l’email complet</summary><div class="msg-texte">{{ m.texte }}</div></details>
+          {% else %}
+          <div class="msg-texte">{{ m.texte }}</div>
+          {% endif %}
+        {% endif %}
+        {% if m.note %}<p class="hint">{{ m.note }}</p>{% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+
+    <div class="msg-repondre" id="repondre">
+      {% if erreur %}<div class="callout" data-tone="stop" role="alert">{{ ui.icon('alert') }}<p>{{ erreur }}</p></div>{% endif %}
+      {% if apercu %}
+      <div class="panel msg-apercu">
+        <h3>Vérifie avant d’envoyer</h3>
+        <dl class="msg-entetes">
+          <dt>À</dt><dd>{{ apercu.nom ~ ' <' ~ apercu.a ~ '>' if apercu.nom else apercu.a }}</dd>
+          <dt>Objet</dt><dd>{{ apercu.objet }}</dd>
+        </dl>
+        <div class="msg-texte msg-texte-apercu">{{ apercu.texte }}</div>
+        <p class="hint">Part depuis ta boîte mail, dans le même fil que le message du recruteur. {{ apercu.deja_aujourdhui }} email{{ 's' if apercu.deja_aujourdhui != 1 }} déjà envoyé{{ 's' if apercu.deja_aujourdhui != 1 }} aujourd’hui.</p>
+        <div class="msg-actions">
+          <form method="post" action="/messagerie/{{ o.id }}/modifier"><input type="hidden" name="corps" value="{{ apercu.corps }}"><button class="btn" type="submit">Modifier</button></form>
+          <form method="post" action="/messagerie/{{ o.id }}/envoyer"><input type="hidden" name="corps" value="{{ apercu.corps }}"><input type="hidden" name="confirme" value="1"><button class="btn btn-primary" type="submit">{{ ui.icon('send') }}Envoyer</button></form>
+        </div>
+      </div>
+      {% elif compose is not none %}
+      <form method="post" action="/messagerie/{{ o.id }}/apercu" class="panel">
+        <label for="msg-corps">Ta réponse</label>
+        <textarea id="msg-corps" name="corps" rows="10" spellcheck="true">{{ compose.corps }}</textarea>
+        {% if compose.ia %}<p class="hint">Brouillon proposé par l’IA : relis-le, complète les passages « [à compléter : …] » et modifie ce que tu veux. Rien ne part sans ta confirmation.</p>
+        {% else %}<p class="hint">Ta signature (nom, téléphone) est ajoutée automatiquement. Tu verras l’email exact avant l’envoi.</p>{% endif %}
+        <div class="msg-actions"><a class="btn btn-quiet" href="/messagerie/{{ o.id }}">Annuler</a><button class="btn btn-primary" type="submit">Voir l’aperçu avant envoi</button></div>
+      </form>
+      <form method="post" action="/messagerie/{{ o.id }}/brouillon" class="msg-ia">
+        <label for="msg-consigne">Proposer un brouillon avec l’IA <span class="meta">facultatif</span></label>
+        <div class="msg-ia-ligne">
+          <input type="text" id="msg-consigne" name="consigne" value="{{ compose.consigne or '' }}" placeholder="Consigne : accepter le créneau, demander un autre jour…">
+          <button class="btn" type="submit">{{ 'Nouveau brouillon' if compose.ia else 'Proposer un brouillon' }}</button>
+        </div>
+        <p class="hint">Remplace le texte ci-dessus. L’IA n’invente rien : ce qu’elle ne sait pas devient « [à compléter : …] ».</p>
+      </form>
+      {% elif courant.peut_repondre %}
+      <div class="msg-actions">
+        <form method="post" action="/messagerie/{{ o.id }}/brouillon"><button class="btn" type="submit">Proposer un brouillon (IA)</button></form>
+        <a class="btn btn-primary" href="/messagerie/{{ o.id }}?repondre=1#repondre">{{ ui.icon('send') }}Répondre</a>
+      </div>
+      <p class="hint">JobHunter ne répond jamais seul : tu écris ou tu modifies, tu vois l’aperçu, puis tu confirmes l’envoi.</p>
+      {% else %}
+      <p class="hint">Pas d’échange par email dans ce fil : réponds par le site de l’entreprise ou depuis ta boîte mail.</p>
+      {% endif %}
+    </div>
+    {% else %}
+    <div class="panel empty msg-vide">
+      <strong>Choisis une conversation</strong>
+      Les échanges de chaque candidature, du plus ancien au plus récent.
+    </div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

@@ -553,3 +553,83 @@ document.addEventListener("submit", function (e) {
   document.addEventListener("visibilitychange", function () { if (!document.hidden) poll(); });
   poll();   // une recherche déjà en cours (celle de 7 h 40, ou lancée depuis l'autre page) s'affiche aussi
 })();
+
+/* Villes et rayon : ajouter ou retirer une ligne (Ma recherche, assistant de démarrage) */
+(function () {
+  "use strict";
+  document.querySelectorAll("[data-villes]").forEach(function (box) {
+    var list = box.querySelector("[data-villes-list]"), tpl = box.querySelector("template[data-villes-tpl]");
+    var add = box.querySelector("[data-villes-add]");
+    if (!list || !tpl || !add) return;
+    add.hidden = false;
+    box.querySelectorAll("[data-ville-remove]").forEach(function (b) { b.hidden = false; });
+    function changed(el) { el.dispatchEvent(new Event("input", { bubbles: true })); }
+    add.addEventListener("click", function () {
+      var holder = document.createElement("ul");
+      holder.innerHTML = tpl.innerHTML.trim();
+      var row = holder.firstElementChild;
+      row.querySelector("[data-ville-remove]").hidden = false;
+      list.appendChild(row);
+      var input = row.querySelector("input[name=ville]");
+      input.focus();
+      changed(input);
+    });
+    list.addEventListener("click", function (e) {
+      var rm = e.target.closest("[data-ville-remove]");
+      if (!rm) return;
+      var row = rm.closest("[data-ville-row]");
+      var rows = list.querySelectorAll("[data-ville-row]");
+      if (rows.length > 1) {
+        var next = row.nextElementSibling || row.previousElementSibling;
+        row.remove();
+        (next.querySelector("input[name=ville]") || add).focus();
+        changed(list);
+      } else {
+        var v = row.querySelector("input[name=ville]");
+        v.value = "";
+        v.focus();
+        changed(v);
+      }
+    });
+  });
+})();
+
+/* Assistant, « Ta boîte mail » : seuls les champs du fournisseur choisi (sans JavaScript, tout est visible) */
+(function () {
+  "use strict";
+  var form = document.querySelector("[data-mail-form]");
+  if (!form) return;
+  var exemples = { gmail: "prenom.nom@gmail.com", outlook: "prenom.nom@outlook.fr", autre: "prenom.nom@orange.fr" };
+  function maj() {
+    var c = form.querySelector("input[name=provider]:checked");
+    var v = c ? c.value : "gmail";
+    form.querySelectorAll("[data-pour]").forEach(function (el) {
+      el.hidden = el.getAttribute("data-pour").split(" ").indexOf(v) < 0;
+    });
+    var mail = form.querySelector("input[name=mail_address]");
+    if (mail) mail.placeholder = exemples[v] || "";
+  }
+  form.addEventListener("change", function (e) { if (e.target.name === "provider") maj(); });
+  maj();
+})();
+
+/* Pastille des notifications non lues : rafraîchie toutes les minutes */
+(function () {
+  "use strict";
+  var badge = document.querySelector("[data-notif-badge]");
+  if (!badge || !window.fetch) return;
+  function maj() {
+    if (document.hidden) return;
+    fetch("/notifications/compte", { headers: { Accept: "application/json" } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d) return;
+        var n = d.non_lues || 0;
+        badge.hidden = n === 0;
+        badge.lastChild.textContent = n < 100 ? String(n) : "99+";
+      })
+      .catch(function () {});
+  }
+  setInterval(maj, 60000);
+  document.addEventListener("visibilitychange", maj);
+})();

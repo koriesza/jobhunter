@@ -25,9 +25,18 @@ log = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    from app import config
+    from app.migration import migrer_criteres, migrer_env
     from app.worker import runtime
     init_db()
+    try:
+        migrer_env(config.ENV_PATH)    # GMAIL_* -> MAIL_* (2.6) : sans effet une fois fait
+    except Exception as e:  # noqa: BLE001 — jamais bloquant : les anciens noms restent lus (app/config.py)
+        log.warning("Migration du .env non faite : %s", e)
+    migrer_criteres()          # zones déduites des villes (2.6) : sans effet une fois fait
     runtime.start()            # tâches de fond et planning, dans ce même programme
+    from app.worker.tasks import zone_tick
+    zone_tick.delay()          # offres revues si la zone a changé depuis le dernier lancement
     yield
     runtime.stop()
 
@@ -142,6 +151,26 @@ from app import features as _features  # noqa: E402
 templates.env.globals["feature"] = _features.enabled
 
 
+def _notif_non_lues() -> int:
+    from app import notifications
+    return notifications.non_lues()
+
+
+templates.env.globals["notif_non_lues"] = _notif_non_lues     # pastille de l'onglet Notifications
+
+
+def _messagerie_non_lus() -> int:
+    from app import messagerie
+    try:
+        with SessionLocal() as s:
+            return messagerie.non_lus(s)
+    except Exception:  # noqa: BLE001 — base pas encore créée (premier lancement) : pas de pastille
+        return 0
+
+
+templates.env.globals["messagerie_non_lus"] = _messagerie_non_lus   # fils avec une réponse pas encore ouverte
+
+
 def _maj_info():
     from app import maj
     try:
@@ -207,6 +236,14 @@ from app.api.reglages_web import router as reglages_router  # noqa: E402  (ongle
 app.include_router(reglages_router)
 from app.api.bienvenue import router as bienvenue_router, should_show as _bienvenue_a_montrer  # noqa: E402
 app.include_router(bienvenue_router)
+from app.api.mail_web import router as mail_router  # noqa: E402  (connexion Microsoft pour Outlook)
+app.include_router(mail_router)
+from app.api.notifications_web import router as notifications_router  # noqa: E402  (onglet Notifications)
+app.include_router(notifications_router)
+from app.api.messagerie_web import router as messagerie_router  # noqa: E402  (onglet Messagerie)
+app.include_router(messagerie_router)
+from app.api.spontanees_web import router as spontanees_router  # noqa: E402  (onglet Candidatures spontanées)
+app.include_router(spontanees_router)
 ORDER = [OfferStatus.APPROVED, OfferStatus.DRAFT_READY, OfferStatus.SCORED, OfferStatus.SCRAPED,
          OfferStatus.APPLIED, OfferStatus.REJECTED, OfferStatus.INTERVIEW, OfferStatus.EMPLOYER_REJECTED]
 # « À traiter » : tout ce qui demande encore une action (de toi ou d'un agent)
@@ -463,9 +500,16 @@ def offer_file(offer_id: int, kind: str, inline: bool = False, s: Session = Depe
 
 @app.post("/offers/{offer_id}/approve")
 def approve(offer_id: int, message: str = Form(""), s: Session = Depends(db)):
-    o = _get(s, offer_id)
+    approuver(s, _get(s, offer_id), message)
+    return _back(offer_id)
+
+
+def approuver(s: Session, o: Offer, message: str = "") -> None:
+    """Validation humaine d'une candidature prête, puis envoi en arrière-plan (fiche de l'offre, onglet
+    Candidatures spontanées)."""
+    offer_id = o.id
     if o.status == OfferStatus.APPROVED:          # double-clic ou page renvoyée : déjà fait
-        return _back(offer_id)
+        return
     if message.strip() and o.application:
         o.application.short_message = message.strip()          # tes retouches du message court
     o.application.approved_at = datetime.now(timezone.utc)
@@ -477,7 +521,6 @@ def approve(offer_id: int, message: str = Form(""), s: Session = Depends(db)):
         send_approved.delay(offer_id)            # envoi immédiat en arrière-plan
     except Exception:  # noqa: BLE001 — l'offre reste approuvée, envoi manuel possible
         log.exception("Impossible de lancer l'envoi de l'offre %s", offer_id)
-    return _back(offer_id)
 
 
 @app.post("/offers/{offer_id}/reject")

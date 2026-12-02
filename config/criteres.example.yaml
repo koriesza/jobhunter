@@ -11,15 +11,19 @@ titres_proches:
   - Traffic Manager
 localisation:
   villes: [Rennes]
-  rayon_km: 40              # informatif pour le LLM ; le filtre dur se fait sur les villes / remote
+  rayons_km: {Rennes: 40}   # rayon autour de chaque ville, à vol d'oiseau
+  rayon_km: 40              # rayon proposé pour une nouvelle ville
   full_remote_accepte: true
   pays: France
-  # Filtre dur AVANT appel LLM : si la localisation de l'offre est connue, qu'elle ne contient
-  # aucun de ces termes ET que l'offre ne parle pas de télétravail => rejet sans dépenser de tokens.
-  zones_acceptees: [Rennes, Cesson, Saint-Grégoire, Bruz, Saint-Jacques, Betton, Pacé, Thorigné, Chantepie, Ille-et-Vilaine, '35', remote, télétravail, teletravail, Anywhere in France, partout en France, toute la France] # = télétravail depuis la France
+  # La zone se déduit de tes villes : une offre à moins de N km (à vol d'oiseau) d'une d'elles est gardée,
+  # sinon elle est écartée AVANT l'IA (sauf télétravail complet). Le télétravail (« remote »,
+  # « Anywhere in France »…) est toujours accepté. Ci-dessous, des lieux acceptés EN PLUS, facultatifs :
+  # un département entier (« Morbihan », « 56 ») ou une commune précise, sans rayon. Exemple pour Rennes :
+  #   zones_acceptees: [Saint-Malo, Morbihan]
+  zones_acceptees: []
 
 teletravail:
-  minimum_jours_par_semaine: 2   # offre "100 % présentiel" hors Rennes/Vannes => rejet dur
+  minimum_jours_par_semaine: 2   # offre "100 % présentiel" hors de tes villes => rejet dur
   accepte_presentiel_si_ville_cible: true
 
 salaire:
@@ -136,7 +140,7 @@ spontanees:
   decouverte_registre: true
   codes_naf: [73.11Z, 73.12Z, 70.21Z, 70.22Z, 62.01Z, 62.02A, 58.29C, 63.12Z]   # pub, communication, conseil, informatique, logiciels, portails
   tranches_effectif: ["11", "12", "21", "22"]   # 10-19, 20-49, 50-99, 100-199 salariés
-  departements: []            # vide = déduits de localisation.villes (Rennes 35, Vannes 56, Paris 75…)
+  departements: []            # vide = départements de localisation.villes (déduits automatiquement)
   # Écrire au dirigeant plutôt qu'à contact@ (garanties CNIL : app/agents/decideurs.py). Seulement s'il est
   # NOMMÉ sur le site ; adresse publiée, ou déduite d'un format prouvé par une autre adresse publiée.
   decideurs:
@@ -174,16 +178,22 @@ sourcing:
   france_travail:
     actif: false   # API Offres d'emploi retirée du libre-service (accès sur demande)
     mots_cles: ["marketing digital", "growth", "partenariats", "automatisation IA"]
-    departements: ["35", "56"]   # Ille-et-Vilaine, Morbihan
+    departements: []            # vide = départements de localisation.villes
   max_offres_par_source: 50
+  # VIE (Volontariat International en Entreprise) : site officiel de Business France, sans API publique.
+  # Interrupteur : Réglages → Fonctionnalités. Pas de filtre de zone, seulement les pays acceptés.
+  vie:
+    actif: false
+    pays: []                  # ex. [Allemagne, Canada] ; vide = tous les pays
+    mots_cles: []             # vide = postes_cibles
   # ── Agrégateurs à API publique ──
   # Jooble : offres françaises de nombreux sites. Clé gratuite sur demande (formulaire sur fr.jooble.org/api/about),
   # à coller dans Réglages → Connexions. 100 requêtes par jour ; extrait seulement, complété chez l'employeur.
   jooble:
     actif: true
     mots_cles: ["marketing digital", "growth", "partenariats", "automatisation IA"]   # vide = postes_cibles
-    lieux: []                 # vide = localisation.villes
-    rayon_km: 40              # valeurs Jooble : 0, 4, 8, 16, 26, 40, 80
+    lieux: []                 # vide = localisation.villes, chacune avec son rayon
+    rayon_km: 40              # seulement pour les lieux ci-dessus (valeurs Jooble : 0, 4, 8, 16, 26, 40, 80)
   # Adzuna : offres françaises de nombreux sites. Clé payante : essai limité à 25 appels par mois, puis à partir de 8 £/mois (developer.adzuna.com), à coller dans
   # Réglages → Connexions. L'API ne donne qu'un extrait : JobHunter cherche l'annonce complète chez l'employeur.
   adzuna:

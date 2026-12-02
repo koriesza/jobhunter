@@ -3,17 +3,16 @@
 Règles (celles d'un recruteur qui sait comment on relance) :
   * une seule relance par candidature, jamais deux ; ensuite, plus aucun contact ;
   * avant de relancer, on vérifie qu'aucune réponse n'est arrivée : dans les réponses déjà reconnues
-    (app/agents/inbox.py) ET par une recherche directe dans Gmail sur le domaine de l'entreprise.
+    (app/agents/inbox.py) ET par une recherche directe dans ta boîte sur le domaine de l'entreprise.
     Toute réponse annule la relance (un simple accusé de réception automatique, non) ;
   * la relance part en réponse dans le même fil, à la même adresse, dans la langue du premier email,
     sans pièce jointe, aux mêmes heures que le pilote automatique et dans le même plafond quotidien.
 
-Seules les candidatures envoyées par JobHunter lui-même (email depuis ton Gmail) peuvent être relancées :
+Seules les candidatures envoyées par JobHunter lui-même (email depuis ta boîte mail) peuvent être relancées :
 un formulaire en ligne n'a pas de fil où répondre. Celles-là apparaissent « à relancer » au dashboard.
 """
 from __future__ import annotations
 
-import imaplib
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional
@@ -57,14 +56,13 @@ def known_reply(db: Session, offer: Offer) -> Optional[InboxMessage]:
         InboxMessage.offer_id == offer.id, InboxMessage.category.not_in(NOT_A_REPLY))).first()
 
 
-def gmail_has_mail_from(domain: str, since: datetime) -> bool:
-    """Recherche directe dans Gmail (lecture seule) : un email du domaine depuis la candidature ?"""
-    s = get_settings()
-    if not domain or not (s.gmail_address and s.gmail_app_password):
+def has_mail_from(domain: str, since: datetime) -> bool:
+    """Recherche directe dans ta boîte (lecture seule) : un email du domaine depuis la candidature ?"""
+    from app import mailbox
+    if not domain or not mailbox.configured():
         return False
-    imap = imaplib.IMAP4_SSL(s.imap_host)
+    imap = mailbox.imap_connect()
     try:
-        imap.login(s.gmail_address, s.gmail_app_password.replace(" ", ""))
         imap.select('"INBOX"', readonly=True)
         typ, data = imap.search(None, "SINCE", since.strftime("%d-%b-%Y"), "FROM", f'"@{domain}"')
         return typ == "OK" and bool(data and data[0].split())
@@ -97,19 +95,19 @@ def send_followup(db: Session, offer: Offer, original: SentEmail, now: Optional[
     full_name = f"{ident.prenom} {ident.nom}"
     a = offer.application
     subject = original.subject if original.subject.lower().startswith(("re:", "re :")) else f"Re: {original.subject}"
-    msg = mailer.build_message(original.to_addr, subject, followup_text(offer, original.sent_at, a.langue, full_name),
-                               sender_name=full_name)
+    body = followup_text(offer, original.sent_at, a.langue, full_name)
+    msg = mailer.build_message(original.to_addr, subject, body, sender_name=full_name)
     msg["In-Reply-To"] = original.message_id
     msg["References"] = original.message_id
     mid = mailer.send(msg)
-    suivi.record_sent(db, offer.id, original.to_addr, subject, mid, kind="relance", when=now)
+    suivi.record_sent(db, offer.id, original.to_addr, subject, mid, kind="relance", when=now, body=body)
     a.followup_at = now or datetime.now(timezone.utc)
     db.flush()
     return mid
 
 
 def tick(db: Session, now: Optional[datetime] = None, notify=None,
-         has_mail_from: Callable[[str, datetime], bool] = gmail_has_mail_from) -> dict:
+         has_mail_from: Callable[[str, datetime], bool] = has_mail_from) -> dict:
     """Une passe : au plus une relance (étalement), dans la plage horaire et le plafond du pilote."""
     from app import features, suivi
     from app.agents import autopilot
@@ -139,8 +137,8 @@ def tick(db: Session, now: Optional[datetime] = None, notify=None,
                            f"pas de relance. Vérifie ta boîte mail.\n{offer_link(offer.id)}")
                     stats["annulees"] += 1
                     continue
-            except Exception as e:  # noqa: BLE001 — Gmail injoignable : on ne relance pas à l'aveugle
-                log.warning("Vérification Gmail impossible avant relance (%s) : relance reportée", e)
+            except Exception as e:  # noqa: BLE001 — boîte injoignable : on ne relance pas à l'aveugle
+                log.warning("Vérification de la boîte impossible avant relance (%s) : relance reportée", e)
                 return stats
         if suivi.address_bounced(db, original.to_addr):
             a.followup_note = "Pas de relance : l'adresse a renvoyé un email en erreur"
@@ -155,7 +153,7 @@ def tick(db: Session, now: Optional[datetime] = None, notify=None,
             send_followup(db, offer, original, now)
         except Exception as e:  # noqa: BLE001
             log.exception("Relance impossible (offre %s)", offer.id)
-            notify(f"⛔ Relance non envoyée : {offer.title} — {offer.company}\n{e}")
+            notify(f"⛔ Relance non envoyée : {offer.title} — {offer.company}\n{e}\n{offer_link(offer.id)}")
             break
         stats["relancees"] += 1
         notify(f"↩️ Relance envoyée (unique) : {offer.title} — {offer.company} → {original.to_addr}\n{offer_link(offer.id)}")

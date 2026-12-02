@@ -10,6 +10,8 @@ import re
 import unicodedata
 from typing import Iterable, Optional
 
+from app.geo import noms_geographiques
+
 
 def norm(s: Optional[str]) -> str:
     s = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode().lower()
@@ -111,10 +113,12 @@ def similar_titles(a: Optional[str], b: Optional[str], extra_noise: Iterable[str
 
 # ───────────────────────── Lieu ─────────────────────────
 
+# Mots des noms de départements et de régions (toute la France, pas seulement ceux de l'utilisateur), sauf ceux
+# qui sont aussi des villes (« Paris », « Belfort », « Vienne »…).
 REGION_WORDS = {
-    "france", "bretagne", "ille", "vilaine", "morbihan", "loire", "atlantique", "ile", "pays", "region",
-    "departement", "metropole", "fr", "europe", "european", "union", "eu", "emea", "sur", "les", "saint",
-}
+    "france", "ile", "pays", "region", "departement", "metropole", "fr", "europe", "european", "union", "eu",
+    "emea", "sur", "les", "saint",
+} | (noms_geographiques() - {"paris", "belfort", "vienne", "mayenne", "reunion", "denis"})
 REMOTE_WORDS = {"remote", "teletravail", "distance", "telecommute", "anywhere"}
 
 
@@ -147,10 +151,30 @@ def location_compatible(a: Optional[str], b: Optional[str]) -> bool:
 
 # ───────────────────────── Offre ─────────────────────────
 
+_VILLES: dict = {"stamp": None, "tokens": frozenset()}
+
+
+def user_place_tokens() -> set[str]:
+    """Mots des villes de l'utilisateur (localisation.villes), relus seulement quand criteres.yaml change."""
+    try:
+        import yaml
+
+        from app.config import get_settings
+        path = get_settings().config_dir / "criteres.yaml"
+        stamp = (str(path), path.stat().st_mtime_ns)
+        if stamp != _VILLES["stamp"]:
+            c = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            villes = (c.get("localisation") or {}).get("villes") or []
+            _VILLES.update(stamp=stamp, tokens=frozenset(t for v in villes for t in location_tokens(str(v))))
+        return set(_VILLES["tokens"])
+    except (OSError, ValueError, AttributeError, ImportError):
+        return set()
+
+
 def same_offer(a: dict, b: dict) -> bool:
     """a et b : dicts avec company, title, location. Les noms de ville sont retirés des intitulés
-    (« Growth Manager - Rennes » = « Growth Manager »)."""
+    (« Growth Manager - Rennes » = « Growth Manager »), y compris ceux des villes de l'utilisateur."""
     if not same_company(a.get("company"), b.get("company")):
         return False
-    noise = location_tokens(a.get("location")) | location_tokens(b.get("location")) | {"rennes", "paris", "vannes", "nantes"}
+    noise = location_tokens(a.get("location")) | location_tokens(b.get("location")) | user_place_tokens()
     return similar_titles(a.get("title"), b.get("title"), noise) and location_compatible(a.get("location"), b.get("location"))

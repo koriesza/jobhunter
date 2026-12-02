@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Candidatures spontanées — JobHunter{% endblock %}
+
+{% block topbar %}
+<div class="topbar-actions">
+  <a class="btn btn-quiet" href="/">{{ ui.icon('back') }}Toutes les offres</a>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="spont">
+  <div class="listbar">
+    <h1>Candidatures spontanées</h1>
+    <span class="muted">{{ total }} structure{{ 's' if total != 1 }}</span>
+    <span class="spacer"></span>
+    {% if actif %}<form method="post" action="/spontanees/chercher"><button class="btn btn-sm" type="submit">{{ ui.icon('search') }}Chercher de nouvelles structures</button></form>{% endif %}
+  </div>
+  {% if not actif %}
+  <div class="callout" data-tone="gate">{{ ui.icon('alert') }}<p>Les candidatures spontanées sont coupées : aucune nouvelle structure n’est cherchée. Active-les dans <a href="/reglages#fonctionnalites">Réglages → Fonctionnalités</a> ; secteurs, tailles et villes se règlent dans Réglages → Sources.</p></div>
+  {% endif %}
+  {% if flash %}<div class="callout" data-tone="done" role="status">{{ ui.icon('check') }}<p>{{ flash }}</p></div>{% endif %}
+
+  <nav class="msg-filtres" aria-label="Filtrer par statut">
+    <a class="chip" href="/spontanees" aria-pressed="{{ 'true' if not statut else 'false' }}">En cours</a>
+    {% for key, (label, tone) in statuts.items() %}{% if comptes.get(key) %}
+    <a class="chip" href="/spontanees?statut={{ key }}" aria-pressed="{{ 'true' if statut == key else 'false' }}">{{ label }} <span class="num">{{ comptes[key] }}</span></a>
+    {% endif %}{% endfor %}
+    <a class="chip" href="/spontanees?statut=toutes" aria-pressed="{{ 'true' if statut == 'toutes' else 'false' }}">Toutes <span class="num">{{ total }}</span></a>
+  </nav>
+
+  {% if cibles %}
+  <ul class="spont-liste">
+    {% for c in cibles %}
+    {% set o = c.offer %}
+    <li class="panel spont-cible" id="c{{ o.id }}">
+      <div class="spont-tete">
+        <h2><a href="/offers/{{ o.id }}">{{ o.company }}</a></h2>
+        <span class="st" data-tone="{{ c.ton }}">{{ c.libelle }}</span>
+        {% if c.note %}<span class="tag" title="Adéquation notée par l’IA">{{ c.note }}/5</span>{% endif %}
+        <span class="spacer"></span>
+        <span class="muted spont-meta">{{ c.origine }}{% if o.location %} · {{ o.location }}{% endif %} · {{ ui.when(o.scraped_at) }}</span>
+      </div>
+      {% if c.raison %}<p class="spont-raison"><b>Pourquoi elle :</b> {{ c.raison }}</p>{% endif %}
+      <dl class="spont-contact">
+        <dt>Contact</dt>
+        <dd>{{ c.destinataire }}{% if c.adresse %} · <code>{{ c.adresse }}</code>{% endif %}{% if c.provenance %}<span class="hint">{{ c.provenance }}</span>{% endif %}</dd>
+        {% if c.fiche_annuaire %}<dt>Annuaire</dt><dd><a href="{{ c.fiche_annuaire }}" target="_blank" rel="noopener">Fiche officielle de l’entreprise {{ ui.icon('external') }}</a></dd>{% endif %}
+      </dl>
+
+      <div class="spont-actions">
+        {% if c.statut == 'a_envoyer' and o.application %}
+        <details class="spont-envoi">
+          <summary class="btn btn-primary btn-sm">{{ ui.icon('send') }}Relire et envoyer</summary>
+          <form method="post" action="/spontanees/{{ o.id }}/envoyer">
+            <input type="hidden" name="statut" value="{{ statut }}">
+            <p class="hint">À <code>{{ o.contact_email }}</code> · Objet : {{ o.application.email_subject or ('Candidature : ' ~ o.title) }} · CV en pièce jointe (<a href="/offers/{{ o.id }}">le relire sur la fiche</a>).</p>
+            <label for="msg-{{ o.id }}">Message</label>
+            <textarea id="msg-{{ o.id }}" name="message" rows="8">{{ o.application.short_message or '' }}</textarea>
+            <div class="msg-actions"><button class="btn btn-primary" type="submit">Envoyer</button></div>
+          </form>
+        </details>
+        {% elif c.statut == 'a_rediger' %}
+        <form method="post" action="/spontanees/{{ o.id }}/rediger"><input type="hidden" name="statut" value="{{ statut }}"><button class="btn btn-sm" type="submit">Rédiger maintenant</button></form>
+        {% elif c.statut == 'adresse' %}
+        <form method="post" action="/spontanees/{{ o.id }}/adresse" class="spont-adresse">
+          <input type="hidden" name="statut" value="{{ statut }}">
+          <label class="sr-only" for="adr-{{ o.id }}">Adresse email de {{ o.company }}</label>
+          <input type="email" id="adr-{{ o.id }}" name="email" required placeholder="recrutement@…" spellcheck="false">
+          <button class="btn btn-sm" type="submit">Enregistrer l’adresse</button>
+        </form>
+        {% endif %}
+        {% if c.statut in ('a_envoyer', 'a_rediger', 'adresse', 'ecartee') %}
+        <form method="post" action="/spontanees/{{ o.id }}/ignorer"><input type="hidden" name="statut" value="{{ statut }}"><button class="btn btn-quiet btn-sm" type="submit">Ignorer</button></form>
+        {% endif %}
+        {% if c.statut != 'opposition' %}
+        <details class="spont-jamais">
+          <summary class="btn btn-quiet btn-sm">Ne plus jamais contacter…</summary>
+          <form method="post" action="/spontanees/{{ o.id }}/jamais">
+            <input type="hidden" name="statut" value="{{ statut }}"><input type="hidden" name="confirme" value="1">
+            <p class="hint">{{ c.adresse or 'Ce contact' }} {{ 'et la personne nommée ' if o.contact_info else '' }}seront ajoutés aux oppositions, comme un « stop » reçu : plus aucun email ni relance, et la structure ne sera plus jamais proposée.</p>
+            <button class="btn btn-danger btn-sm" type="submit">Confirmer : ne plus jamais contacter</button>
+          </form>
+        </details>
+        {% endif %}
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="panel empty">
+    <strong>{{ 'Rien pour ce filtre' if statut else 'Aucune candidature spontanée en cours' }}</strong>
+    {% if not statut %}Chaque matin à 8 h 20, JobHunter cherche des structures de ton secteur autour de tes villes (annuaire officiel des entreprises, ta liste), vérifie leur site et prépare un email quand il trouve une raison précise de leur écrire.{% endif %}
+  </div>
+  {% endif %}
+
+  {% if detectees %}
+  <section class="panel spont-detectees">
+    <h2>Aussi repérées : pages carrières suivies</h2>
+    <p class="muted">Entreprises dont JobHunter suit déjà les offres (outil de recrutement détecté). Ajoute-les à ta liste pour leur écrire en candidature spontanée : leur site sera vérifié comme les autres.</p>
+    <ul class="spont-tags">
+      {% for e in detectees %}
+      <li><form method="post" action="/spontanees/ajouter"><input type="hidden" name="nom" value="{{ e.nom }}"><button class="chip" type="submit" title="Ajouter {{ e.nom }} à ta liste">{{ ui.icon('plus') }}{{ e.nom }}<span class="meta">{{ e.ats }}</span></button></form></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

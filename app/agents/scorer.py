@@ -20,6 +20,7 @@ from typing import Any, Optional
 import yaml
 from sqlalchemy.orm import Session
 
+from app import geo
 from app.config import get_settings, load_criteres
 from app.llm import LLMClient
 from app.models import Offer, OfferStatus, Score
@@ -47,6 +48,51 @@ def _remote_location(offer) -> bool:
 def _norm(s: str | None) -> str:
     s = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode().lower()
     return re.sub(r"\s+", " ", s)
+
+
+ZONE_TELETRAVAIL = geo.MOTS_TELETRAVAIL     # toujours dans la zone
+ZONE_REFUS = "Localisation hors zone sans télétravail"
+
+
+def verdict_zone(location: Optional[str], remote_policy: Optional[str], loc: dict,
+                 strict: bool = False) -> tuple[bool, str]:
+    """(dans la zone, explication). Zone déduite des villes de l'utilisateur, chacune avec SON rayon en km
+    (localisation.rayons_km, sinon rayon_km) : distance à vol d'oiseau entre la commune de l'offre et chaque ville.
+    Toujours dans la zone : le télétravail, les lieux ajoutés en plus (département entier ou commune) et, faute
+    de point pour mesurer, un département ou une région qui touche la zone (l'IA tranche). geo.api.gouv.fr en
+    panne et lieu inconnu du cache : dans la zone aussi (l'IA tranche plutôt que de perdre une offre)."""
+    haystack = _norm(f"{location or ''} {remote_policy or ''}")
+
+    def cite(z: str) -> bool:
+        return bool(re.search(rf"(?<![a-z0-9]){re.escape(_norm(z))}(?![a-z0-9])", haystack))
+    if any(cite(z) for z in ZONE_TELETRAVAIL):
+        return True, "télétravail"
+    villes = [v for v, _ in geo.villes_et_rayons(loc)]
+    en_plus = [str(z) for z in loc.get("zones_acceptees") or [] if str(z).strip() and not geo.est_teletravail(str(z))]
+    for z in (*villes, *en_plus):
+        if cite(z):                                       # la ville elle-même : 0 km, sans appel à l'API
+            return True, f"{z} : dans ta zone"
+    try:
+        zone = geo.zone_de(loc)
+        lieux = geo.resolve_tous(location, prefer=zone.departements)
+    except geo.GeoIndisponible as e:
+        if strict:                                        # renotation : on réessaiera plus tard
+            raise
+        log.warning("Lieu « %s » non vérifié (%s) : l'IA tranche", location, e)
+        return True, "lieu non vérifié (geo.api.gouv.fr ne répond pas), l'IA tranche"
+    if not lieux:
+        return False, f"{location} : lieu introuvable en France"
+    refus = []
+    for lieu in lieux:
+        ok, pourquoi, _ = zone.contient(lieu)
+        if ok:
+            return True, pourquoi
+        refus.append(pourquoi)
+    return False, " ; ".join(refus)
+
+
+def lieu_dans_zone(location: Optional[str], remote_policy: Optional[str], loc: dict) -> bool:
+    return verdict_zone(location, remote_policy, loc)[0]
 
 
 @dataclass
@@ -93,14 +139,16 @@ class ScorerAgent:
             return f"Salaire max affiché {offer.salary_max} € < minimum {min_salary} €"
 
         loc = self.c.get("localisation", {})
-        if offer.location:
-            zones = [_norm(str(z)) for z in loc.get("zones_acceptees", loc.get("villes", []))]
-            haystack = _norm(f"{offer.location} {offer.remote_policy or ''}")
-            in_zone = any(re.search(rf"(?<![a-z0-9]){re.escape(z)}(?![a-z0-9])", haystack) for z in zones)
+        # VIE (Volontariat International en Entreprise) : à l'étranger par nature, filtrés par pays acceptés
+        if offer.location and offer.source != "vie":
             full_remote = (any(w in _norm(offer.description) for w in FULL_REMOTE_WORDS)
                            or _remote_location(offer))
-            if not in_zone and not (loc.get("full_remote_accepte") and full_remote):
-                return f"Localisation hors zone sans télétravail ({offer.location})"
+            remote_ok = loc.get("full_remote_accepte") and full_remote
+            if not remote_ok:
+                ok, pourquoi = verdict_zone(offer.location, offer.remote_policy, loc,
+                                            strict=getattr(self, "zone_stricte", False))
+                if not ok:
+                    return f"{ZONE_REFUS} ({pourquoi})"
         return None
 
     # ───────────── 2. Appel LLM ─────────────
@@ -111,6 +159,17 @@ class ScorerAgent:
             f"{offer.salary_min or '?'} – {offer.salary_max or '?'} € brut/an"
             if (offer.salary_min or offer.salary_max) else "non renseigné par la source"
         )
+        distance = ""
+        if offer.source == "vie":
+            distance = ("Type : VIE (Volontariat International en Entreprise), à l'étranger par nature, dans un pays "
+                        "que le candidat accepte : ne pénalise ni le pays, ni le contrat VIE, ni l'absence de "
+                        "télétravail depuis la France.\n")
+        elif offer.location:
+            try:
+                pourquoi = verdict_zone(offer.location, offer.remote_policy, self.c.get("localisation") or {})[1]
+                distance = f"Distance (calculée par JobHunter) : {pourquoi}\n"
+            except Exception:  # noqa: BLE001 — simple indication pour l'IA
+                distance = ""
         return (
             "# CRITÈRES DU CANDIDAT\n"
             f"{yaml.safe_dump(crit, allow_unicode=True, sort_keys=False)}\n"
@@ -119,6 +178,7 @@ class ScorerAgent:
             "# OFFRE À ÉVALUER\n"
             f"Intitulé : {offer.title}\nEntreprise : {offer.company}\n"
             f"Lieu : {offer.location or 'non renseigné'}\nTélétravail (source) : {offer.remote_policy or 'non renseigné'}\n"
+            f"{distance}"
             f"Contrat : {offer.contract_type or 'non renseigné'}\nSalaire (source) : {salary}\n\n"
             f"--- TEXTE DE L'OFFRE ---\n{offer.description[:12000]}\n--- FIN ---"
         )
@@ -271,7 +331,7 @@ def is_a_completer(offer: Offer) -> bool:
     return bool(last and A_COMPLETER_TAG in (last.note or ""))
 
 
-def refilter_rejected(db, days: int = 30) -> list[int]:
+def refilter_rejected(db, days: int = 30, strict: bool = False) -> list[int]:
     """Après un changement de criteres.yaml : les offres récentes écartées par un filtre dur qui le passent
     désormais repartent en notation ; celles dont la note atteint le nouveau seuil passent en rédaction.
     Jamais une offre que tu as rejetée toi-même, ni une offre avec une candidature."""
@@ -290,6 +350,7 @@ def refilter_rejected(db, days: int = 30) -> list[int]:
         return []
     agent = ScorerAgent.__new__(ScorerAgent)      # filtres durs seulement : pas besoin de client LLM
     agent.c = load_criteres()
+    agent.zone_stricte = strict                   # strict : GeoIndisponible remonte à l'appelant
     threshold = int(agent.c["scoring"]["seuil_acceptation"])
     reopened = []
     for o in offers:
@@ -310,6 +371,71 @@ def refilter_rejected(db, days: int = 30) -> list[int]:
     db.flush()
     log.info("Filtres réappliqués : %d offres renotées sur %d écartées", len(reopened), len(offers))
     return reopened
+
+
+HORS_RAYON = "Hors rayon (zone modifiée)"
+
+
+def zone_signature(c: dict) -> str:
+    """Ce qui définit la zone : villes et rayons, lieux en plus, télétravail."""
+    import json as _json
+    loc = c.get("localisation") or {}
+    return _json.dumps({"villes": geo.villes_et_rayons(loc), "en_plus": loc.get("zones_acceptees") or [],
+                        "remote": bool(loc.get("full_remote_accepte"))}, sort_keys=True, ensure_ascii=False)
+
+
+def reappliquer_zone(db) -> list[int]:
+    """Zone changée (villes, rayons) : renotation dans les deux sens.
+    1. Offres écartées sans IA ces 30 derniers jours qui passent désormais : renotées (refilter_rejected).
+    2. Offres notées ou avec brouillon prêt, sans candidature, désormais hors zone : rejetées (« Hors rayon »).
+    3. Offres rejetées par l'étape 2 qui repassent dans la zone : reprises telles quelles, sans nouvel appel à l'IA.
+    Jamais une offre approuvée, envoyée, ajoutée ou rejetée par toi-même. Renvoie les offres à repasser dans le
+    pipeline. Lève GeoIndisponible si un lieu ne peut pas être vérifié (on réessaie plus tard)."""
+    from sqlalchemy import select
+
+    reprises = refilter_rejected(db, strict=True)
+    agent = ScorerAgent.__new__(ScorerAgent)
+    agent.c = load_criteres()
+    agent.zone_stricte = True
+    rejetees = 0
+    for o in db.scalars(select(Offer).where(Offer.status.in_([OfferStatus.SCORED, OfferStatus.DRAFT_READY]))).all():
+        if o.application is not None or o.source == "manual":      # ajoutée par toi : ton choix prime
+            continue
+        raison = agent.hard_filters(o)
+        if raison and raison.startswith(ZONE_REFUS):
+            o.set_status(OfferStatus.REJECTED, f"{HORS_RAYON} : {raison}"[:500], force=True)
+            rejetees += 1
+    for o in db.scalars(select(Offer).where(Offer.status == OfferStatus.REJECTED)).all():
+        last = next((h for h in reversed(o.history) if h.to_status == OfferStatus.REJECTED), None)
+        if o.application is not None or last is None or not (last.note or "").startswith(HORS_RAYON):
+            continue
+        if agent.hard_filters(o) is None:
+            o.set_status(OfferStatus.SCORED, "zone modifiée : offre reprise", force=True)
+            reprises.append(o.id)
+    db.flush()
+    log.info("Zone réappliquée : %d offres reprises, %d rejetées hors rayon", len(reprises), rejetees)
+    return reprises
+
+
+def reappliquer_zone_si_changee(db) -> list[int]:
+    """Une fois par changement de zone (et une fois à la mise à jour vers la 2.6). La signature n'est enregistrée
+    qu'après un passage complet : si geo.api.gouv.fr est en panne, on recommence au prochain appel."""
+    path = get_settings().data_dir / "zone_signature.txt"
+    sig = zone_signature(load_criteres() or {})
+    try:
+        if path.read_text(encoding="utf-8") == sig:
+            return []
+    except OSError:
+        pass
+    try:
+        ids = reappliquer_zone(db)
+    except geo.GeoIndisponible as e:
+        log.warning("Renotation selon la zone remise à plus tard : %s", e)
+        db.rollback()
+        return []
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(sig, encoding="utf-8")
+    return ids
 
 
 def explain(score, weights: Optional[dict] = None) -> Optional[dict]:

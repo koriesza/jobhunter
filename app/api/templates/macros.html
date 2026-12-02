@@ -75,3 +75,27 @@
   <span class="sr-only" role="status" aria-live="polite" data-sourcing-live></span>
 </form>
 {%- endmacro %}
+
+{# Villes et rayon en km : une ligne par ville (champs répétés « ville » et « rayon »). ui.js ajoute et retire
+   des lignes ; sans JavaScript, une ligne vide en plus, et une ville vidée est retirée. #}
+{% macro ville_ligne(ville, rayon) -%}
+<li class="vr-row" data-ville-row>
+  <input type="text" name="ville" value="{{ ville }}" aria-label="Ville" placeholder="ex. Lyon" autocomplete="off" spellcheck="false">
+  <span class="num-input"><input type="number" name="rayon" value="{{ rayon }}" min="0" max="500" step="1" inputmode="numeric" aria-label="Rayon autour de {{ ville or 'cette ville' }}, en km"><span class="muted">km</span></span>
+  <button type="button" class="icon-btn is-danger" data-ville-remove aria-label="Retirer {{ ville or 'cette ville' }}" hidden>{{ icon('x') }}</button>
+</li>
+{%- endmacro %}
+
+{% macro villes_rayons(pairs, defaut=40, label='Villes et rayon', hint='') -%}
+<fieldset class="field villes-rayons" data-villes>
+  <legend class="label">{{ label }}</legend>
+  <div class="vr-head" aria-hidden="true"><span>Ville</span><span>Rayon autour</span></div>
+  <ul class="vr-list" data-villes-list>
+    {% for v, r in pairs %}{{ ville_ligne(v, r) }}{% endfor %}
+    {{ ville_ligne('', defaut) }}
+  </ul>
+  <template data-villes-tpl>{{ ville_ligne('', defaut) }}</template>
+  <button type="button" class="btn btn-sm" data-villes-add hidden>{{ icon('plus') }}Ajouter une ville</button>
+  {% if hint %}<p class="hint">{{ hint }}</p>{% endif %}
+</fieldset>
+{%- endmacro %}

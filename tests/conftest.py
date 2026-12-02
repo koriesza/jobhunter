@@ -13,7 +13,7 @@ os.environ["DATABASE_URL"] = f"sqlite:///{_TMP / 'test.db'}"
 os.environ.pop("HOST_DATABASE_URL", None)
 # Jamais tes vraies clés pendant les tests : ni appel à l'IA, ni email, ni Discord/Telegram.
 # Les réglages viennent d'un .env vide propre aux tests (ton .env n'est ni lu ni modifié).
-for _k in ("MISTRAL_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GMAIL_ADDRESS",
+for _k in ("MISTRAL_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GMAIL_ADDRESS", "MAIL_ADDRESS", "MAIL_PASSWORD", "MAIL_PROVIDER", "MS_CLIENT_ID",
            "GMAIL_APP_PASSWORD", "DISCORD_WEBHOOK_URL", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "LLM_PROVIDER",
            "FIRECRAWL_API_KEY"):
     os.environ.pop(_k, None)
@@ -32,6 +32,20 @@ shutil.copy(_SRC / "profil_maitre.example.json", _CFG / "profil_maitre.json")
 os.environ["CONFIG_DIR"] = str(_CFG)
 # Assistant de démarrage déjà passé : les tests du dashboard voient le dashboard (test_bienvenue le retire)
 (_TMP / "bienvenue.json").write_text("{}", encoding="utf-8")
+
+# Lieux (geo.api.gouv.fr) : réponses tirées d'un extrait figé de l'API, jamais le réseau
+import app.geo as _geo  # noqa: E402
+
+_COMMUNES = json.loads((Path(__file__).resolve().parent / "fixtures" / "communes_geo.json").read_text(encoding="utf-8"))
+
+
+def fake_geo_fetch(params: dict) -> list[dict]:
+    if "codePostal" in params:
+        return [c for c in _COMMUNES if params["codePostal"] in c["codesPostaux"]]
+    return [c for c in _COMMUNES if _geo.norm(c["nom"]).startswith(_geo.norm(params["nom"]))]
+
+
+_geo.fetch = fake_geo_fetch
 
 import pytest  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402
@@ -66,6 +80,15 @@ class FakeLLM(LLMClient):
             return json.dumps({"decision": "retenu", "note": 80, "raisons": ["Exigences principales démontrées."]})
         r = self.responses.pop(0)
         return r if isinstance(r, str) else json.dumps(r, ensure_ascii=False)
+
+
+@pytest.fixture(autouse=True)
+def _geo_disponible():
+    """Chaque test repart avec geo.api.gouv.fr « disponible » (le coupe-circuit d'un test ne fuit pas)."""
+    _geo._PANNE.update(echecs=0, jusqua=0.0)
+    _geo.fetch = fake_geo_fetch
+    yield
+    _geo._PANNE.update(echecs=0, jusqua=0.0)
 
 
 @pytest.fixture

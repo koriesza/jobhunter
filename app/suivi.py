@@ -1,7 +1,7 @@
 """Règles d'envoi communes : une candidature par entreprise, plafond d'emails, montée en charge, rebonds.
 
 Utilisé par le pilote automatique, les relances et les candidatures spontanées : tous les emails qui partent
-de ton Gmail comptent dans le même plafond quotidien et passent par les mêmes garde-fous.
+de ta boîte mail comptent dans le même plafond quotidien et passent par les mêmes garde-fous.
 """
 from __future__ import annotations
 
@@ -76,9 +76,9 @@ RAMP_DEFAULTS = {"actif": True, "depart": 5, "hausse_par_semaine": 5}
 
 
 def record_sent(db: Session, offer_id: Optional[int], to: str, subject: str, message_id: str,
-                kind: str = "candidature", when: Optional[datetime] = None) -> SentEmail:
+                kind: str = "candidature", when: Optional[datetime] = None, body: Optional[str] = None) -> SentEmail:
     e = SentEmail(offer_id=offer_id, kind=kind, to_addr=(to or "").strip().lower()[:255], subject=(subject or "")[:300],
-                  message_id=message_id[:500], sent_at=when or utcnow())
+                  message_id=message_id[:500], sent_at=when or utcnow(), body=(body or None) and body[:20000])
     db.add(e)
     db.flush()
     return e

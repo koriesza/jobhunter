@@ -36,7 +36,16 @@ def wiki_context() -> dict[str, Any]:
 
     key_by_provider = {"mistral": s.mistral_api_key, "gemini": s.gemini_api_key, "openai": s.openai_api_key,
                        "anthropic": s.anthropic_api_key, "ollama": "local"}
-    gmail = bool(s.gmail_address and s.gmail_app_password)
+    from app import mailbox, oauth_ms
+    gmail = mailbox.configured(s)
+    if not s.mail_address:
+        boite_manque = "Aucune boîte mail : choisis-la dans Démarrage → Ta boîte mail, ou Réglages → Connexions"
+    elif mailbox.oauth(s):
+        boite_manque = (f"Outlook ({s.mail_address}) : clique « Se connecter avec Microsoft » dans Réglages → Connexions"
+                        if oauth_ms.disponible() else "Outlook : connexion Microsoft pas encore activée (identifiant "
+                        "de l'application Microsoft manquant)")
+    else:
+        boite_manque = f"{mailbox.libelle(s)} : mot de passe ou serveurs manquants"
     notif = ("Discord" if s.discord_webhook_url else "") or ("Telegram" if s.telegram_bot_token and s.telegram_chat_id else "") \
         or ("email (ta propre adresse Gmail)" if s.notify_by_email and gmail else "")
 
@@ -57,8 +66,8 @@ def wiki_context() -> dict[str, Any]:
         ("IA (LLM)", _check(bool(key_by_provider.get(s.llm_provider)),
                             f"{s.llm_provider} — notation : {s.llm_model_scorer}, rédaction : {s.llm_model_writer}",
                             f"{s.llm_provider} choisi mais clé API vide dans .env")),
-        ("Gmail (alertes + envoi par email)", _check(gmail, f"Connecté : {s.gmail_address}",
-                                                     "GMAIL_ADDRESS ou GMAIL_APP_PASSWORD vide dans .env")),
+        ("Boîte mail (alertes, réponses, envoi par email)", _check(gmail, f"Connectée : {mailbox.libelle(s)}",
+                                                                   boite_manque)),
         ("Notifications", _check(bool(notif), notif, "Aucun canal : remplis Discord, Telegram ou Gmail dans .env", "gate")),
         ("Lecture des alertes email", _check(bool(alerts.get("actif")), "Activée, toutes les 2 h de 7 h à 21 h",
                                              "Désactivée (alertes_email.actif: false)", "gate")),
@@ -80,7 +89,23 @@ def wiki_context() -> dict[str, Any]:
     except Exception:  # noqa: BLE001
         followed, not_found = [], []
 
+    try:
+        from app import geo
+        loc = c.get("localisation") or {}
+        rayons = dict(geo.villes_et_rayons(loc))
+        en_plus = [z for z in loc.get("zones_acceptees") or [] if not geo.est_teletravail(str(z))]
+        zone = []
+        for z in geo.zone_lisible([*rayons, *en_plus]):
+            if z["ok"] and z["ville"] in rayons:
+                z["zone"] = f"{rayons[z['ville']]} km autour ({z['zone']})"
+            elif z["ok"]:
+                z["zone"] = f"en plus : {z['zone']}"
+            zone.append(z)
+    except Exception:  # noqa: BLE001
+        zone = []
+
     return {
+        "zone": zone,
         "c": c, "yaml_error": yaml_error, "status": status, "auto": auto, "src": src, "alerts": alerts,
         "profil_valide": profil_valide, "followed": followed, "not_found": not_found,
         "poids": (c.get("scoring") or {}).get("poids") or {},
@@ -92,10 +117,16 @@ def wiki_context() -> dict[str, Any]:
              ", ".join(n for n, v in (("Mistral", s.mistral_api_key), ("Gemini", s.gemini_api_key),
                                       ("OpenAI", s.openai_api_key), ("Anthropic", s.anthropic_api_key)) if v) or "aucune",
              "Seule la clé du fournisseur choisi est utilisée"),
-            ("GMAIL_ADDRESS · GMAIL_APP_PASSWORD", "remplis" if gmail else "vides",
-             "Mot de passe d'application Google (16 lettres), jamais ton vrai mot de passe"),
+            ("MAIL_PROVIDER · MAIL_ADDRESS · MAIL_PASSWORD", mailbox.libelle(s),
+             "Gmail : mot de passe d'application (16 lettres), jamais ton vrai mot de passe. Outlook : connexion "
+             "Microsoft, pas de mot de passe (jeton gardé dans data\\mail_oauth.json). Autre : mot de passe de ta boîte"),
+            ("IMAP_HOST · IMAP_PORT · SMTP_HOST · SMTP_PORT · SMTP_SECURITY",
+             f"{s.imap_host}:{s.imap_port} · {s.smtp_host}:{s.smtp_port} ({s.smtp_security})",
+             "Vides = ceux du fournisseur. À remplir seulement pour une « autre » boîte"),
+            ("MS_CLIENT_ID", "rempli" if s.ms_client_id else "vide (celui de JobHunter)",
+             "Outlook : identifiant de l'application Microsoft Entra utilisée pour la connexion"),
             ("DISCORD_WEBHOOK_URL · TELEGRAM_*", notif or "vides", "Notifications : brouillon prêt, envoi programmé, erreur"),
-            ("NOTIFY_BY_EMAIL", "oui" if s.notify_by_email else "non", "Notifications par email si ni Discord ni Telegram"),
+            ("NOTIFY_BY_EMAIL", "oui" if s.notify_by_email else "non", "Notifications par email (à ta propre adresse) si ni Discord ni Telegram"),
             ("DASHBOARD_URL", s.dashboard_url, "Adresse mise dans les liens des notifications"),
             ("FRANCE_TRAVAIL_CLIENT_ID / SECRET", "remplis" if s.france_travail_client_id else "vides",
              "Inutile pour l'instant : l'API n'est plus en libre-service"),

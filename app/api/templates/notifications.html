@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Notifications — JobHunter{% endblock %}
+
+{% block topbar %}
+<div class="topbar-actions">
+  <a class="btn btn-quiet" href="/">{{ ui.icon('back') }}Toutes les offres</a>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="notifs">
+  <div class="listbar">
+    <h1>Notifications</h1>
+    <span class="muted">{% if comptes.total %}{{ comptes.total }} non lue{{ 's' if comptes.total > 1 }}{% else %}Tout est lu{% endif %}</span>
+    <span class="spacer"></span>
+    {% set a_lire = comptes.get(kind, 0) if kind else comptes.total %}
+    {% if a_lire %}
+    <form method="post" action="/notifications/tout-lire">
+      <input type="hidden" name="type" value="{{ kind or '' }}">
+      <input type="hidden" name="non_lues" value="{{ '1' if non_lues else '' }}">
+      <button class="btn btn-sm" type="submit">{{ ui.icon('check') }}Tout marquer comme lu{% if kind %} ({{ types[kind][0] | lower }}){% endif %}</button>
+    </form>
+    {% endif %}
+  </div>
+
+  <nav class="listbar notif-filters" aria-label="Filtrer les notifications">
+    <a class="chip" href="{{ url(None, non_lues) }}" aria-pressed="{{ 'true' if not kind else 'false' }}">Toutes{% if comptes.total %} <span class="num">{{ comptes.total }}</span>{% endif %}</a>
+    {% for key, (label, icon) in types.items() %}
+    <a class="chip" href="{{ url(key, non_lues) }}" aria-pressed="{{ 'true' if kind == key else 'false' }}">{{ ui.icon(icon) }}{{ label }}{% if comptes.get(key) %} <span class="num">{{ comptes[key] }}</span>{% endif %}</a>
+    {% endfor %}
+    <span class="spacer"></span>
+    <a class="chip" href="{{ url(kind, not non_lues) }}" aria-pressed="{{ 'true' if non_lues else 'false' }}">Non lues seulement</a>
+  </nav>
+
+  {% if items %}
+  <ul class="notif-list">
+    {% for n in items %}
+    {% set lue = n.lue_le is not none %}
+    <li class="notif" data-type="{{ n.type }}"{% if not lue %} data-non-lue{% endif %}>
+      <a class="notif-link" href="/notifications/{{ n.id }}/ouvrir">
+        <span class="notif-icon" aria-hidden="true">{{ ui.icon(types.get(n.type, ('', 'check'))[1]) }}</span>
+        <span class="notif-body">
+          <span class="notif-title">{% if not lue %}<span class="sr-only">Non lue : </span>{% endif %}{{ n.titre_court }}</span>
+          {% for d in n.details_courts[:3] %}<span class="notif-detail">{{ d }}</span>{% endfor %}
+          <span class="notif-meta">{{ types.get(n.type, ('Info', ''))[0] }} · {{ ui.when(n.cree_le) }}{% if n.offre %} · {{ n.offre }}{% elif n.offre_id %} · offre supprimée{% endif %}</span>
+        </span>
+        {% if not lue %}<span class="notif-dot" aria-hidden="true"></span>{% endif %}
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="panel empty">
+    <strong>{% if non_lues or kind %}Rien ici{% else %}Aucune notification pour l’instant{% endif %}</strong>
+    {% if non_lues or kind %}Aucune notification ne correspond à ce filtre.{% else %}Offres qualifiées, CV prêts, envois, réponses des recruteurs, entretiens, rebonds et erreurs s’afficheront ici.{% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

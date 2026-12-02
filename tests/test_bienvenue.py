@@ -99,7 +99,7 @@ def test_recherche_enregistre_postes_villes_contrats(first_launch):
     c = load_criteres()
     assert c["postes_cibles"] == ["Chef de projet digital", "Product Owner"]
     assert c["localisation"]["villes"] == ["Nantes", "Saint-Herblain"]
-    assert "Nantes" in c["localisation"]["zones_acceptees"] and "remote" in c["localisation"]["zones_acceptees"]
+    assert c["localisation"]["zones_acceptees"] == []     # la zone se déduit des villes (app/geo.py)
     assert c["contrat"]["acceptes"] == ["CDI", "CDD"] and c["contrat"]["refuses"] == ["Stage"]
     assert c["salaire"]["brut_annuel_min"] == 32000
 
@@ -353,32 +353,28 @@ def test_etape_sources_liens_prets(first_launch):
     R.update_criteres({("postes_cibles",): ["Growth Manager"], ("localisation", "villes"): ["Rennes"]})
     c = TestClient(app)
     page = c.get("/bienvenue?etape=sources").text
-    assert "Tes sources d’offres" in page and "mot de passe d’application" in page
+    assert "Tes sources d’offres" in page and "Ta boîte : " in page and 'href="/bienvenue?etape=boite"' in page
+    assert "mot de passe d’application" not in page                   # la boîte se choisit à l'étape 2
     assert "https://www.linkedin.com/jobs/search/?keywords=Growth+Manager&amp;location=Rennes" in page
     assert "fr.indeed.com/jobs?q=Growth+Manager" in page and "« Rediriger »" in page and "Vérifier mes alertes" in page
-    assert "gmail_address" not in c.get("/bienvenue?etape=connexions").text      # Gmail a quitté l'étape IA
+    assert 'name="mail_address"' not in c.get("/bienvenue?etape=connexions").text   # la boîte a quitté l'étape IA
 
 
-def test_sources_enregistre_entreprises_et_notifications(first_launch, monkeypatch):
-    from app.api import reglages_web
+def test_sources_enregistre_entreprises_et_notifications(first_launch):
     c = TestClient(app)
     r = c.post("/bienvenue/sources", data={"entreprises_cibles": "Doctolib\nhttps://jobs.kerlab.fr", "discord_webhook_url": "https://exemple.org/x"})
     assert r.status_code == 400 and "webhook Discord invalide" in r.text
-    r = c.post("/bienvenue/sources", data={"gmail_address": "sam@gmail.com", "entreprises_cibles": "Doctolib\nhttps://jobs.kerlab.fr"})
-    assert r.status_code == 400 and "Il manque encore le mot de passe" in r.text
-    assert load_criteres()["sourcing"]["entreprises_cibles"] == ["Doctolib", "https://jobs.kerlab.fr"]
-    env = first_launch.read_text(encoding="utf-8")
-    assert "NOTIFY_BY_EMAIL=false" in env and "GMAIL_ADDRESS=sam@gmail.com" in env
-    monkeypatch.setattr(reglages_web, "_test_gmail", lambda: "ok")
-    r = c.post("/bienvenue/sources", data={"gmail_app_password": "abcd abcd abcd abcd", "notify_by_email": "1"},
-               follow_redirects=False)
+    r = c.post("/bienvenue/sources", data={"entreprises_cibles": "Doctolib\nhttps://jobs.kerlab.fr"}, follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"].endswith("etape=profil")
+    assert load_criteres()["sourcing"]["entreprises_cibles"] == ["Doctolib", "https://jobs.kerlab.fr"]
+    assert "NOTIFY_BY_EMAIL=false" in first_launch.read_text(encoding="utf-8")
+    r = c.post("/bienvenue/sources", data={"notify_by_email": "1"}, follow_redirects=False)
     env = first_launch.read_text(encoding="utf-8")
-    assert "GMAIL_APP_PASSWORD=abcdabcdabcdabcd" in env and "NOTIFY_BY_EMAIL=true" in env
+    assert r.status_code == 303 and "NOTIFY_BY_EMAIL=true" in env and "MAIL_" not in env
 
 
 def test_verifier_mes_alertes(first_launch):
-    first_launch.write_text("GMAIL_ADDRESS=sam@gmail.com\nGMAIL_APP_PASSWORD=abcdabcdabcdabcd\n", encoding="utf-8")
+    first_launch.write_text("MAIL_PROVIDER=gmail\nMAIL_ADDRESS=sam@gmail.com\nMAIL_PASSWORD=abcdabcdabcdabcd\n", encoding="utf-8")
     res = B.verify_alerts(imap_factory=FakeIMAP)
     rows = {r["label"]: (r["inbox"], r["spam"]) for r in res["rows"]}
     assert rows["LinkedIn"] == (2, 0) and rows["Indeed"] == (0, 1) and rows["APEC"] == (0, 0)
@@ -389,9 +385,9 @@ def test_verifier_mes_alertes(first_launch):
     assert "Alertes emploi reçues de 2 sites" in c.get("/bienvenue?etape=fin").text
 
 
-def test_verifier_sans_gmail_message_clair(first_launch):
+def test_verifier_sans_boite_message_clair(first_launch):
     r = TestClient(app).post("/bienvenue/alertes/verifier", data={})
-    assert r.status_code == 200 and "Gmail n&#39;est pas encore connecté" in r.text
+    assert r.status_code == 200 and "Ta boîte mail n&#39;est pas encore connectée" in r.text
 
 
 # ───────────────────────── « Profil complété à X % » ─────────────────────────
@@ -404,19 +400,19 @@ def test_avancement_du_demarrage(first_launch, monkeypatch):
     monkeypatch.setattr(B, "_example_criteres", lambda: exemple)
     flag = get_settings().data_dir / "bienvenue.json"
     p = B.progress()
-    assert p["pct"] == 0 and len(p["restantes"]) == 5
+    assert p["pct"] == 0 and len(p["restantes"]) == 6
     c = TestClient(app)
     flag.write_text("{}", encoding="utf-8")                  # assistant passé : on arrive sur le tableau de bord
     page = c.get("/").text
     assert "Profil complété à 0 %" in page and "Continuer le démarrage" in page
     c.post("/bienvenue/connexions", data={"provider": "gemini", "sans_ia": "1"})      # IA écartée, en connaissance de cause
-    assert B.progress()["pct"] == 40                                                  # Bienvenue + Ton IA
+    assert B.progress()["pct"] == 33                                                  # Bienvenue + Ton IA
     R.update_criteres({("postes_cibles",): ["Chargé de veille unique"]})
-    first_launch.write_text(first_launch.read_text(encoding="utf-8") + "GMAIL_ADDRESS=sam@gmail.com\nGMAIL_APP_PASSWORD=abcd\n",
+    first_launch.write_text(first_launch.read_text(encoding="utf-8") + "GMAIL_ADDRESS=sam@gmail.com\nGMAIL_APP_PASSWORD=abcd\n",     # anciens noms : encore lus
                             encoding="utf-8")
     p = B.progress()
-    assert p["pct"] == 80 and p["restantes"] == [("profil", "Ton profil")]
-    assert "Profil complété à 80 %" in c.get("/bienvenue?etape=sources").text
+    assert p["pct"] == 83 and p["restantes"] == [("profil", "Ton profil")]             # boîte, recherche, sources
+    assert "Profil complété à 83 %" in c.get("/bienvenue?etape=sources").text
     monkeypatch.setattr(B, "profile_is_example", lambda p=None: False)
     page = c.get("/").text
     assert B.progress()["pct"] == 100 and "Continuer le démarrage" not in page   # bandeau parti

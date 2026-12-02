@@ -160,8 +160,10 @@ class FranceTravail:
             return
         cfg = c["sourcing"]["france_travail"]
         n = c["sourcing"].get("max_offres_par_source", 50)
+        from app import geo
+        deps = cfg.get("departements") or geo.departements_of((c.get("localisation") or {}).get("villes") or [])
         for kw in cfg["mots_cles"]:
-            for dep in cfg["departements"]:
+            for dep in deps:
                 r = httpx.get(self.SEARCH_URL, timeout=30, headers={"Authorization": f"Bearer {self.token()}"},
                               params={"motsCles": kw, "departement": dep, "range": f"0-{n - 1}", "publieeDepuis": 7})
                 if r.status_code == 204:
@@ -257,17 +259,16 @@ def from_jooble(c: dict) -> Iterable[dict]:
         log.info("Jooble : pas de clé (JOOBLE_API_KEY), source ignorée")
         return
     host = cfg.get("domaine") or "fr.jooble.org"
-    villes = cfg.get("lieux") or (c.get("localisation") or {}).get("villes") or ["France"]
     calls = 0
     for kw in _keywords(c, cfg):
-        for ville in villes:
+        for ville, rayon in jooble_lieux(c, cfg):
             calls += 1
             if calls > int(cfg.get("max_requetes", 40)):     # garde de la marge sur les 100 requêtes par jour
                 log.info("Jooble : plafond de requêtes par passage atteint")
                 return
             r = httpx.post(f"https://{host}/api/{s.jooble_api_key}", timeout=30,
                            headers={"User-Agent": UA, "Content-Type": "application/json"},
-                           json={"keywords": kw, "location": ville, "radius": str(cfg.get("rayon_km", 40)),
+                           json={"keywords": kw, "location": ville, "radius": str(rayon),
                                  "page": 1, "ResultOnPage": min(int(c["sourcing"].get("max_offres_par_source", 50)), 50)})
             r.raise_for_status()
             for j in r.json().get("jobs", []):
@@ -283,6 +284,24 @@ def from_jooble(c: dict) -> Iterable[dict]:
                                 + html_to_text(j.get("snippet") or ""),
                 )
             polite_pause(0.5, 1.2)
+
+
+JOOBLE_RAYONS = (0, 4, 8, 16, 26, 40, 80)       # seules valeurs acceptées par l'API Jooble
+
+
+def jooble_rayon(km: int) -> int:
+    """Rayon Jooble juste au-dessus du tien (le Scorer coupe ensuite au kilomètre près)."""
+    return next((r for r in JOOBLE_RAYONS if r >= km), JOOBLE_RAYONS[-1])
+
+
+def jooble_lieux(c: dict, cfg: dict) -> list[tuple[str, int]]:
+    """(lieu, rayon Jooble) : tes villes avec LEUR rayon, ou les lieux propres à Jooble (sourcing.jooble.lieux)
+    avec sourcing.jooble.rayon_km. Sans ville : toute la France."""
+    from app import geo
+    if cfg.get("lieux"):
+        return [(str(v), jooble_rayon(int(cfg.get("rayon_km", 40)))) for v in cfg["lieux"]]
+    pairs = geo.villes_et_rayons(c.get("localisation") or {})
+    return [(v, jooble_rayon(r)) for v, r in pairs] or [("France", 0)]
 
 
 def _remote_ok(zones: Iterable[str], accepted: Iterable[str]) -> bool:
@@ -561,7 +580,7 @@ def _batch_label(batch) -> str:
         loc = frame.f_locals
         return f"Pages carrières · {loc.get('company') or loc.get('slug') or ''}".strip(" ·")
     return {"from_jooble": "Jooble", "from_adzuna": "Adzuna", "from_himalayas": "Himalayas", "from_jobicy": "Jobicy",
-            "from_arbeitnow": "Arbeitnow",
+            "from_arbeitnow": "Arbeitnow", "from_vie": "VIE (Business France)",
             "search": "France Travail"}.get(name, "Sources")
 
 
@@ -581,6 +600,9 @@ def run_sourcing(db: Session) -> list[int]:
                      ("arbeitnow", from_arbeitnow)):
         if (src.get(name) or {}).get("actif"):
             batches.append(fn(c))
+    if (src.get("vie") or {}).get("actif"):
+        from app.agents.vie import from_vie
+        batches.append(from_vie(c))
 
     from app import progress
     progress.collect_total(len(batches) + 1)          # + 1 : les alertes email, juste après
@@ -596,7 +618,7 @@ def run_sourcing(db: Session) -> list[int]:
                 if offer:
                     new_ids.append(offer.id)
             polite_pause()
-        except (httpx.HTTPError, ValueError, KeyError) as e:
+        except (httpx.HTTPError, ValueError, KeyError, RuntimeError) as e:
             log.warning("Source en échec, on continue : %s", e)
     db.commit()
     log.info("Sourcing terminé : %d nouvelles offres", len(new_ids))

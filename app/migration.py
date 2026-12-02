@@ -73,6 +73,103 @@ def retire_old_url(env_path, when: Optional[datetime] = None) -> bool:
     return False
 
 
+# ───────────────────────── criteres.yaml : zones déduites des villes (version 2.6) ─────────────────────────
+
+# Communes de l'ancien criteres.example.yaml (agglomération rennaise), recopiées telles quelles à l'installation
+_ANCIEN_EXEMPLE_RENNAIS = {"rennes", "cesson", "saint gregoire", "bruz", "saint jacques", "betton", "pace", "thorigne",
+                           "chantepie", "ille et vilaine", "35"}
+
+
+def zones_nettoyees(criteres: dict) -> Optional[list]:
+    """localisation.zones_acceptees devient « lieux acceptés en plus » : la zone se déduit des villes
+    (app/geo.py) et le télétravail est toujours accepté. On retire donc les mots du télétravail, les doublons
+    des villes et le bloc rennais de l'ancien exemple s'il est resté intact. None : rien à changer."""
+    from app import geo
+
+    loc = criteres.get("localisation") or {}
+    zones = list(loc.get("zones_acceptees") or [])
+    if not zones:
+        return None
+    villes = {geo.norm(str(v)) for v in loc.get("villes") or []}
+    normes = [geo.norm(str(z)) for z in zones]
+    exemple_intact = len(_ANCIEN_EXEMPLE_RENNAIS & set(normes)) >= 8
+    garde = [z for z, n in zip(zones, normes)
+             if not geo.est_teletravail(str(z)) and n not in villes
+             and not (exemple_intact and n in _ANCIEN_EXEMPLE_RENNAIS)]
+    return garde if garde != zones else None
+
+
+def rayons_explicites(criteres: dict) -> Optional[dict]:
+    """Version 2.6 : chaque ville a son rayon (localisation.rayons_km). Ancien fichier : chaque ville reçoit
+    l'ancien rayon commun (rayon_km). None : rien à changer."""
+    from app import geo
+
+    loc = criteres.get("localisation") or {}
+    if "rayons_km" in loc:
+        return None
+    return dict(geo.villes_et_rayons(loc))
+
+
+# ───────────────────────── .env : boîte mail sous des noms neutres (version 2.6) ─────────────────────────
+
+_ANCIENS_NOMS = {"GMAIL_ADDRESS": "MAIL_ADDRESS", "GMAIL_APP_PASSWORD": "MAIL_PASSWORD"}
+
+
+def migrer_env(env_path, when: Optional[datetime] = None) -> bool:
+    """GMAIL_ADDRESS / GMAIL_APP_PASSWORD -> MAIL_ADDRESS / MAIL_PASSWORD, avec MAIL_PROVIDER=gmail. Les anciennes
+    lignes sont mises en commentaire, sans leur valeur (le mot de passe ne reste pas en double). Sans effet une fois
+    fait, ou si MAIL_ADDRESS existe déjà. Une copie de l'ancien fichier est gardée (data/sauvegardes_reglages)."""
+    try:
+        txt = env_path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    line = re.compile(r"(?m)^\s*(?:export\s+)?(GMAIL_ADDRESS|GMAIL_APP_PASSWORD|MAIL_ADDRESS|MAIL_PROVIDER)\s*=\s*(.*)$")
+    found = {m.group(1): m.group(2).strip().strip('"').strip("'") for m in line.finditer(txt)}
+    if "MAIL_ADDRESS" in found or not any(k in found for k in _ANCIENS_NOMS):
+        return False
+    stamp = (when or datetime.now()).strftime("%d/%m/%Y")
+
+    def renomme(m: re.Match) -> str:
+        new = _ANCIENS_NOMS.get(m.group(1))
+        if not new:
+            return m.group(0)
+        return f"# {m.group(1)} renommé {new} le {stamp} (JobHunter 2.6)\n{new}={m.group(2).strip()}"
+    new_txt = line.sub(renomme, txt)
+    if "MAIL_PROVIDER" not in found and found.get("GMAIL_ADDRESS"):
+        new_txt = new_txt.rstrip("\n") + "\nMAIL_PROVIDER=gmail\n"
+    from app import reglages
+    reglages._write(env_path, new_txt, in_place=True)
+    from app.config import get_settings
+    get_settings.cache_clear()
+    log.info(".env : réglages Gmail renommés MAIL_* (boîte mail au choix)")
+    return True
+
+
+def migrer_criteres() -> bool:
+    """Lancé à chaque démarrage, sans effet une fois le fichier à jour. True si criteres.yaml a été réécrit
+    (une copie de l'ancien est gardée, comme pour tout enregistrement des réglages)."""
+    from app import reglages
+    from app.config import load_criteres
+
+    try:
+        c = load_criteres() or {}
+        changes = {}
+        zones = zones_nettoyees(c)
+        if zones is not None:
+            changes[("localisation", "zones_acceptees")] = zones
+        rayons = rayons_explicites(c)
+        if rayons is not None:
+            changes[("localisation", "rayons_km")] = rayons
+        if not changes:
+            return False
+        reglages.update_criteres(changes)
+        log.info("criteres.yaml mis à jour : zone déduite des villes, un rayon par ville")
+        return True
+    except Exception as e:  # noqa: BLE001 — une migration ratée ne doit jamais empêcher le démarrage
+        log.warning("Migration de criteres.yaml non faite : %s", e)
+        return False
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     from app.config import ENV_PATH, get_settings
     from app.db import engine

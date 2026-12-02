@@ -66,7 +66,100 @@
   </form>
   {% endif %}
 
-  {# ═════════════ 2. IA ET GMAIL ═════════════ #}
+  {# ═════════════ 2. BOÎTE MAIL ═════════════ #}
+  {% if step == 'boite' %}
+  <header class="wz-head">
+    <h1>Ta boîte mail</h1>
+    <p class="wz-lead">JobHunter y lit tes alertes emploi et les réponses des recruteurs, et s’en sert pour envoyer tes candidatures. Lecture seule : il ne supprime rien et ne marque rien comme lu.</p>
+  </header>
+  {{ flash_box() }}
+  {% if mail_results %}
+    {% for r in mail_results %}
+    <div class="callout" data-tone="{{ 'done' if r.ok else 'stop' }}" role="status">{{ ui.icon('check' if r.ok else 'alert') }}<p>{{ r.text }}</p></div>
+    {% endfor %}
+    {% if mail_results | selectattr('ok') | list | length == mail_results | length %}
+    <div class="wz-nav wz-nav-top"><span class="spacer"></span><a class="btn btn-primary" href="/bienvenue?etape=connexions">Continuer</a></div>
+    {% endif %}
+  {% endif %}
+  <form method="post" action="/bienvenue/boite" class="panel" autocomplete="off" data-mail-form>
+    <h2>Où arrivent tes emails ?</h2>
+    <fieldset class="wz-choices">
+      <legend class="sr-only">Fournisseur de ta boîte mail</legend>
+      {% for key, label, how in [
+          ('gmail', 'Gmail', 'Adresse @gmail.com : un mot de passe d’application suffit.'),
+          ('outlook', 'Outlook / Hotmail', 'Outlook.com, Hotmail, Live : connexion avec ton compte Microsoft.'),
+          ('autre', 'Autre (IMAP/SMTP)', 'Orange, Free, Yahoo, mail pro… : tu indiques les serveurs.')] %}
+      <label class="wz-choice">
+        <input type="radio" name="provider" value="{{ key }}" {% if key == boite.choix %}checked{% endif %}>
+        <span><b>{{ label }}</b><span class="hint">{{ how }}</span></span>
+      </label>
+      {% endfor %}
+    </fieldset>
+
+    <div class="field">
+      <label for="wz-mail">Adresse email</label>
+      <input type="email" id="wz-mail" name="mail_address" value="{{ mail_address }}" placeholder="prenom.nom@gmail.com" spellcheck="false" autocomplete="email">
+    </div>
+
+    <div data-pour="gmail">
+      <ol class="wz-next">
+        <li>Active la <a href="https://myaccount.google.com/signinoptions/twosv" target="_blank" rel="noopener">validation en 2 étapes {{ ui.icon('external') }}</a> de ton compte Google, si ce n’est pas déjà fait.</li>
+        <li>Crée un <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">mot de passe d’application {{ ui.icon('external') }}</a> (nom : JobHunter). Google affiche 16 lettres.</li>
+        <li>Colle-les ci-dessous. Jamais ton vrai mot de passe Google.</li>
+      </ol>
+    </div>
+
+    <div data-pour="outlook">
+      <ol class="wz-next">
+        <li>Active l’IMAP dans Outlook : <a href="https://outlook.live.com/mail/0/options/mail/forwarding" target="_blank" rel="noopener">Paramètres → Courrier → Transfert et IMAP {{ ui.icon('external') }}</a>, « Autoriser les appareils et les applications à utiliser IMAP ».</li>
+        <li>Clique « Se connecter avec Microsoft » : la page de Microsoft s’ouvre, puis te ramène ici. Ton mot de passe n’est jamais donné à JobHunter.</li>
+      </ol>
+      {% if boite.ms_connecte %}
+      <p><span class="tag tag-ok">connectée</span> {{ boite.ms_adresse or mail_address }}</p>
+      {% elif not boite.ms_disponible %}
+      <div class="callout" data-tone="gate">{{ ui.icon('alert') }}<p>La connexion Microsoft n’est pas encore activée dans cette version de JobHunter (identifiant de l’application Microsoft manquant, dans Réglages → Connexions). En attendant, choisis Gmail ou une autre boîte.</p></div>
+      {% endif %}
+      {% if boite.ms_disponible %}
+      <p><button class="btn" type="submit" name="action" value="microsoft">{{ ui.icon('external') }}{{ 'Se reconnecter' if boite.ms_connecte else 'Se connecter' }} avec Microsoft</button></p>
+      {% endif %}
+    </div>
+
+    <div data-pour="gmail autre">
+      <div class="field">
+        <label for="wz-mpwd">{{ 'Mot de passe' }} <span class="tag tag-ok" {% if not boite.mot_de_passe %}hidden{% endif %}>enregistré</span></label>
+        <input type="password" id="wz-mpwd" name="mail_password" placeholder="{{ 'Laisse vide pour le garder' if boite.mot_de_passe else 'Gmail : les 16 lettres du mot de passe d’application' }}" autocomplete="new-password" spellcheck="false">
+      </div>
+    </div>
+
+    <div data-pour="autre">
+      <div class="field-row wz-row">
+        <div class="field"><label for="wz-imap">Serveur de lecture (IMAP)</label><input type="text" id="wz-imap" name="imap_host" value="{{ boite.imap_host if boite.choix == 'autre' else '' }}" placeholder="imap.exemple.fr" spellcheck="false"></div>
+        <div class="field field-xs"><label for="wz-imapp">Port</label><input type="number" id="wz-imapp" name="imap_port" value="{{ boite.imap_port or 993 }}" min="1" max="65535" inputmode="numeric"></div>
+      </div>
+      <div class="field-row wz-row">
+        <div class="field"><label for="wz-smtp">Serveur d’envoi (SMTP)</label><input type="text" id="wz-smtp" name="smtp_host" value="{{ boite.smtp_host if boite.choix == 'autre' else '' }}" placeholder="smtp.exemple.fr" spellcheck="false"></div>
+        <div class="field field-xs"><label for="wz-smtpp">Port</label><input type="number" id="wz-smtpp" name="smtp_port" value="{{ boite.smtp_port or 587 }}" min="1" max="65535" inputmode="numeric"></div>
+        <div class="field"><label for="wz-sec">Sécurité</label>
+          <select id="wz-sec" name="smtp_security">
+            <option value="starttls" {% if boite.smtp_security != 'ssl' %}selected{% endif %}>STARTTLS (port 587)</option>
+            <option value="ssl" {% if boite.smtp_security == 'ssl' %}selected{% endif %}>SSL (port 465)</option>
+          </select>
+        </div>
+      </div>
+      <p class="hint">Ces informations figurent dans l’aide de ta messagerie (« paramètres IMAP et SMTP »).</p>
+    </div>
+
+    <p class="hint">« Enregistrer et tester » lit ta boîte, t’envoie un email de test puis vérifie qu’il est bien arrivé (jusqu’à 30 secondes).</p>
+    <div class="wz-nav">
+      <a class="btn btn-quiet" href="/bienvenue?etape=accueil">{{ ui.icon('back') }}Retour</a>
+      <span class="spacer"></span>
+      <button class="btn btn-quiet" type="submit" name="action" value="passer" formnovalidate>Passer cette étape</button>
+      <button class="btn btn-primary" type="submit" name="action" value="tester">Enregistrer et tester</button>
+    </div>
+  </form>
+  {% endif %}
+
+  {# ═════════════ 3. IA ═════════════ #}
   {% if step == 'connexions' %}
   <header class="wz-head">
     <h1>Branche ton IA</h1>
@@ -101,10 +194,10 @@
     </div>
 
     {% if llm_ok %}
-    {{ nav_bar(prev='accueil', submit='Enregistrer et tester', skip='recherche') }}
+    {{ nav_bar(prev='boite', submit='Enregistrer et tester', skip='recherche') }}
     {% else %}
     <div class="wz-nav">
-      <a class="btn btn-quiet" href="/bienvenue?etape=accueil">{{ ui.icon('back') }}Retour</a>
+      <a class="btn btn-quiet" href="/bienvenue?etape=boite">{{ ui.icon('back') }}Retour</a>
       <span class="spacer"></span>
       <button class="btn btn-quiet" type="button" data-open-dialog="sans-ia">Continuer sans IA</button>
       <button class="btn btn-primary" type="submit">Enregistrer et tester</button>
@@ -144,11 +237,7 @@
         <textarea id="wz-postes" name="postes_cibles" rows="5" class="list-input" required placeholder="Chef de projet digital&#10;Product Owner">{{ postes | join('\n') }}</textarea>
         <p class="hint">Un intitulé par ligne, 2 à 5 au total.</p>
       </div>
-      <div class="field">
-        <label for="wz-villes">Villes où tu acceptes de travailler</label>
-        <textarea id="wz-villes" name="villes" rows="5" class="list-input" placeholder="Rennes&#10;Cesson-Sévigné">{{ villes | join('\n') }}</textarea>
-        <p class="hint">Une par ligne. Ajoute les communes autour et ton département («&nbsp;Ille-et-Vilaine&nbsp;», «&nbsp;35&nbsp;») : une offre ailleurs est écartée, sauf si elle est en télétravail complet.</p>
-      </div>
+      {{ ui.villes_rayons(villes_rayons, rayon_defaut, 'Villes où tu acceptes de travailler', 'N’importe où en France, chacune avec son rayon (ex. Lyon 30 km, Paris 10 km). Une offre plus loin est écartée, sauf en télétravail complet.') }}
     </div>
     <div class="field-row wz-row">
       <div class="field">
@@ -181,28 +270,16 @@
   {% if step == 'sources' %}
   <header class="wz-head">
     <h1>Tes sources d’offres</h1>
-    <p class="wz-lead">JobHunter trouve les offres de deux façons : il lit les <b>alertes emploi</b> que les sites t’envoient sur Gmail, et il surveille les <b>pages carrières</b> des entreprises que tu vises. Sans alerte ni entreprise, il ne reçoit presque rien.</p>
+    <p class="wz-lead">JobHunter trouve les offres de deux façons : il lit les <b>alertes emploi</b> que les sites t’envoient par email, et il surveille les <b>pages carrières</b> des entreprises que tu vises. Sans alerte ni entreprise, il ne reçoit presque rien.</p>
   </header>
   {{ flash_box() }}
   <form method="post" action="/bienvenue/sources" autocomplete="off">
 
-    <div class="panel">
-      <h2>1. Ta boîte Gmail {% if gmail_ok %}<span class="tag tag-ok">connectée</span>{% endif %}</h2>
-      <p class="muted">JobHunter y lit tes alertes emploi toutes les 2 heures, et s’en sert pour envoyer tes candidatures par email. Lecture seule : il ne supprime rien et ne marque rien comme lu.</p>
-      <ol class="wz-next">
-        <li>Active la <a href="https://myaccount.google.com/signinoptions/twosv" target="_blank" rel="noopener">validation en 2 étapes {{ ui.icon('external') }}</a> de ton compte Google, si ce n’est pas déjà fait.</li>
-        <li>Crée un <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">mot de passe d’application {{ ui.icon('external') }}</a> (nom : JobHunter). Google affiche 16 lettres.</li>
-        <li>Colle-les ci-dessous. Jamais ton vrai mot de passe Google.</li>
-      </ol>
-      <div class="field-row wz-row">
-        <div class="field"><label for="wz-gmail">Adresse Gmail</label><input type="email" id="wz-gmail" name="gmail_address" value="{{ gmail_address }}" placeholder="prenom.nom@gmail.com" spellcheck="false"></div>
-        <div class="field"><label for="wz-gpwd">Mot de passe d’application {% if gmail_ok %}<span class="tag tag-ok">enregistré</span>{% endif %}</label><input type="password" id="wz-gpwd" name="gmail_app_password" placeholder="{{ 'Laisse vide pour le garder' if gmail_ok else 'xxxx xxxx xxxx xxxx' }}" autocomplete="new-password" spellcheck="false"></div>
-      </div>
-    </div>
+    <p class="muted">Ta boîte : {% if mail_ok %}<b>{{ boite.libelle }}</b>{% else %}pas encore connectée{% endif %} (<a href="/bienvenue?etape=boite">changer</a>).</p>
 
     <div class="panel">
-      <h2>2. Tes alertes emploi</h2>
-      <p class="muted">Crée une alerte sur chaque site que tu utilises, avec ton adresse Gmail{% if gmail_address %} (<b>{{ gmail_address }}</b>){% endif %}. Chaque lien ouvre la recherche déjà remplie{% if postes %} (« {{ postes[0] }} »{% if villes %}, {{ villes[0] }}{% endif %}){% endif %} : il ne reste qu’à activer l’alerte.</p>
+      <h2>1. Tes alertes emploi</h2>
+      <p class="muted">Crée une alerte sur chaque site que tu utilises, avec ton adresse email{% if mail_address %} (<b>{{ mail_address }}</b>){% endif %}. Chaque lien ouvre la recherche déjà remplie{% if postes %} (« {{ postes[0] }} »{% if villes %}, {{ villes[0] }}{% endif %}){% endif %} : il ne reste qu’à activer l’alerte.</p>
       <div class="wz-sites">
         {% for site in alert_sites %}
         <div class="wz-site">
@@ -213,35 +290,35 @@
         {% endfor %}
       </div>
       <details class="more wz-more">
-        <summary>Tes alertes arrivent sur une autre adresse (Outlook, Hotmail, mail pro…) ?</summary>
-        <p class="muted">Le plus simple : sur chaque site, remplace l’adresse de réception par ton Gmail. Sinon, fais-les <b>rediriger</b> vers Gmail par ta boîte actuelle.</p>
+        <summary>Tes alertes arrivent sur une autre adresse que {{ mail_address or 'ta boîte' }} ?</summary>
+        <p class="muted">Le plus simple : sur chaque site, remplace l’adresse de réception par celle de ta boîte. Sinon, fais-les <b>rediriger</b> vers elle depuis ton autre adresse.</p>
         <div class="callout" data-tone="gate">{{ ui.icon('alert') }}<p>Choisis bien <b>« Rediriger »</b> et pas « Transférer » : JobHunter reconnaît une alerte à son expéditeur (linkedin.com, indeed.com…), et un transfert le remplace par ton adresse. L’alerte serait alors ignorée.</p></div>
         <p><b>Outlook.com, Hotmail, Live</b></p>
         <ol class="wz-next">
           <li>Ouvre <a href="https://outlook.live.com/mail/0/options/mail/rules" target="_blank" rel="noopener">Paramètres → Courrier → Règles {{ ui.icon('external') }}</a>, puis « Ajouter une nouvelle règle ».</li>
           <li>Nom : « Alertes emploi ». Condition : « L’adresse de l’expéditeur inclut » : <code>{{ alert_sites | map(attribute='domain') | join(' ; ') }}</code> (un domaine à la fois).</li>
-          <li>Action : <b>« Rediriger vers »</b> ton adresse Gmail, puis Enregistrer.</li>
+          <li>Action : <b>« Rediriger vers »</b> l’adresse de ta boîte, puis Enregistrer.</li>
         </ol>
         <p><b>Autres boîtes (mail pro, Yahoo, Orange…)</b> : cherche « règles », « filtres » ou « redirection » dans les paramètres, et choisis la redirection plutôt que le transfert. Certaines boîtes gratuites ou pro ne l’autorisent pas : dans ce cas, change l’adresse de réception sur chaque site.</p>
-        <p class="hint">Gmail range parfois les messages redirigés dans le Spam : JobHunter les lit aussi là, mais marque-les « Non spam » pour être tranquille.</p>
+        <p class="hint">Les messages redirigés finissent parfois dans le Spam : JobHunter les lit aussi là, mais marque-les « Non spam » pour être tranquille.</p>
       </details>
       <div class="wz-verif">
         <button class="btn" type="submit" formaction="/bienvenue/alertes/verifier" formnovalidate>{{ ui.icon('search') }}Vérifier mes alertes</button>
-        <span class="hint">Regarde ton Gmail (lecture seule) et compte les alertes reçues ces {{ verif_days }} derniers jours, site par site. Une alerte tout juste créée peut mettre un jour à envoyer son premier email.</span>
+        <span class="hint">Regarde ta boîte (lecture seule) et compte les alertes reçues ces {{ verif_days }} derniers jours, site par site. Une alerte tout juste créée peut mettre un jour à envoyer son premier email.</span>
       </div>
       {% if verif %}
-      <ul class="wz-check wz-verif-list" aria-label="Alertes trouvées dans ton Gmail">
+      <ul class="wz-check wz-verif-list" aria-label="Alertes trouvées dans ta boîte">
         {% for r in verif.rows %}
         {% set n = r.inbox + r.spam %}
         <li data-ok="{{ 'true' if n else 'false' }}">{{ ui.icon('check' if n else 'alert') }}<span><b>{{ r.label }}</b> : {% if n %}{{ n }} alerte{{ 's' if n > 1 }}{% if r.spam %} (dont {{ r.spam }} dans le Spam){% endif %}{% else %}aucune pour l’instant{% endif %}</span></li>
         {% endfor %}
       </ul>
-      <p class="hint">Vérifié le {{ verif.quand[8:10] }}/{{ verif.quand[5:7] }} à {{ verif.quand[11:16] }}.{% if verif.spam %} Des alertes sont dans le Spam : marque-les « Non spam » dans Gmail.{% endif %}</p>
+      <p class="hint">Vérifié le {{ verif.quand[8:10] }}/{{ verif.quand[5:7] }} à {{ verif.quand[11:16] }}.{% if verif.spam %} Des alertes sont dans le Spam : marque-les « Non spam » dans ta boîte.{% endif %}</p>
       {% endif %}
     </div>
 
     <div class="panel">
-      <h2>3. Les entreprises que tu vises <span class="meta">facultatif</span></h2>
+      <h2>2. Les entreprises que tu vises <span class="meta">facultatif</span></h2>
       <p class="muted">Leur nom ou l’adresse de leur page carrières. JobHunter trouve seul l’outil de recrutement qu’elles utilisent et lit leurs offres chaque matin, même celles qui ne passent pas par les sites d’emploi.</p>
       <div class="field">
         <label for="wz-cibles">Entreprises</label>
@@ -251,9 +328,9 @@
     </div>
 
     <div class="panel">
-      <h2>4. Comment être prévenu</h2>
+      <h2>3. Comment être prévenu</h2>
       <p class="muted">JobHunter te prévient quand une offre est qualifiée, un CV prêt, une candidature envoyée ou un recruteur a répondu. Une bulle Windows s’affiche toujours (si les notifications de Windows sont activées).</p>
-      <div class="switches">{{ ui.switch('notify_by_email', 'Aussi par email, sur ma boîte Gmail', notify_by_email, 'Pratique pour être prévenu sur ton téléphone. Utilisé seulement si Discord n’est pas branché.') }}</div>
+      <div class="switches">{{ ui.switch('notify_by_email', 'Aussi par email, sur ma boîte mail', notify_by_email, 'Pratique pour être prévenu sur ton téléphone. Utilisé seulement si Discord n’est pas branché.') }}</div>
       <details class="more wz-more">
         <summary>Sur Discord {% if discord_ok %}<span class="tag tag-ok">branché</span>{% endif %}</summary>
         <p class="muted">Dans ton serveur Discord : clic droit sur un salon → Modifier le salon → Intégrations → Webhooks → Nouveau webhook → « Copier l’URL du webhook ».</p>
@@ -308,7 +385,7 @@
     </div>
     <div class="switches">{{ ui.switch('afficher_age', 'Afficher mon âge sur le CV', ident.get('afficher_age', true), 'Facultatif en France : beaucoup de CV ne l’indiquent pas.') }}</div>
     <div class="field-row">
-      <div class="field"><label for="wz-email">Email *</label><input type="email" id="wz-email" name="email" value="{{ ident.get('email', '') or gmail_address }}" required autocomplete="email"><p class="hint">Mets ton Gmail : les réponses arrivent là où JobHunter les lit.</p></div>
+      <div class="field"><label for="wz-email">Email *</label><input type="email" id="wz-email" name="email" value="{{ ident.get('email', '') or mail_address }}" required autocomplete="email"><p class="hint">Mets l’adresse de ta boîte mail : les réponses arrivent là où JobHunter les lit.</p></div>
       <div class="field"><label for="wz-tel">Téléphone</label><input type="tel" id="wz-tel" name="telephone" value="{{ ident.get('telephone', '') }}" autocomplete="tel"></div>
       <div class="field"><label for="wz-ville">Ville</label><input type="text" id="wz-ville" name="ville" value="{{ ident.get('ville', '') or (villes[0] if villes else '') }}" autocomplete="address-level2"></div>
     </div>
@@ -405,7 +482,7 @@
     <ul class="wz-check">
       {% set items = [
         (llm_ok, 'IA branchée (' ~ llm_provider ~ ')', 'Pas d’IA : les offres sont collectées mais ni notées ni rédigées', 'connexions'),
-        (gmail_ok, 'Gmail connecté : tes alertes seront lues', 'Gmail non connecté : seules les pages carrières apportent des offres', 'sources'),
+        (mail_ok, 'Boîte mail connectée (' ~ boite.libelle ~ ') : tes alertes et les réponses seront lues', 'Boîte mail non connectée : seules les pages carrières apportent des offres, et rien ne part par email', 'boite'),
         (verif and verif.sites_ok > 0, 'Alertes emploi reçues de ' ~ (verif.sites_ok if verif else 0) ~ ' site' ~ ('s' if verif and verif.sites_ok > 1 else ''), 'Aucune alerte emploi vérifiée : crée-les et clique sur « Vérifier mes alertes »', 'sources'),
         (entreprises_cibles | length > 0, (entreprises_cibles | length) ~ ' entreprise' ~ ('s' if entreprises_cibles | length > 1 else '') ~ ' surveillée' ~ ('s' if entreprises_cibles | length > 1 else ''), 'Aucune entreprise visée (facultatif)', 'sources'),
         (postes | length > 0, ('Poste visé : ' if postes | length == 1 else 'Postes visés : ') ~ (postes[:3] | join(', ')) ~ ('…' if postes | length > 3 else ''), 'Aucun poste visé : dis ce que tu cherches', 'recherche'),

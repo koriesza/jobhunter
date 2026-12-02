@@ -1,4 +1,4 @@
-"""Agent 1 bis — lecteur d'alertes emploi reçues par email (Gmail, IMAP).
+"""Agent 1 bis — lecteur d'alertes emploi reçues par email (ta boîte mail, IMAP).
 
 Principe : tu crées des alertes sur LinkedIn, Welcome to the Jungle, Indeed, France Travail,
 HelloWork, APEC… avec tes critères. Ces sites t'envoient des emails ; ce module :
@@ -14,7 +14,6 @@ seules les pages publiques des offres que les sites t'ont eux-mêmes envoyées s
 from __future__ import annotations
 
 import email
-import imaplib
 import json
 import logging
 import re
@@ -221,32 +220,20 @@ def _html_of(msg: email.message.EmailMessage) -> str:
 
 
 def _junk_folders(imap) -> list[str]:
-    """Nom IMAP du dossier Spam (attribut \\Junk), quelle que soit la langue de Gmail."""
-    try:
-        typ, rows = imap.list()
-    except Exception:  # noqa: BLE001
-        return ["[Gmail]/Spam"]
-    found = []
-    for raw in rows or []:
-        line = raw.decode(errors="ignore") if isinstance(raw, bytes) else str(raw)
-        if "\\Junk" in line:
-            m = re.search(r'"([^"]+)"\s*$', line) or re.search(r"(\S+)\s*$", line)
-            if m:
-                found.append(m.group(1))
-    return found or ["[Gmail]/Spam"]
+    from app.mailbox import junk_folders
+    return junk_folders(imap)
 
 
 def fetch_alert_emails(days: int, senders: list[str]) -> Iterable[tuple[str, str, str]]:
     """Yield (message_id, expéditeur, html). Lecture seule : BODY.PEEK ne marque pas les emails comme lus."""
-    s = get_settings()
-    if not (s.gmail_address and s.gmail_app_password):
-        log.info("Gmail non configuré : lecture des alertes ignorée")
+    from app import mailbox
+    if not mailbox.configured():
+        log.info("Boîte mail non connectée : lecture des alertes ignorée")
         return
     since = (datetime.now() - timedelta(days=days)).strftime("%d-%b-%Y")
-    imap = imaplib.IMAP4_SSL(s.imap_host)
+    imap = mailbox.imap_connect()
     try:
-        imap.login(s.gmail_address, s.gmail_app_password.replace(" ", ""))
-        # Boîte de réception + Spam : les alertes redirigées (ex. depuis Outlook) finissent souvent en Spam chez Gmail
+        # Boîte de réception + Spam : les alertes redirigées d'une autre boîte finissent souvent en Spam
         for box in ["INBOX", *_junk_folders(imap)]:
             typ, _ = imap.select(f'"{box}"', readonly=True)
             if typ != "OK":
@@ -275,17 +262,16 @@ def fetch_alert_emails(days: int, senders: list[str]) -> Iterable[tuple[str, str
 def count_alert_emails(days: int, senders: list[str], imap_factory=None) -> dict[str, dict[str, int]]:
     """Combien d'alertes reçues par site sur les `days` derniers jours, dans la boîte de réception et dans le Spam.
     Sert au bouton « Vérifier mes alertes » de l'assistant. Lecture seule, rien n'est ouvert ni marqué comme lu."""
-    s = get_settings()
-    if not (s.gmail_address and s.gmail_app_password):
-        raise RuntimeError("Gmail n'est pas encore connecté")
+    from app import mailbox
+    if not mailbox.configured():
+        raise RuntimeError("Ta boîte mail n'est pas encore connectée")
     since = (datetime.now() - timedelta(days=days)).strftime("%d-%b-%Y")
     counts = {d: {"inbox": 0, "spam": 0} for d in senders}
-    imap = (imap_factory or (lambda: imaplib.IMAP4_SSL(s.imap_host, timeout=30)))()
     try:
-        try:
-            imap.login(s.gmail_address, s.gmail_app_password.replace(" ", ""))
-        except imaplib.IMAP4.error as e:
-            raise RuntimeError(f"Gmail refuse la connexion ({e}) : vérifie le mot de passe d'application") from None
+        imap = mailbox.imap_connect(factory=(lambda *a, **k: imap_factory()) if imap_factory else None)
+    except mailbox.MailError as e:
+        raise RuntimeError(str(e)) from None
+    try:
         for box, where in [("INBOX", "inbox"), *((b, "spam") for b in _junk_folders(imap))]:
             typ, _ = imap.select(f'"{box}"', readonly=True)
             if typ != "OK":
@@ -428,7 +414,7 @@ class AlertRunReport:
 
 def run_alert_sourcing(db: Session, messages: Optional[Iterable[tuple[str, str, str]]] = None,
                        fetch=None) -> AlertRunReport:
-    """`messages` et `fetch` sont injectables pour les tests ; par défaut : Gmail + Chromium."""
+    """`messages` et `fetch` sont injectables pour les tests ; par défaut : ta boîte mail + Chromium."""
     cfg = load_criteres().get("alertes_email", {})
     rep = AlertRunReport()
     if not cfg.get("actif", False):

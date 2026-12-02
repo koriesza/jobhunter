@@ -1,0 +1,409 @@
+[
+{
+"nom": "Rennes",
+"code": "35238",
+"codesPostaux": [
+"35000",
+"35200",
+"35700"
+],
+"codeDepartement": "35",
+"centre": {
+"type": "Point",
+"coordinates": [
+-1.6884,
+48.1159
+]
+},
+"population": 230890
+},
+{
+"nom": "Cesson-Sévigné",
+"code": "35051",
+"codesPostaux": [
+"35510"
+],
+"codeDepartement": "35",
+"centre": {
+"type": "Point",
+"coordinates": [
+-1.5935,
+48.1235
+]
+},
+"population": 18761
+},
+{
+"nom": "Bruz",
+"code": "35047",
+"codesPostaux": [
+"35170"
+],
+"codeDepartement": "35",
+"centre": {
+"type": "Point",
+"coordinates": [
+-1.7469,
+48.024
+]
+},
+"population": 19683
+},
+{
+"nom": "Saint-Grégoire",
+"code": "35278",
+"codesPostaux": [
+"35760"
+],
+"codeDepartement": "35",
+"centre": {
+"type": "Point",
+"coordinates": [
+-1.6815,
+48.1598
+]
+},
+"population": 9957
+},
+{
+"nom": "Saint-Grégoire",
+"code": "81253",
+"codesPostaux": [
+"81350"
+],
+"codeDepartement": "81",
+"centre": {
+"type": "Point",
+"coordinates": [
+2.2588,
+43.9566
+]
+},
+"population": 478
+},
+{
+"nom": "Noyal-sur-Vilaine",
+"code": "35207",
+"codesPostaux": [
+"35530"
+],
+"codeDepartement": "35",
+"centre": {
+"type": "Point",
+"coordinates": [
+-1.5026,
+48.0949
+]
+},
+"population": 6269
+},
+{
+"nom": "Saint-Malo",
+"code": "35288",
+"codesPostaux": [
+"35400"
+],
+"codeDepartement": "35",
+"centre": {
+"type": "Point",
+"coordinates": [
+-2.0066,
+48.6465
+]
+},
+"population": 47439
+},
+{
+"nom": "Vannes",
+"code": "56260",
+"codesPostaux": [
+"56000"
+],
+"codeDepartement": "56",
+"centre": {
+"type": "Point",
+"coordinates": [
+-2.7485,
+47.6577
+]
+},
+"population": 55790
+},
+{
+"nom": "Paris",
+"code": "75056",
+"codesPostaux": [
+"75001",
+"75002",
+"75003",
+"75004",
+"75005",
+"75006",
+"75007",
+"75008",
+"75009",
+"75010",
+"75011",
+"75012",
+"75013",
+"75014",
+"75015",
+"75016",
+"75017",
+"75018",
+"75019",
+"75020",
+"75116"
+],
+"codeDepartement": "75",
+"centre": {
+"type": "Point",
+"coordinates": [
+2.347,
+48.8589
+]
+},
+"population": 2103778
+},
+{
+"nom": "Nantes",
+"code": "44109",
+"codesPostaux": [
+"44000",
+"44100",
+"44200",
+"44300"
+],
+"codeDepartement": "44",
+"centre": {
+"type": "Point",
+"coordinates": [
+-1.5603,
+47.2382
+]
+},
+"population": 327734
+},
+{
+"nom": "Lyon",
+"code": "69123",
+"codesPostaux": [
+"69001",
+"69002",
+"69003",
+"69004",
+"69005",
+"69006",
+"69007",
+"69008",
+"69009"
+],
+"codeDepartement": "69",
+"centre": {
+"type": "Point",
+"coordinates": [
+4.8351,
+45.758
+]
+},
+"population": 519127
+},
+{
+"nom": "Strasbourg",
+"code": "67482",
+"codesPostaux": [
+"67000",
+"67100",
+"67200"
+],
+"codeDepartement": "67",
+"centre": {
+"type": "Point",
+"coordinates": [
+7.7621,
+48.5691
+]
+},
+"population": 293771
+},
+{
+"nom": "Grimaud",
+"code": "83068",
+"codesPostaux": [
+"83310"
+],
+"codeDepartement": "83",
+"centre": {
+"type": "Point",
+"coordinates": [
+6.5097,
+43.2822
+]
+},
+"population": 4587
+},
+{
+"nom": "Saint-Denis",
+"code": "97411",
+"codesPostaux": [
+"97400",
+"97417",
+"97490"
+],
+"codeDepartement": "974",
+"centre": {
+"type": "Point",
+"coordinates": [
+55.4444,
+-20.9434
+]
+},
+"population": 155634
+},
+{
+"nom": "Saint-Denis",
+"code": "93066",
+"codesPostaux": [
+"93200",
+"93210",
+"93380"
+],
+"codeDepartement": "93",
+"centre": {
+"type": "Point",
+"coordinates": [
+2.3657,
+48.9378
+]
+},
+"population": 149077
+},
+{
+"nom": "Saint-Denis",
+"code": "11339",
+"codesPostaux": [
+"11310"
+],
+"codeDepartement": "11",
+"centre": {
+"type": "Point",
+"coordinates": [
+2.2181,
+43.357
+]
+},
+"population": 523
+},
+{
+"nom": "Saint-Denis",
+"code": "30247",
+"codesPostaux": [
+"30500"
+],
+"codeDepartement": "30",
+"centre": {
+"type": "Point",
+"coordinates": [
+4.2475,
+44.2359
+]
+},
+"population": 296
+},
+{
+"nom": "Bretagne",
+"code": "90019",
+"codesPostaux": [
+"90130"
+],
+"codeDepartement": "90",
+"centre": {
+"type": "Point",
+"coordinates": [
+6.9972,
+47.5909
+]
+},
+"population": 319
+},
+{
+"nom": "Bretagne",
+"code": "36024",
+"codesPostaux": [
+"36110"
+],
+"codeDepartement": "36",
+"centre": {
+"type": "Point",
+"coordinates": [
+1.6989,
+46.9995
+]
+},
+"population": 125
+},
+{
+"nom": "Vienne",
+"code": "38544",
+"codesPostaux": [
+"38200"
+],
+"codeDepartement": "38",
+"centre": {
+"type": "Point",
+"coordinates": [
+4.8803,
+45.5221
+]
+},
+"population": 31778
+},
+{
+"nom": "Brest",
+"code": "29019",
+"codesPostaux": [
+"29200"
+],
+"codeDepartement": "29",
+"centre": {
+"type": "Point",
+"coordinates": [
+-4.4996,
+48.4085
+]
+},
+"population": 142346
+},
+{
+"nom": "Lorient",
+"code": "56121",
+"codesPostaux": [
+"56100"
+],
+"codeDepartement": "56",
+"centre": {
+"type": "Point",
+"coordinates": [
+-3.3799,
+47.7494
+]
+},
+"population": 58329
+},
+{
+"nom": "Saint-Herblain",
+"code": "44162",
+"codesPostaux": [
+"44800"
+],
+"codeDepartement": "44",
+"centre": {
+"type": "Point",
+"coordinates": [
+-1.6306,
+47.2246
+]
+},
+"population": 50973
+}
+]

@@ -1,7 +1,7 @@
 """Assistant de démarrage (/bienvenue) : s'ouvre seul au premier lancement, puis reste dans le menu.
 
 Cinq étapes, chacune enregistre aussitôt (on peut s'arrêter et revenir) :
-fonctionnalités → IA et Gmail → ce que tu cherches → ton profil → c'est prêt.
+fonctionnalités → ta boîte mail → ton IA → ce que tu cherches → tes sources → ton profil → c'est prêt.
 L'étape profil demande tout ce qu'il faut pour un CV : qui tu es (nom, prénom, date de naissance, contact,
 titre, langues, centres d'intérêt, permis), puis le parcours (import du CV ou description libre), avec la
 liste de ce qui manque encore.
@@ -19,12 +19,12 @@ from starlette.requests import Request
 
 from app import features as F
 from app import reglages as R
-from app.config import get_settings
+from app.config import get_settings, load_criteres
 
 log = logging.getLogger(__name__)
 router = APIRouter()
 
-STEPS = [("accueil", "Bienvenue"), ("connexions", "Ton IA"), ("recherche", "Ce que tu cherches"),
+STEPS = [("accueil", "Bienvenue"), ("boite", "Ta boîte mail"), ("connexions", "Ton IA"), ("recherche", "Ce que tu cherches"),
          ("sources", "Tes sources d'offres"), ("profil", "Ton profil"), ("fin", "C'est prêt")]
 STEP_IDS = [s for s, _ in STEPS]
 
@@ -47,18 +47,15 @@ ALERT_SITES = [
     {"domain": "linkedin.com", "label": "LinkedIn", "url": "https://www.linkedin.com/jobs/search/?keywords={q}&location={l}",
      "how": "Connecte-toi, puis active l’alerte en haut des résultats. Elle part sur l’adresse email de ton compte LinkedIn."},
     {"domain": "indeed.com", "label": "Indeed", "url": "https://fr.indeed.com/jobs?q={q}&l={l}",
-     "how": "Active l’alerte emploi proposée avec les résultats, avec ton adresse Gmail."},
+     "how": "Active l’alerte emploi proposée avec les résultats, avec ton adresse email."},
     {"domain": "welcometothejungle.com", "label": "Welcome to the Jungle", "url": "https://www.welcometothejungle.com/fr/jobs?query={q}",
      "how": "Crée un compte, puis enregistre la recherche en alerte. Start-ups et PME tech surtout."},
     {"domain": "hellowork.com", "label": "HelloWork", "url": "https://www.hellowork.com/fr-fr/emploi/recherche.html?k={q}&l={l}",
-     "how": "Crée l’alerte depuis la page des résultats, avec ton adresse Gmail. Beaucoup d’offres en région."},
+     "how": "Crée l’alerte depuis la page des résultats, avec ton adresse email. Beaucoup d’offres en région."},
     {"domain": "apec.fr", "label": "APEC", "url": "https://www.apec.fr/candidat/recherche-emploi.html/emploi?motsCles={q}",
      "how": "Pour les postes cadres. Crée un compte, puis enregistre la recherche en alerte."},
 ]
 ALERT_CHECK_DAYS = 14
-
-REMOTE_WORDS = ["remote", "télétravail", "teletravail", "Anywhere in France", "partout en France", "toute la France"]
-
 
 # ───────────────────────── Premier lancement ─────────────────────────
 
@@ -111,7 +108,8 @@ def mark_step(*names: str) -> None:
 
 
 def progress() -> dict:
-    """Les 5 étapes du démarrage (hors « C'est prêt »), chacune faite pour de vrai, pas seulement visitée."""
+    """Les étapes du démarrage (hors « C'est prêt »), chacune faite pour de vrai, pas seulement visitée."""
+    from app import mailbox
     from app.config import load_criteres
     from app.llm import configured
     try:
@@ -122,10 +120,10 @@ def progress() -> dict:
     marks = _marks()
     postes = _own(c.get("postes_cibles") or [], _example_criteres().get("postes_cibles") or [])
     done = {
+        "boite": mailbox.configured(s) or "sans_mail" in marks,
         "connexions": configured(s) or "sans_ia" in marks,
         "recherche": bool(postes),
-        "sources": bool(s.gmail_address and s.gmail_app_password)
-                   or bool((c.get("sourcing") or {}).get("entreprises_cibles")),
+        "sources": mailbox.configured(s) or bool((c.get("sourcing") or {}).get("entreprises_cibles")),
         "profil": not profile_is_example(),
     }
     done["accueil"] = "accueil" in marks or any(done.values())       # passée dès qu'une étape suivante est faite
@@ -176,6 +174,9 @@ def _context(step: str, **extra: Any) -> dict:
     ex = _example_criteres()
     postes = _own(c.get("postes_cibles") or [], ex.get("postes_cibles") or [])
     villes = _own(loc.get("villes") or [], (ex.get("localisation") or {}).get("villes") or [])
+    from app import geo
+    rayons = dict(geo.villes_et_rayons(loc))
+    rayon_defaut = loc.get("rayon_km", geo.RAYON_DEFAUT_KM)
     example = profile_is_example(p)
     ctx = {
         "steps": STEPS, "step": step, "step_index": STEP_IDS.index(step),
@@ -183,8 +184,9 @@ def _context(step: str, **extra: Any) -> dict:
         "provider": s.llm_provider if s.llm_provider in PROVIDERS else "gemini",
         "saved_keys": {k: bool(getattr(s, v["key"].lower(), "")) for k, v in PROVIDERS.items()},
         "llm_ok": bool(keys.get(s.llm_provider)), "llm_provider": s.llm_provider,
-        "gmail_address": s.gmail_address, "gmail_ok": bool(s.gmail_address and s.gmail_app_password),
-        "c": c, "postes": postes, "villes": villes,
+        "mail_address": s.mail_address, "mail_ok": _mail_ok(), "boite": _boite(), "mail_results": None,
+        "c": c, "postes": postes, "villes": villes, "rayon_defaut": rayon_defaut,
+        "villes_rayons": [(v, rayons.get(v, rayon_defaut)) for v in villes],
         "full_remote": loc.get("full_remote_accepte", True),
         "salaire_min": (c.get("salaire") or {}).get("brut_annuel_min", 0),
         "contrats": R.contrats_context(c),
@@ -243,6 +245,28 @@ def verify_alerts(imap_factory=None) -> dict:
     return res
 
 
+def _mail_ok() -> bool:
+    from app import mailbox
+    return mailbox.configured()
+
+
+def _boite() -> dict:
+    from app.api.reglages_web import _boite_context
+    from app.config import MAIL_PRESETS
+    b = _boite_context()
+    s = get_settings()
+    b.update(presets=MAIL_PRESETS, imap_host=s.imap_host, imap_port=s.imap_port, smtp_host=s.smtp_host,
+             smtp_port=s.smtp_port, smtp_security=s.smtp_security,
+             mot_de_passe=bool(s.mail_password), choix=b["fournisseur"] or _devine(s.mail_address))
+    return b
+
+
+def _devine(adresse: str) -> str:
+    d = (adresse or "").rsplit("@", 1)[-1].lower()
+    return "gmail" if d in ("gmail.com", "googlemail.com") else \
+        "outlook" if d.split(".")[0] in ("outlook", "hotmail", "live", "msn") else ("autre" if d else "gmail")
+
+
 def _page(request: Request, step: str, status_code: int = 200, **extra: Any):
     return _templates().TemplateResponse(request, "bienvenue.html", _context(step, **extra), status_code=status_code)
 
@@ -253,8 +277,77 @@ def _next(step: str) -> RedirectResponse:
 
 
 @router.get("/bienvenue")
-def bienvenue(request: Request, etape: str = "accueil"):
+def bienvenue(request: Request, etape: str = "accueil", mail: str = "", mail_erreur: str = ""):
+    if etape == "boite" and (mail or mail_erreur):            # retour de la page de connexion Microsoft
+        text = mail_erreur[:300] if mail_erreur else (
+            "Connexion Microsoft réussie. Clique « Enregistrer et tester » pour vérifier l'envoi et la lecture."
+            if mail == "microsoft" else "Boîte Outlook déconnectée.")
+        return _page(request, "boite", flash={"tone": "stop" if mail_erreur else "done", "text": text})
     return _page(request, etape if etape in STEP_IDS else "accueil")
+
+
+SERVEURS = ("IMAP_HOST", "IMAP_PORT", "SMTP_HOST", "SMTP_PORT", "SMTP_SECURITY")
+
+
+@router.post("/bienvenue/boite")
+async def save_boite(request: Request):
+    """Choix de la boîte mail : Gmail, Outlook / Hotmail ou autre. « Enregistrer et tester » : lecture, envoi d'un
+    email à toi-même, relecture. Outlook : connexion Microsoft (OAuth2), pas de mot de passe."""
+    from starlette.concurrency import run_in_threadpool
+
+    from app import mailbox
+    from app.config import MAIL_PRESETS
+    form = await request.form()
+    action = str(form.get("action", "tester"))
+    if action == "passer":
+        mark_step("sans_mail")
+        return _next("boite")
+    prov = str(form.get("provider", "gmail"))
+    if prov not in MAIL_PRESETS:
+        prov = "gmail"
+    adresse = str(form.get("mail_address", "")).strip()
+    pwd = str(form.get("mail_password", ""))
+    pwd = pwd.replace(" ", "").strip() if prov == "gmail" else pwd.strip()
+    if adresse and ("@" not in adresse or " " in adresse):
+        return _page(request, "boite", 400, flash={"tone": "stop", "text": "Adresse email invalide."})
+    if not adresse and prov != "outlook":
+        return _page(request, "boite", 400, flash={"tone": "stop", "text": "Indique ton adresse email."})
+    changes = {"MAIL_PROVIDER": prov}
+    if adresse:
+        changes["MAIL_ADDRESS"] = adresse
+    if pwd and prov != "outlook":
+        changes["MAIL_PASSWORD"] = pwd
+    present = R.read_env()
+    if prov == "autre":
+        try:
+            changes.update({
+                "IMAP_HOST": str(form.get("imap_host", "")).strip(), "SMTP_HOST": str(form.get("smtp_host", "")).strip(),
+                "IMAP_PORT": str(R.to_int(form.get("imap_port") or 993, "Port IMAP", 1, 65535)),
+                "SMTP_PORT": str(R.to_int(form.get("smtp_port") or 587, "Port SMTP", 1, 65535)),
+                "SMTP_SECURITY": "ssl" if form.get("smtp_security") == "ssl" else "starttls"})
+        except R.ReglageError as e:
+            return _page(request, "boite", 400, flash={"tone": "stop", "text": str(e)})
+        if not (changes["IMAP_HOST"] and changes["SMTP_HOST"]):
+            return _page(request, "boite", 400, flash={"tone": "stop",
+                         "text": "Indique les serveurs de lecture (IMAP) et d'envoi (SMTP) de ta boîte."})
+    else:
+        # Gmail, Outlook : serveurs du fournisseur ; d'anciens serveurs saisis à la main sont effacés
+        changes.update({k: "" for k in SERVEURS if present.get(k)})
+        if present.get("IMAP_PORT") or present.get("SMTP_PORT"):
+            changes.update({"IMAP_PORT": "993", "SMTP_PORT": "0"})
+    try:
+        R.update_env(changes)
+    except (R.ReglageError, OSError) as e:
+        return _page(request, "boite", 400, flash={"tone": "stop", "text": f"Rien n'a été enregistré. {e}"})
+    if prov == "outlook" and (action == "microsoft" or not mailbox.configured()):
+        return RedirectResponse("/mail/microsoft/connexion?retour=/bienvenue?etape=boite", status_code=303)
+    if not mailbox.configured():
+        return _page(request, "boite", 400, flash={"tone": "stop", "text": "Enregistré. Il manque encore ton mot de passe."})
+    res = await run_in_threadpool(mailbox.tester)
+    for r in res:
+        if pwd and len(pwd) >= 6:
+            r["text"] = r["text"].replace(pwd, "•••")
+    return _page(request, "boite", mail_results=res)
 
 
 @router.post("/bienvenue/fonctionnalites")
@@ -270,7 +363,7 @@ async def save_features(request: Request):
 
 @router.post("/bienvenue/connexions")
 async def save_connexions(request: Request):
-    from app.api.reglages_web import _test_gmail, _test_llm
+    from app.api.reglages_web import _test_llm
     form = await request.form()
     sans_ia = form.get("sans_ia") == "1"     # « Continuer sans IA » (confirmé dans la fenêtre)
     prov = str(form.get("provider", "gemini"))
@@ -285,14 +378,6 @@ async def save_connexions(request: Request):
     elif not sans_ia and not str(getattr(get_settings(), cfg["key"].lower(), "") or ""):
         return _page(request, "connexions", 400, provider=prov,
                      flash={"tone": "stop", "text": f"Colle ta clé {cfg['label']} : aucune n'est encore enregistrée pour ce fournisseur."})
-    gmail = str(form.get("gmail_address", "")).strip()
-    pwd = str(form.get("gmail_app_password", "")).replace(" ", "").strip()
-    if gmail:
-        if "@" not in gmail:
-            return _page(request, "connexions", 400, flash={"tone": "stop", "text": "Adresse Gmail invalide."})
-        changes["GMAIL_ADDRESS"] = gmail
-    if pwd:
-        changes["GMAIL_APP_PASSWORD"] = pwd
     try:
         if changes:
             R.update_env(changes)
@@ -300,23 +385,15 @@ async def save_connexions(request: Request):
         return _page(request, "connexions", 400, flash={"tone": "stop", "text": f"Rien n'a été enregistré. {e}"})
     if sans_ia:
         mark_step("sans_ia")
-    if sans_ia and not (gmail or pwd):
+    if sans_ia:
         return _next("connexions")
 
     results = []
-    if sans_ia:
-        results.append({"ok": True, "text": "Sans IA pour l'instant : tu pourras en brancher une dans Réglages → Connexions."})
-    for label, fn, wanted in (("IA", _test_llm, not sans_ia), ("Gmail", _test_gmail, bool(gmail or pwd))):
-        if not wanted:
-            continue
-        try:
-            results.append({"ok": True, "text": fn()})
-        except Exception as e:  # noqa: BLE001 — le message est le résultat du test
-            msg = str(e)
-            for secret in (key, pwd):
-                if secret and len(secret) >= 6:
-                    msg = msg.replace(secret, "•••")
-            results.append({"ok": False, "text": f"{label} : {msg[:300]}"})
+    try:
+        results.append({"ok": True, "text": _test_llm()})
+    except Exception as e:  # noqa: BLE001 — le message est le résultat du test
+        msg = str(e).replace(key, "•••") if key and len(key) >= 6 else str(e)
+        results.append({"ok": False, "text": f"IA : {msg[:300]}"})
     return _page(request, "connexions", results=results, tested=True)
 
 
@@ -324,20 +401,25 @@ async def save_connexions(request: Request):
 async def save_recherche(request: Request):
     form = await request.form()
     postes = R.lines(form.get("postes_cibles"))
-    villes = R.lines(form.get("villes"))
+    from app import geo
+    villes, rayons = R.villes_rayons_form(form, int((load_criteres().get("localisation") or {}).get("rayon_km", geo.RAYON_DEFAUT_KM) or 0))
     if not postes:
         return _page(request, "recherche", 400, flash={"tone": "stop", "text": "Indique au moins un poste."})
     acceptes = [ct for ct in R._contrats(form) if form.get(f"contrat_{ct}") == "accepte"]
     refuses = [ct for ct in R._contrats(form) if form.get(f"contrat_{ct}") == "refuse"]
     if not acceptes:
         return _page(request, "recherche", 400, flash={"tone": "stop", "text": "Accepte au moins un type de contrat."})
+    probleme = geo.message_introuvables(villes)
+    if probleme:
+        return _page(request, "recherche", 400, flash={"tone": "stop", "text": probleme})
     try:
         salaire = R.to_int(form.get("salaire_min") or 0, "Salaire minimum", 0, 500000)
         R.update_criteres({
             ("postes_cibles",): postes,
             ("localisation", "villes"): villes,
-            # Filtre sans IA : tes villes + les mots du télétravail (le reste s'affine dans Ma recherche)
-            ("localisation", "zones_acceptees"): villes + REMOTE_WORDS,
+            ("localisation", "rayons_km"): rayons,
+            # La zone se déduit des villes (app/geo.py) ; les lieux en plus s'ajoutent dans Ma recherche
+            ("localisation", "zones_acceptees"): [],
             ("localisation", "full_remote_accepte"): R.checked(form, "full_remote"),
             ("salaire", "brut_annuel_min"): salaire,
             ("contrat", "acceptes"): acceptes,
@@ -345,27 +427,20 @@ async def save_recherche(request: Request):
         })
     except (R.ReglageError, OSError) as e:
         return _page(request, "recherche", 400, flash={"tone": "stop", "text": f"Rien n'a été enregistré. {e}"})
+    from app.worker.tasks import zone_tick
+    zone_tick.delay()          # villes ou rayons changés : les offres sont revues en arrière-plan
     return _next("recherche")
 
 
 @router.post("/bienvenue/sources")
 async def save_sources(request: Request):
-    """Gmail, entreprises visées et notifications. Le mot de passe Gmail est testé dès qu'il change."""
-    from app.api.reglages_web import _test_gmail
+    """Entreprises visées et notifications (la boîte mail se choisit à l'étape « Ta boîte mail »)."""
     form = await request.form()
-    gmail = str(form.get("gmail_address", "")).strip()
-    pwd = str(form.get("gmail_app_password", "")).replace(" ", "").strip()
     discord = str(form.get("discord_webhook_url", "")).strip()
-    if gmail and ("@" not in gmail or " " in gmail):
-        return _page(request, "sources", 400, flash={"tone": "stop", "text": "Adresse Gmail invalide."})
     if discord and not discord.startswith(("https://discord.com/api/webhooks/", "https://discordapp.com/api/webhooks/")):
         return _page(request, "sources", 400, flash={"tone": "stop",
                      "text": "Adresse de webhook Discord invalide : elle commence par https://discord.com/api/webhooks/"})
     env = {"NOTIFY_BY_EMAIL": "true" if R.checked(form, "notify_by_email") else "false"}
-    if gmail:
-        env["GMAIL_ADDRESS"] = gmail
-    if pwd:
-        env["GMAIL_APP_PASSWORD"] = pwd
     if discord:
         env["DISCORD_WEBHOOK_URL"] = discord
     try:
@@ -373,41 +448,17 @@ async def save_sources(request: Request):
         R.update_criteres({("sourcing", "entreprises_cibles"): R.lines(form.get("entreprises_cibles"))})
     except (R.ReglageError, OSError) as e:
         return _page(request, "sources", 400, flash={"tone": "stop", "text": f"Rien n'a été enregistré. {e}"})
-    s = get_settings()
-    if (gmail or pwd) and s.gmail_address and s.gmail_app_password:
-        try:
-            _test_gmail()
-        except Exception as e:  # noqa: BLE001 — le message est le résultat du test
-            msg = str(e).replace(pwd, "•••") if pwd and len(pwd) >= 6 else str(e)
-            return _page(request, "sources", 400, flash={"tone": "stop", "text": f"Enregistré, mais {msg[:300]}"})
-    elif (gmail or pwd):
-        return _page(request, "sources", 400, flash={"tone": "stop",
-                     "text": "Enregistré. Il manque encore " + ("le mot de passe d'application." if gmail else "l'adresse Gmail.")})
     return _next("sources")
 
 
 @router.post("/bienvenue/alertes/verifier")
 async def verifier_alertes(request: Request):
-    """« Vérifier mes alertes » : enregistre d'abord l'adresse et le mot de passe Gmail tapés, puis compte les alertes."""
-    form = await request.form()
-    env = {}
-    gmail = str(form.get("gmail_address", "")).strip()
-    pwd = str(form.get("gmail_app_password", "")).replace(" ", "").strip()
-    if gmail and "@" in gmail and " " not in gmail:
-        env["GMAIL_ADDRESS"] = gmail
-    if pwd:
-        env["GMAIL_APP_PASSWORD"] = pwd
-    if env:
-        try:
-            R.update_env(env)
-        except (R.ReglageError, OSError) as e:
-            return _page(request, "sources", 400, flash={"tone": "stop", "text": f"Rien n'a été enregistré. {e}"})
+    """« Vérifier mes alertes » : compte les alertes reçues dans ta boîte, site par site."""
     try:
         from starlette.concurrency import run_in_threadpool
         res = await run_in_threadpool(verify_alerts)
-    except Exception as e:  # noqa: BLE001 — Gmail absent, refusé ou injoignable : message lisible
-        msg = str(e).replace(pwd, "•••") if pwd and len(pwd) >= 6 else str(e)
-        return _page(request, "sources", flash={"tone": "stop", "text": f"Vérification impossible : {msg[:300]}"})
+    except Exception as e:  # noqa: BLE001 — boîte absente, refusée ou injoignable : message lisible
+        return _page(request, "sources", flash={"tone": "stop", "text": f"Vérification impossible : {str(e)[:300]}"})
     return _page(request, "sources", verif=res, verif_fresh=True)
 
 

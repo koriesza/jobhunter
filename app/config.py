@@ -6,9 +6,20 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parent.parent
+
+# Serveurs des boîtes mail courantes (app/mailbox.py). Outlook.com exige la connexion Microsoft (OAuth2).
+MAIL_PRESETS: dict[str, dict[str, Any]] = {
+    "gmail": {"imap_host": "imap.gmail.com", "imap_port": 993, "smtp_host": "smtp.gmail.com", "smtp_port": 587,
+              "smtp_security": "starttls", "auth": "password"},
+    "outlook": {"imap_host": "outlook.office365.com", "imap_port": 993, "smtp_host": "smtp-mail.outlook.com",
+                "smtp_port": 587, "smtp_security": "starttls", "auth": "oauth_microsoft"},
+    "autre": {"imap_host": "", "imap_port": 993, "smtp_host": "", "smtp_port": 587, "smtp_security": "starttls",
+              "auth": "password"},
+}
 
 
 class Settings(BaseSettings):
@@ -39,13 +50,19 @@ class Settings(BaseSettings):
     telegram_chat_id: str = ""
     dashboard_url: str = "http://localhost:8765"
 
-    # Sourcer
-    # Gmail : lecture des alertes (IMAP) + envoi des candidatures par email (SMTP)
+    # Boîte mail : lecture des alertes et des réponses (IMAP) + envoi des candidatures (SMTP). app/mailbox.py
+    mail_provider: str = ""           # gmail, outlook ou autre
+    mail_address: str = ""
+    mail_password: str = ""           # Gmail : mot de passe d'application ; Outlook : inutile (connexion Microsoft)
+    imap_host: str = ""               # vide = celui du fournisseur
+    imap_port: int = 993
+    smtp_host: str = ""
+    smtp_port: int = 0                # 0 = celui du fournisseur
+    smtp_security: str = ""           # starttls ou ssl ; vide = celui du fournisseur
+    ms_client_id: str = ""            # Outlook : identifiant de l'application Microsoft (vide = celui de JobHunter)
+    # Anciens noms (versions 2.5 et avant), renommés par app/migration.py ; encore lus s'ils restent dans .env
     gmail_address: str = ""
-    gmail_app_password: str = ""      # mot de passe d'application (16 lettres), PAS ton mot de passe Google
-    imap_host: str = "imap.gmail.com"
-    smtp_host: str = "smtp.gmail.com"
-    smtp_port: int = 587
+    gmail_app_password: str = ""
     notify_by_email: bool = True      # notifications envoyées à ta propre adresse si Discord/Telegram absents
 
     france_travail_client_id: str = ""
@@ -54,6 +71,24 @@ class Settings(BaseSettings):
     adzuna_app_key: str = ""
     france_travail_client_secret: str = ""
     firecrawl_api_key: str = ""       # firecrawl.dev : lecture des annonces Indeed (option, Réglages → Sources)
+
+    @model_validator(mode="after")
+    def _boite_mail(self) -> "Settings":
+        """Anciens réglages GMAIL_* encore présents : repris. Serveurs vides : ceux du fournisseur."""
+        if not self.mail_address and self.gmail_address:
+            self.mail_address = self.gmail_address
+            self.mail_password = self.mail_password or self.gmail_app_password
+            self.mail_provider = self.mail_provider or "gmail"
+        if not self.mail_provider and self.mail_address:
+            domain = self.mail_address.rsplit("@", 1)[-1].lower()
+            self.mail_provider = ("gmail" if domain in ("gmail.com", "googlemail.com") else
+                                  "outlook" if domain.split(".")[0] in ("outlook", "hotmail", "live", "msn") else "autre")
+        preset = MAIL_PRESETS.get(self.mail_provider or "gmail", MAIL_PRESETS["autre"])
+        self.imap_host = self.imap_host or preset["imap_host"]
+        self.smtp_host = self.smtp_host or preset["smtp_host"]
+        self.smtp_port = self.smtp_port or preset["smtp_port"]
+        self.smtp_security = self.smtp_security or preset["smtp_security"]
+        return self
 
     @property
     def output_dir(self) -> Path:

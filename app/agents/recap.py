@@ -1,6 +1,6 @@
 """Compte rendu du matin : ce qui s'est passé depuis la veille et ce qui t'attend.
 
-Envoyé chaque jour à l'heure choisie (7 h 50 par défaut), à ta propre adresse Gmail (sinon par Discord ou
+Envoyé chaque jour à l'heure choisie (7 h 50 par défaut), à ta propre adresse email (sinon par Discord ou
 Telegram). Il part MÊME quand rien ne s'est passé : s'il n'arrive pas, c'est que JobHunter ne tourne plus
 (PC éteint, JobHunter arrêté…).
 
@@ -197,12 +197,12 @@ def _mark_sent(day: str) -> None:
 
 
 def send(db: Session, now: Optional[datetime] = None, notify=None) -> str:
-    """Envoie le compte rendu : email à toi-même si Gmail est configuré, sinon Discord / Telegram."""
-    from app import mailer
+    """Envoie le compte rendu : email à toi-même si ta boîte mail est connectée, sinon Discord / Telegram."""
+    from app import mailbox, mailer
     subject, text = build(db, now)
     s = get_settings()
-    if s.gmail_address and s.gmail_app_password and notify is None:
-        mailer.send(mailer.build_message(s.gmail_address, subject, text, sender_name="JobHunter"))
+    if mailbox.configured(s) and notify is None:
+        mailer.send(mailer.build_message(s.mail_address, subject, text, sender_name="JobHunter"))
         return "email"
     from app.notify import notify as default_notify
     (notify or default_notify)(f"{subject}\n\n{text}")

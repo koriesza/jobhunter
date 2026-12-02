@@ -607,7 +607,8 @@ def run_for_offer(offer_id: int, mode: str = "dashboard", headless: bool = False
     def on_blocked(problems: list[str]) -> None:
         with session_scope() as db:
             db.get(Application, app_id).submit_decision = None   # le bouton du dashboard réapparaît
-        notify(f"⛔ Envoi bloqué ({title}) : complète d'abord {', '.join(problems)} dans le navigateur, puis reconfirme.")
+        notify(f"⛔ Envoi bloqué ({title}) : complète d'abord {', '.join(problems)} dans le navigateur, puis reconfirme.\n"
+               f"{offer_link(offer_id)}")
 
     with session_scope() as db:
         offer = db.get(Offer, offer_id)
@@ -625,7 +626,7 @@ def run_for_offer(offer_id: int, mode: str = "dashboard", headless: bool = False
             offer.application.applied_at = datetime.now(timezone.utc)
             offer.application.submission_screenshot = shot.relative_to(s.data_dir).as_posix() if shot else None
             offer.set_status(OfferStatus.APPLIED, "envoyée après validation humaine")
-            notify(f"✅ Candidature envoyée : {title} — {company}")
+            notify(f"✅ Candidature envoyée : {title} — {company}\n{offer_link(offer_id)}")
         else:
             offer.application.filled_at = None
             print(f"Rien n'a été envoyé ({outcome}). L'offre reste APPROVED.")

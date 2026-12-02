@@ -1,7 +1,6 @@
 """Pages et actions de l'onglet Réglages (/reglages)."""
 from __future__ import annotations
 
-import imaplib
 import json
 import logging
 from typing import Any, Optional
@@ -66,7 +65,8 @@ def _templates():
 def _features_context(c: dict, p: dict) -> list[dict]:
     """Chaque fonctionnalité, son état et ce qui lui manque pour marcher."""
     s = get_settings()
-    gmail = bool(s.gmail_address and s.gmail_app_password)
+    from app import mailbox
+    gmail = mailbox.configured(s)
     llm_key = {"mistral": s.mistral_api_key, "gemini": s.gemini_api_key, "openai": s.openai_api_key,
                "anthropic": s.anthropic_api_key, "ollama": "local"}.get(s.llm_provider)
     from app import bureau
@@ -74,18 +74,28 @@ def _features_context(c: dict, p: dict) -> list[dict]:
                  or (s.notify_by_email and gmail) or bureau.active())
     profil = R.profil_path().exists() and p.get("valide") is True
     needs = {   # (prérequis rempli, texte si OK, texte et onglet si manquant)
-        "gmail": (gmail, f"Gmail connecté ({s.gmail_address})", "Gmail pas encore connecté", "connexions"),
+        "mail": (gmail, f"Boîte connectée : {mailbox.libelle(s)}", "Boîte mail pas encore connectée", "connexions"),
         "llm": (bool(llm_key), f"IA : {s.llm_provider}", f"Clé API {s.llm_provider} manquante", "connexions"),
         "profil": (profil, "Profil validé", "Profil pas encore validé : rien ne partira seul", "profil"),
         "notif": (notif, "Bulles Windows" if bureau.active() and notif and not (s.discord_webhook_url or s.telegram_bot_token
                   or (s.notify_by_email and gmail)) else "Canal configuré",
-                  "Aucun canal (Discord, Telegram ou Gmail)", "connexions"),
+                  "Aucun canal (Discord, Telegram ou email)", "connexions"),
     }
     out = []
     for f in F.FEATURES:
         ok, yes, no, tab = needs.get(f.needs, (True, "", "", ""))
         out.append({"f": f, "on": F.enabled(f.key, c), "need_ok": ok, "need_text": yes if ok else no, "need_tab": tab})
     return out
+
+
+def _boite_context() -> dict:
+    """État de la boîte mail pour l'écran : fournisseur, connexion Microsoft."""
+    from app import mailbox, oauth_ms
+    s = get_settings()
+    return {"fournisseur": mailbox.fournisseur(s) if s.mail_address or s.mail_provider else "",
+            "adresse": s.mail_address, "ok": mailbox.configured(s), "libelle": mailbox.libelle(s),
+            "ms_disponible": oauth_ms.disponible(), "ms_connecte": oauth_ms.connecte(),
+            "ms_adresse": oauth_ms.jetons().get("address", "")}
 
 
 def _context(**extra: Any) -> dict:
@@ -114,6 +124,7 @@ def _context(**extra: Any) -> dict:
         "profil_is_example": not R.profil_path().exists(),
         "flash": None, "active": "fonctionnalites",
         "has_firecrawl": bool(R.read_env().get("FIRECRAWL_API_KEY", "").strip()),
+        "boite": _boite_context(),
     }
     ctx.update(extra)
     page = ctx.pop("page", None) or PAGE_OF.get(ctx["active"], "reglages")
@@ -151,11 +162,18 @@ def page_recherche(request: Request, ok: Optional[str] = None, refiltrees: Optio
 
 
 @router.get("/reglages")
-def reglages(request: Request, ok: Optional[str] = None, refiltrees: Optional[int] = None):
+def reglages(request: Request, ok: Optional[str] = None, refiltrees: Optional[int] = None,
+             mail: Optional[str] = None, mail_erreur: Optional[str] = None):
     if ok in PAGE_OF or refiltrees is not None:        # anciennes adresses : Profil et Recherche ont leur page
         page = "recherche" if refiltrees is not None else ok
         q = f"refiltrees={refiltrees}" if refiltrees is not None else f"ok={ok}"
         return RedirectResponse(f"/{page}?{q}", status_code=303)
+    if mail_erreur or mail:                           # retour de la page de connexion Microsoft
+        text = mail_erreur[:300] if mail_erreur else (
+            "Connexion Microsoft réussie : clique « Tester la boîte mail » pour vérifier l'envoi et la lecture."
+            if mail == "microsoft" else "Boîte Outlook déconnectée.")
+        return _page(request, active="connexions", page="reglages",
+                     flash={"tone": "stop" if mail_erreur else "done", "section": "connexions", "text": text})
     return _show(request, ok, refiltrees, "reglages")
 
 
@@ -197,6 +215,9 @@ async def save_criteres(request: Request, section: str):
         R.update_criteres(R.criteres_changes(section, form))
     except (R.ReglageError, OSError) as e:
         return _error(request, section, e)
+    if section == "recherche":
+        from app.worker.tasks import zone_tick
+        zone_tick.delay()          # villes ou rayons changés : les offres sont revues en arrière-plan
     return _saved(section)
 
 
@@ -309,25 +330,29 @@ def _test_llm() -> str:
     return f"L'IA répond ({client.label})."
 
 
-def _test_gmail() -> str:
+def _test_mail() -> str:
+    """« Tester la connexion » : lecture, envoi d'un email à toi-même, puis relecture (app/mailbox.py)."""
+    from app import mailbox
     s = get_settings()
-    if not (s.gmail_address and s.gmail_app_password):
-        raise RuntimeError("Adresse Gmail ou mot de passe d'application vide")
-    try:
-        box = imaplib.IMAP4_SSL(s.imap_host, timeout=20)
-        box.login(s.gmail_address, s.gmail_app_password)
-        box.logout()
-    except imaplib.IMAP4.error as e:
-        raise RuntimeError(f"Gmail refuse la connexion ({e}). Vérifie le mot de passe d'application "
-                           "et que la validation en 2 étapes est active.") from None
-    return f"Gmail accepte la connexion ({s.gmail_address})."
+    if not s.mail_address:
+        raise RuntimeError("Adresse email vide : choisis ta boîte et enregistre")
+    if not mailbox.configured(s):
+        raise RuntimeError("Connecte-toi d'abord avec Microsoft" if mailbox.oauth(s) else "Mot de passe ou serveurs manquants")
+    res = mailbox.tester()
+    texte = " ".join(r["text"] for r in res)
+    if not all(r["ok"] for r in res):
+        raise RuntimeError(texte)
+    return texte
+
+
+_test_gmail = _test_mail      # ancien nom
 
 
 def _test_notif() -> str:
     s = get_settings()
     text = "Test JobHunter : si tu lis ceci, les notifications fonctionnent."
     sent = []
-    from app import bureau
+    from app import bureau, mailbox
     if bureau.active():
         bureau.toast(text)
         sent.append("bulle Windows")
@@ -338,16 +363,16 @@ def _test_notif() -> str:
         httpx.post(f"https://api.telegram.org/bot{s.telegram_bot_token}/sendMessage",
                    json={"chat_id": s.telegram_chat_id, "text": text}, timeout=10).raise_for_status()
         sent.append("Telegram")
-    if not [x for x in sent if x != "bulle Windows"] and s.notify_by_email and s.gmail_address and s.gmail_app_password:
+    if not [x for x in sent if x != "bulle Windows"] and s.notify_by_email and mailbox.configured(s):
         from app.mailer import build_message, send
-        send(build_message(s.gmail_address, "[JobHunter] Test des notifications", text, sender_name="JobHunter"))
-        sent.append(f"email ({s.gmail_address})")
+        send(build_message(s.mail_address, "[JobHunter] Test des notifications", text, sender_name="JobHunter"))
+        sent.append(f"email ({s.mail_address})")
     if not sent:
-        raise RuntimeError("Aucun canal configuré : remplis Discord, Telegram, ou Gmail avec les notifications par email")
+        raise RuntimeError("Aucun canal configuré : remplis Discord, Telegram, ou ta boîte mail avec les notifications par email")
     return "Notification de test envoyée : " + ", ".join(sent) + "."
 
 
-TESTS = {"llm": _test_llm, "gmail": _test_gmail, "notif": _test_notif}
+TESTS = {"llm": _test_llm, "mail": _test_mail, "gmail": _test_mail, "notif": _test_notif}
 
 
 @router.post("/reglages/tester/{quoi}")
