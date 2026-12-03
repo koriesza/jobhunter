@@ -161,6 +161,58 @@ def _match(desc: str, patterns: list[tuple[str, str]]) -> Optional[str]:
 
 # ───────────────────────── Adaptateurs ATS ─────────────────────────
 
+# Ouverture générique du formulaire caché derrière « Postuler » (aucun nom de site)
+COOKIE_REFUSE_RE = re.compile(r"^\s*(tout refuser|refuser|continuer sans accepter|reject all|decline)\s*$", re.I)
+APPLY_NO_ACCOUNT_RE = re.compile(r"(postuler|candidater|continuer|apply)\s+(sans|without)\s+(compte|inscription|account)", re.I)
+APPLY_RE = re.compile(r"^\s*(je\s+)?(postuler|candidater|postule)\b|^\s*apply\b|postuler (en un clic|maintenant|à cette offre)", re.I)
+NEVER_CLICK_RE = re.compile(r"connecter|connexion|log ?in|sign ?in|cr[ée]er (un|mon) compte|inscri|sign ?up|envoyer|submit", re.I)
+
+
+def _form_visible(page: Page) -> bool:
+    """Vrai s'il y a au moins un input[type=file] dans la page ET au moins 2 champs input visibles
+    (getBoundingClientRect non nul) de type text, email, tel ou sans type."""
+    try:
+        return page.evaluate("""() => {
+          const visible = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+          const n = [...document.querySelectorAll('input')].filter(el => {
+            const t = (el.type || '').toLowerCase();
+            return (t === '' || t === 'text' || t === 'email' || t === 'tel') && visible(el);
+          }).length;
+          // formulaire sans champ CV : 3 champs visibles suffisent (sinon on cliquerait son bouton « Postuler »)
+          return n >= 3 || (n >= 2 && !!document.querySelector('input[type=file]'));
+        }""")
+    except Exception as e:  # noqa: BLE001 — page illisible = formulaire non détecté
+        log.info("_form_visible : %s", e)
+        return False
+
+
+def _click_text(page: Page, regex: re.Pattern) -> bool:
+    """Clique le premier élément cliquable visible (button, a, [role=button], input[type=button]) dont le
+    texte — ou value / aria-label — correspond à `regex` sans correspondre à NEVER_CLICK_RE.
+    Renvoie True si un clic a eu lieu. Ne lève jamais d'exception."""
+    try:
+        candidates = page.evaluate("""() => [...document.querySelectorAll(
+            'button, a, [role=button], input[type=button]')].map((el, i) => {
+            const r = el.getBoundingClientRect();
+            const txt = (el.innerText || el.value || el.getAttribute('aria-label') || '').trim();
+            // bouton d'envoi d'un formulaire déjà là (« Postuler » = envoyer) : jamais cliqué sans relecture
+            const f = el.form || el.closest('form');
+            const sends = !!f && (el.type === 'submit' || [...f.querySelectorAll('input, textarea')].some(x =>
+              ['', 'text', 'email', 'tel'].includes((x.type || '').toLowerCase()) && x.getBoundingClientRect().width > 0));
+            return {i, txt, sends, visible: r.width > 0 && r.height > 0
+                     && getComputedStyle(el).visibility !== 'hidden'};
+        })""")
+        for c in candidates:
+            if c["visible"] and not c["sends"] and c["txt"] and regex.search(c["txt"]) \
+                    and not NEVER_CLICK_RE.search(c["txt"]):
+                page.locator("button, a, [role=button], input[type=button]").nth(c["i"]).click(timeout=3000)
+                page.wait_for_timeout(1200)
+                return True
+    except Exception as e:  # noqa: BLE001 — aucun clic possible n'est pas une erreur
+        log.info("_click_text : aucun clic (%s)", e)
+    return False
+
+
 class GenericAdapter:
     """Remplissage par heuristique (labels, name, id, placeholder). Marche sur la plupart des formulaires simples."""
     name = "generic"
@@ -168,7 +220,18 @@ class GenericAdapter:
     defer_questions = False         # True quand le Répondeur passe derrière (questions précises laissées pour lui)
 
     def open_form(self, page: Page) -> None:
-        pass
+        """Va jusqu'au formulaire : refuse les cookies, puis clique « Postuler sans compte » sinon
+        « Postuler » (jusqu'à 3 tours, tant que le formulaire n'est pas visible). Un nouvel onglet
+        ouvert par un clic n'est pas géré ici. Ne lève jamais d'exception."""
+        try:
+            _click_text(page, COOKIE_REFUSE_RE)   # bandeau cookies : on refuse, une seule fois
+            for _ in range(3):
+                if _form_visible(page):
+                    return
+                if not (_click_text(page, APPLY_NO_ACCOUNT_RE) or _click_text(page, APPLY_RE)):
+                    return
+        except Exception as e:  # noqa: BLE001 — l'ouverture du formulaire ne doit jamais planter le remplissage
+            log.info("open_form : %s", e)
 
     def fill(self, page: Page, data: ApplicantData) -> FillReport:
         report = FillReport()
@@ -185,6 +248,8 @@ class GenericAdapter:
             ident = info["id"] and f"#{info['id']}" or info["name"] and f"[name='{info['name']}']" or f"champ #{i}"
             if info["done"] or info["type"] in ("hidden", "submit", "button", "image", "reset"):
                 continue
+            if not info["visible"] and info["type"] != "file":
+                continue   # champ caché (alerte emploi…) : on ne force pas dessus ; les input[type=file] restent traités
             desc = " ".join([info["label"], info["name"], info["id"], info["placeholder"], info["aria"]])
 
             if info["type"] in ("checkbox", "radio"):
@@ -217,12 +282,16 @@ class GenericAdapter:
         value = getattr(data, key, None)
         if not value:
             return False
-        if key.endswith("_path"):
-            el.set_input_files(str(value))
-            report.uploaded[label] = Path(value).name
-        else:
-            el.fill(str(value))
-            report.filled[label] = key
+        try:
+            if key.endswith("_path"):
+                el.set_input_files(str(value), timeout=5000)
+                report.uploaded[label] = Path(value).name
+            else:
+                el.fill(str(value), timeout=3000)
+                report.filled[label] = key
+        except Exception as e:  # noqa: BLE001 — champ verrouillé ou invisible : laissé à l'utilisateur, sans longue attente
+            log.info("_put %s (%s) impossible : %s", label, key, e)
+            return False
         el.evaluate("e => e.dataset.jh = '1'")   # évite un second passage heuristique
         return True
 
@@ -497,7 +566,12 @@ def fill_and_wait(
                 page.wait_for_load_state("domcontentloaded")
 
         step("Remplissage du formulaire (identité, CV, lettre)")
-        report = adapter.fill(page, data)
+        try:
+            report = adapter.fill(page, data)
+        except Exception as e:  # noqa: BLE001 — sans bandeau, l'utilisateur resterait sans savoir quoi faire
+            log.warning("Remplissage du formulaire échoué : %s", e)
+            report = FillReport()
+            report.left_for_you.append("formulaire non reconnu : remplis-le toi-même")
         # Pilote auto + CAPTCHA : l'envoi sera refusé de toute façon, inutile de payer le modèle
         if answerer is not None and not (mode == "auto" and page.evaluate(CAPTCHA_JS)):
             if mode != "auto":   # le modèle peut mettre 1 à 2 minutes : sans ce bandeau, la page semble bloquée

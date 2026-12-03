@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>pmejob-like — Annonce Growth Manager</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 560px; margin: 40px auto; }
+  label { display: block; font-weight: 600; margin-top: 12px; }
+  input, textarea { width: 100%; padding: 6px; box-sizing: border-box; }
+  #cookie-banner { position: fixed; bottom: 0; left: 0; right: 0; background: #222; color: #fff;
+                   padding: 12px 16px; display: flex; gap: 12px; justify-content: center; }
+  #modal, #apply-form { display: none; }
+  #modal { border: 1px solid #ccc; padding: 16px; margin-top: 16px; }
+</style>
+</head>
+<body>
+<h1>Growth Manager (H/F) — CDI</h1>
+<p>Nous recrutons…</p>
+
+<!-- champ caché d'alerte emploi, hors formulaire -->
+<input type="email" id="amLEmail" style="display:none">
+
+<p><button type="button" id="apply-one-click">Postuler en un clic</button></p>
+
+<div id="modal">
+  <p>Créez un compte pour postuler plus vite.</p>
+  <button type="button" id="login">Se connecter et postuler</button>
+  <button type="button" id="no-account">Postuler sans compte</button>
+</div>
+
+<form id="apply-form">
+  <label for="prenom">Prénom</label>
+  <input id="prenom" name="prenom" type="text" placeholder="Marie" required>
+  <label for="nom">Nom</label>
+  <input id="nom" name="nom" type="text" placeholder="Dupont" required>
+  <label for="email">Email</label>
+  <input id="email" name="email" type="email" required>
+  <label for="tel">Téléphone</label>
+  <input id="tel" name="tel" type="tel">
+  <label for="cv">CV</label>
+  <input id="cv" name="cv" type="file" accept=".pdf">
+  <label for="message">Message</label>
+  <textarea id="message" name="message" rows="4"></textarea>
+  <p><button type="button" id="send">Envoyer ma candidature</button></p>
+</form>
+
+<div id="cookie-banner">
+  <span>Ce site utilise des cookies.</span>
+  <button type="button" id="cookie-refuse">Refuser</button>
+  <button type="button" id="cookie-accept">Accepter</button>
+</div>
+
+<script>
+  document.getElementById('cookie-refuse').addEventListener('click', () => {
+    document.getElementById('cookie-banner').style.display = 'none';
+  });
+  document.getElementById('apply-one-click').addEventListener('click', () => {
+    document.getElementById('modal').style.display = 'block';
+  });
+  document.getElementById('login').addEventListener('click', () => {
+    document.body.dataset.login = '1';
+  });
+  document.getElementById('no-account').addEventListener('click', () => {
+    document.getElementById('modal').style.display = 'none';
+    document.getElementById('apply-form').style.display = 'block';
+  });
+  document.getElementById('send').addEventListener('click', () => {
+    document.body.dataset.sent = '1';
+  });
+</script>
+</body>
+</html>
