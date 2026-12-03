@@ -24,7 +24,8 @@ Tout se pilote depuis un tableau de bord, et chacun active seulement ce dont il 
 ## Ce qu'il te faut
 
 - Windows 10 ou 11, environ 1 Go libre, Internet.
-- Une adresse Gmail si tu veux qu'il lise tes alertes et suive les réponses (lecture seule).
+- Une boîte mail (Gmail, Outlook / Hotmail, ou toute autre boîte IMAP) si tu veux qu'il lise tes
+  alertes et suive les réponses.
 - Une clé d'IA (Mistral par défaut) pour la notation et la rédaction. Sans clé, JobHunter se contente de
   collecter les offres.
 
