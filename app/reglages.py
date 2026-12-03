@@ -414,6 +414,8 @@ CONTRATS = ["CDI", "CDD", "Freelance", "Intérim", "Stage", "Alternance"]
 POIDS = [("adequation_poste", "Adéquation au poste"), ("competences_stack", "Compétences et outils"),
          ("seniorite", "Séniorité"), ("localisation_teletravail", "Localisation et télétravail"),
          ("salaire", "Salaire"), ("culture_secteur", "Culture et secteur")]
+# Modes de recherche (Réglages → Notation) : règlent d'un coup le seuil et les envois auto par jour
+MODES = {"qualite": {"seuil": 80, "max_par_jour": 3}, "quantite": {"seuil": 60, "max_par_jour": 10}}
 
 
 def _opt(changes: dict, cur: dict, path: tuple, value: Any, default: Any) -> None:
@@ -496,7 +498,19 @@ def criteres_changes(section: str, form) -> dict[tuple, Any]:
         poids = {k: to_int(f.get(f"poids_{k}", 0), label, 0, 100) for k, label in POIDS}
         if sum(poids.values()) != 100:
             raise ReglageError(f"Les poids doivent totaliser 100 (actuel : {sum(poids.values())})")
-        out: dict[tuple, Any] = {("scoring", "seuil_acceptation"): to_int(f.get("seuil", 70), "Seuil", 0, 100)}
+        mode = (f.get("mode") or "personnalise").strip()
+        if mode not in ("qualite", "quantite", "personnalise"):
+            raise ReglageError("Mode inconnu")
+        from app.config import load_criteres
+        out: dict[tuple, Any] = {}
+        # mode est écrit dès qu'il s'écarte du défaut (ou existe déjà) : renvoyer le formulaire tel quel
+        # ne rajoute pas la clé dans une config qui ne l'a pas
+        _opt(out, load_criteres() or {}, ("scoring", "mode"), mode, "personnalise")
+        if mode in MODES:                     # seuil et envois auto réglés d'un coup (champ seuil ignoré)
+            out[("scoring", "seuil_acceptation")] = MODES[mode]["seuil"]
+            out[("envoi_automatique", "max_par_jour")] = MODES[mode]["max_par_jour"]
+        else:
+            out[("scoring", "seuil_acceptation")] = to_int(f.get("seuil", 70), "Seuil", 0, 100)
         out.update({("scoring", "poids", k): v for k, v in poids.items()})
         return out
     if section == "sources":

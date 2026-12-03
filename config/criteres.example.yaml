@@ -52,6 +52,9 @@ exclusions_titre:
 entreprises_exclues: []
 
 scoring:
+  # Mode de recherche : qualite = seuil 80 et 3 envois auto/jour, quantite = seuil 60 et 10 envois auto/jour,
+  # personnalise = les valeurs réglées à la main (seuil ci-dessous, envois dans envoi_automatique.max_par_jour)
+  mode: personnalise
   seuil_acceptation: 70
   # Offre partielle (alerte Indeed sans annonce complète) notée sous le seuil mais au moins à ce score,
   # bien placée (lieu OK) et avec un intitulé crédible : gardée « à compléter » au lieu d'être oubliée.

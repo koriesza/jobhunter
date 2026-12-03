@@ -187,7 +187,30 @@
     <form method="post" action="/reglages/criteres/notation" data-dirty-form data-poids-form>
       <div class="panel">
         <h2>Seuil</h2>
+        {% set mode = sc.get('mode', 'personnalise') %}
+        <fieldset class="field inline-checks" data-mode-choices>
+          <legend class="label">Mode de recherche</legend>
+          <label><input type="radio" name="mode" value="qualite" {% if mode == 'qualite' %}checked{% endif %}> <b>Qualité</b> <span class="hint">Seuil 80, 3 envois auto par jour : moins d’offres, mieux ciblées</span></label>
+          <label><input type="radio" name="mode" value="quantite" {% if mode == 'quantite' %}checked{% endif %}> <b>Quantité</b> <span class="hint">Seuil 60, 10 envois auto par jour : plus de candidatures</span></label>
+          <label><input type="radio" name="mode" value="personnalise" {% if mode == 'personnalise' %}checked{% endif %}> <b>Personnalisé</b> <span class="hint">Tu règles le seuil ici et les envois dans l’onglet Envoi</span></label>
+        </fieldset>
         {{ num('seuil', 'Note minimum pour rédiger CV et lettre', sc.get('seuil_acceptation', 70), 0, 100, suffix='/ 100', hint='En dessous, l’offre est rejetée. Plus bas = plus de brouillons à relire.') }}
+        <script>
+          (function () {
+            var seuil = document.getElementById('f-seuil');
+            function apply() {
+              var coche = document.querySelector('input[name="mode"]:checked');
+              var v = coche ? coche.value : 'personnalise';
+              if (v === 'qualite') { seuil.value = 80; seuil.readOnly = true; }
+              else if (v === 'quantite') { seuil.value = 60; seuil.readOnly = true; }
+              else { seuil.readOnly = false; }
+            }
+            document.querySelectorAll('input[name="mode"]').forEach(function (r) {
+              r.addEventListener('change', apply);
+            });
+            apply();
+          })();
+        </script>
       </div>
       <div class="panel">
         <h2>Poids de chaque critère <span class="meta">total : <b class="num" data-poids-total>{{ poids.values() | sum }}</b> / 100</span></h2>
