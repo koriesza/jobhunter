@@ -8,15 +8,15 @@ puis suit tes candidatures. Par défaut, **rien ne part sans ton accord**.
 
 ## Ce que ça fait
 
-- 🔎 **Trouve des offres** : il lit tes alertes emploi (LinkedIn, Welcome to the Jungle, Indeed, HelloWork, APEC…)
+- **Trouve des offres** : il lit tes alertes emploi (LinkedIn, Welcome to the Jungle, Indeed, HelloWork, APEC…)
   et surveille les pages carrières des entreprises qui t'intéressent.
-- 🎯 **Les trie pour toi** : chaque offre reçoit une note sur 100, avec le détail du calcul.
+- **Les trie pour toi** : chaque offre reçoit une note sur 100, avec le détail du calcul.
   Celles qui ne collent pas (métier, lieu, compétences) sont écartées.
-- ✍️ **Prépare ta candidature** : CV et lettre rédigés pour l'offre, dans sa langue, à partir de ton vrai
+- **Prépare ta candidature** : CV et lettre rédigés pour l'offre, dans sa langue, à partir de ton vrai
   parcours (l'IA n'a pas le droit d'inventer un chiffre ou une compétence).
-- 📬 **Suit les réponses** : il repère dans ta boîte mail les accusés, refus et entretiens, et met tes
+- **Suit les réponses** : il repère dans ta boîte mail les accusés, refus et entretiens, et met tes
   candidatures à jour.
-- ☀️ **Te fait un point chaque matin** : un email récapitulatif de ce qui s'est passé et de ce qui t'attend.
+- **Te fait un point chaque matin** : un email récapitulatif de ce qui s'est passé et de ce qui t'attend.
 
 Tout se pilote depuis un tableau de bord, et chacun active seulement ce dont il a besoin
 (Réglages → Fonctionnalités).
