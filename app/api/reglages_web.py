@@ -13,6 +13,7 @@ from starlette.requests import Request
 
 from app import features as F
 from app import reglages as R
+from app import theme as T
 from app.config import get_settings
 
 log = logging.getLogger(__name__)
@@ -20,7 +21,7 @@ router = APIRouter()
 
 SECTIONS = [
     ("fonctionnalites", "Fonctionnalités"), ("recherche", "Recherche"), ("notation", "Notation"), ("sources", "Sources"), ("envoi", "Envoi"),
-    ("profil", "Profil"), ("connexions", "Connexions"), ("avance", "Avancé"),
+    ("profil", "Profil"), ("connexions", "Connexions"), ("theme", "Thème"), ("avance", "Avancé"),
 ]
 SAVED = {
     "fonctionnalites": "Fonctionnalités enregistrées. Elles s'appliquent au prochain passage de chaque agent, sans redémarrer.",
@@ -30,6 +31,7 @@ SAVED = {
     "envoi": "Réglages d'envoi enregistrés. Le pilote automatique les applique à son prochain passage (toutes les 10 min).",
     "profil": "Profil enregistré. Les prochains CV et lettres l'utiliseront.",
     "connexions": "Connexions enregistrées dans .env et prises en compte tout de suite.",
+    "theme": "Thème enregistré. Il s'applique à toutes les pages de JobHunter.",
     "criteres_brut": "criteres.yaml enregistré.",
     "profil_brut": "profil_maitre.json enregistré.",
     "restaure": "Sauvegarde restaurée.",
@@ -125,6 +127,8 @@ def _context(**extra: Any) -> dict:
         "flash": None, "active": "fonctionnalites",
         "has_firecrawl": bool(R.read_env().get("FIRECRAWL_API_KEY", "").strip()),
         "boite": _boite_context(),
+        "themes": T.THEMES,
+        "theme_actuel": T.actuel(),
     }
     ctx.update(extra)
     page = ctx.pop("page", None) or PAGE_OF.get(ctx["active"], "reglages")
@@ -280,6 +284,16 @@ async def save_connexions(request: Request):
     except (R.ReglageError, OSError) as e:
         return _error(request, "connexions", e)
     return _saved("connexions")
+
+
+@router.post("/reglages/theme")
+async def save_theme(request: Request):
+    form = await request.form()
+    try:
+        T.choisir(str(form.get("theme", "")))
+    except ValueError as e:
+        return _error(request, "theme", e)
+    return _saved("theme")
 
 
 @router.post("/reglages/avance/criteres")

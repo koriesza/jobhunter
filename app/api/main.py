@@ -231,6 +231,9 @@ def _moi() -> dict:
 
 
 templates.env.globals["moi"] = _moi
+
+from app import theme as _theme
+templates.env.globals["theme"] = _theme.actuel      # thème d'affichage (Réglages → Thème)
 A_COMPLETER = "A_COMPLETER"          # pseudo-statut du filtre : rejetée sur un extrait, en attente du texte complet
 A_COMPLETER_JOURS = 30
 

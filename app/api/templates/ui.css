@@ -1062,3 +1062,107 @@ form[data-dirty] .save-state { color: var(--st-gate-fg); font-weight: 500; }
 .spont-tags { list-style: none; margin: var(--s-3) 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .spont-tags .meta { margin-inline-start: 4px; }
 .tag-vie { color: var(--st-flight-fg, var(--c-accent)); background: var(--st-flight-bg, var(--c-sunken)); font-weight: 600; letter-spacing: 0.02em; }
+
+/* ───────────── Réglages → Thème : choix et aperçus ───────────── */
+.theme-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--s-4); border: 0; padding: 0; margin: var(--s-4) 0 0; }
+.theme-choice { display: grid; gap: var(--s-3); padding: var(--s-3); border: 1px solid var(--c-border); border-radius: var(--r-lg); cursor: pointer; background: var(--c-surface); }
+.theme-choice:has(input:checked) { border-color: var(--c-accent); box-shadow: inset 0 0 0 1px var(--c-accent); }
+.theme-text { display: flex; gap: var(--s-3); align-items: flex-start; }
+.theme-text input { margin-block-start: 3px; }
+.theme-text .hint { display: block; }
+.theme-preview { position: relative; display: grid; gap: 8px; padding: 10px; height: 150px; border-radius: var(--r-md); overflow: hidden; border: 1px solid var(--c-border); }
+.theme-preview .tp-bar, .theme-preview .tp-btn, .theme-preview .tp-card, .theme-preview .tp-table > span { display: block; }
+.theme-preview .tp-row { display: grid; }
+.theme-preview .tp-table { display: grid; }
+.tp-bar { height: 14px; border-radius: 4px; }
+.tp-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; height: 34px; }
+.tp-card { border-radius: 5px; min-height: 34px; }
+.tp-table { display: grid; gap: 1px; padding: 4px; border-radius: 6px; }
+.tp-table > span { height: 10px; border-radius: 2px; }
+.tp-btn { position: absolute; inset-inline-end: 12px; inset-block-start: 12px; width: 44px; height: 10px; border-radius: 3px; background: var(--ink-600); }
+.theme-preview[data-preview=classique] { background: var(--n-25); }
+.theme-preview[data-preview=classique] :is(.tp-bar, .tp-card, .tp-table) { background: #fff; border: 1px solid var(--n-200); }
+.theme-preview[data-preview=classique] .tp-gate { background: var(--amber-50); }
+.theme-preview[data-preview=classique] .tp-table > span { background: var(--n-50); }
+.theme-preview[data-preview=verre] {
+  background:
+    radial-gradient(60% 70% at 10% 0%, rgb(107 140 255 / 0.55), transparent 70%),
+    radial-gradient(55% 60% at 100% 30%, rgb(192 132 252 / 0.45), transparent 70%),
+    radial-gradient(60% 60% at 40% 110%, rgb(94 234 212 / 0.4), transparent 70%),
+    linear-gradient(135deg, #dce6ff, #f2e8ff 55%, #ddf7f1);
+}
+.theme-preview[data-preview=verre] :is(.tp-bar, .tp-card, .tp-table) {
+  background: rgb(255 255 255 / 0.5); border: 1px solid rgb(255 255 255 / 0.85);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.9), 0 4px 12px -4px rgb(31 41 80 / 0.18);
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+}
+.theme-preview[data-preview=verre] .tp-gate { background: rgb(255 214 150 / 0.5); }
+.theme-preview[data-preview=verre] .tp-table > span { background: rgb(255 255 255 / 0.35); }
+.theme-preview[data-preview=verre] :is(.tp-bar, .tp-card, .tp-btn) { border-radius: 8px; }
+.theme-preview[data-preview=verre] .tp-btn { border-radius: 999px; background: linear-gradient(#6b8cff, #4057c2); }
+
+/* ───────────── Thème « Liquid glass » ─────────────
+   Seuls les tokens de rôle changent, plus le verre (flou d'arrière-plan) sur les grandes surfaces. */
+html[data-theme=verre] {
+  --c-bg: transparent;
+  --c-surface: rgb(255 255 255 / 0.52);
+  --c-sunken: rgb(255 255 255 / 0.32);
+  --c-hover: rgb(255 255 255 / 0.62);
+  --c-selected: rgb(230 235 252 / 0.78);
+  --c-track: rgb(255 255 255 / 0.45);
+  --c-border: rgb(255 255 255 / 0.78);
+  --c-border-strong: rgb(255 255 255 / 0.95);
+  --c-border-input: rgb(110 117 150 / 0.45);
+  --c-text-muted: #474e5a;               /* plus foncé : le fond coloré mange du contraste */
+  --st-neutral-bg: rgb(255 255 255 / 0.5);
+  --st-gate-bg: rgb(255 222 168 / 0.62);
+  --r-lg: 18px;
+  --r-md: 10px;
+  --glass-blur: blur(26px) saturate(1.5);
+  --glass-shadow: inset 0 1px 0 rgb(255 255 255 / 0.9), 0 10px 36px -10px rgb(31 41 80 / 0.18);
+  --shadow-pop: inset 0 1px 0 rgb(255 255 255 / 0.9), 0 16px 48px -12px rgb(31 41 80 / 0.28);
+  --shadow-drawer: inset 1px 0 0 rgb(255 255 255 / 0.9), -24px 0 64px -16px rgb(31 41 80 / 0.3);
+  background: #e4e9ff;
+}
+html[data-theme=verre] body {
+  min-height: 100vh;
+  background:
+    radial-gradient(40vw 40vw at 0% 0%, rgb(107 140 255 / 0.5), transparent 70%),
+    radial-gradient(38vw 38vw at 100% 18%, rgb(192 132 252 / 0.42), transparent 70%),
+    radial-gradient(45vw 40vw at 30% 100%, rgb(94 234 212 / 0.34), transparent 70%),
+    linear-gradient(135deg, #dce6ff, #f2e8ff 55%, #ddf7f1);
+  background-attachment: fixed;
+}
+html[data-theme=verre] :is(.topbar, .panel, .table-wrap, .pipeline, details.fold, .pop, .callout, .theme-choice) {
+  background-color: var(--c-surface);
+  backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-shadow);
+  border-color: var(--c-border);
+}
+html[data-theme=verre] .topbar { background-color: rgb(255 255 255 / 0.55); }
+html[data-theme=verre] .pipeline { border-radius: var(--r-lg); overflow: hidden; }
+html[data-theme=verre] .stage-out { background: rgb(255 255 255 / 0.3); }
+html[data-theme=verre] .offers thead th { background: rgb(255 255 255 / 0.35); }
+html[data-theme=verre] .offers tbody tr { background: transparent; }
+html[data-theme=verre] .drawer {
+  background: rgb(255 255 255 / 0.68);
+  backdrop-filter: blur(40px) saturate(1.5); -webkit-backdrop-filter: blur(40px) saturate(1.5);
+}
+html[data-theme=verre] .drawer-bar { background: rgb(255 255 255 / 0.5); }
+html[data-theme=verre] .drawer::backdrop { background: rgb(30 36 77 / 0.12); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+html[data-theme=verre] .tabs { background: transparent; }
+html[data-theme=verre] .panel .save-bar { background: rgb(255 255 255 / 0.35); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+html[data-theme=verre] .btn { border-radius: 999px; }
+html[data-theme=verre] .btn:not(.btn-primary):not(.btn-quiet) { background-color: rgb(255 255 255 / 0.55); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.9); }
+html[data-theme=verre] .btn-primary {
+  background: linear-gradient(#6b8cff, var(--ink-600)); border-color: transparent;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.45), 0 6px 16px -4px rgb(64 87 194 / 0.4);
+}
+@media (hover: hover) { html[data-theme=verre] .btn-primary:hover { background: linear-gradient(#5d7ef5, var(--ink-700)); } }
+html[data-theme=verre] :is(input[type=text], input[type=url], input[type=search], input[type=email], input[type=password], input[type=number], input[type=tel], input[type=date], input[type=datetime-local], textarea, select) {
+  background-color: rgb(255 255 255 / 0.6);
+}
+@media (prefers-reduced-transparency: reduce) {
+  html[data-theme=verre] { --c-surface: rgb(255 255 255 / 0.92); --c-sunken: rgb(241 244 247 / 0.95); }
+  html[data-theme=verre] :is(.topbar, .panel, .table-wrap, .pipeline, details.fold, .pop, .callout, .drawer, .theme-choice) { backdrop-filter: none; -webkit-backdrop-filter: none; }
+}

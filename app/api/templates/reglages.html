@@ -606,6 +606,38 @@
   </section>
   {% endif %}
 
+  {# ═════════════ THÈME ═════════════ #}
+  {% if 'theme' in shown %}
+  <section class="tab-panel" id="theme" aria-labelledby="h-theme">
+    <h2 class="sr-only" id="h-theme">Thème</h2>
+    {{ flash_for('theme') }}
+    <form method="post" action="/reglages/theme" data-dirty-form>
+      <div class="panel">
+        <h2>Apparence de JobHunter</h2>
+        <p class="muted">Change seulement l’affichage : le tri des offres, les CV et les envois ne bougent pas. Le thème s’applique à toutes les pages.</p>
+        <fieldset class="theme-choices">
+          <legend class="sr-only">Thème d’affichage</legend>
+          {% for key, label, desc in themes %}
+          <label class="theme-choice">
+            <span class="theme-preview" data-preview="{{ key }}" aria-hidden="true">
+              <span class="tp-bar"></span>
+              <span class="tp-row"><span class="tp-card"></span><span class="tp-card"></span><span class="tp-card tp-gate"></span></span>
+              <span class="tp-table"><span></span><span></span><span></span></span>
+              <span class="tp-btn"></span>
+            </span>
+            <span class="theme-text">
+              <input type="radio" name="theme" value="{{ key }}" {% if key == theme_actuel %}checked{% endif %}>
+              <span><b>{{ label }}</b>{% if key == theme_actuel %} <span class="st" data-tone="done">utilisé</span>{% endif %}<span class="hint">{{ desc }}</span></span>
+            </span>
+          </label>
+          {% endfor %}
+        </fieldset>
+        {{ save_bar('Appliquer le thème') }}
+      </div>
+    </form>
+  </section>
+  {% endif %}
+
   {# ═════════════ AVANCÉ ═════════════ #}
   {% if 'avance' in shown %}
   <section class="tab-panel" id="avance" aria-labelledby="h-avance">
