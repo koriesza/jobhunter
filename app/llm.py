@@ -29,6 +29,11 @@ class LLMError(RuntimeError):
     pass
 
 
+class LLMInvalidOutput(LLMError):
+    """Réponse refusée à chaque essai (schéma ou validateur). Contrairement à un quota atteint ou un modèle
+    saturé, réessayer quelques minutes plus tard redonne la même réponse : la tâche n'est pas relancée."""
+
+
 def _text(content) -> str:
     """Contenu d'un message : texte simple, ou liste de morceaux (réflexion + texte, chez Mistral)."""
     if isinstance(content, list):
@@ -114,7 +119,7 @@ class LLMClient:
                     "\nCorrige UNIQUEMENT ces points et renvoie l'objet JSON complet, rien d'autre."
                 )},
             ]
-        raise LLMError(f"Sortie invalide après {self.s.llm_max_retries} essais : {last_errors[:5]}")
+        raise LLMInvalidOutput(f"Sortie invalide après {self.s.llm_max_retries} essais : {last_errors[:5]}")
 
     # ─────────────── Transport ───────────────
 

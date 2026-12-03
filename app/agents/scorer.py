@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import yaml
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import geo
@@ -190,7 +191,9 @@ class ScorerAgent:
         offer_text = _norm(f"{offer.title} {offer.description}")
 
         def validate(res: ScoringResult) -> list[str]:
-            errors: list[str] = []
+            """Corrige les mots-clés en Python, sans jamais redemander la notation à l'IA : une preuve mal citée
+            ou un terme absent de l'offre ne change pas les 6 notes. La présence dans le profil est ensuite
+            revérifiée sur le texte du profil (score_offer), donc le doute ne fabrique rien."""
             missing_terms = []
             for kw in res.mots_cles_ats:
                 # « r21, r22 » : plusieurs preuves citées -> la première qui existe
@@ -198,22 +201,20 @@ class ScorerAgent:
                     kw.preuve_profil = "competences"      # langues et certifications : rubrique du profil, comme les compétences
                 if kw.preuve_profil and kw.preuve_profil not in known_ids and kw.preuve_profil != "competences":
                     ids = [x for x in re.split(r"[\s,;/]+", kw.preuve_profil) if x]
-                    kw.preuve_profil = next((x for x in ids if x in known_ids or x == "competences"), kw.preuve_profil)
+                    kw.preuve_profil = next((x for x in ids if x in known_ids or x == "competences"), None)
                 if kw.present_dans_profil and not kw.preuve_profil:
-                    errors.append(f"mots_cles_ats '{kw.terme}' : present_dans_profil=true exige preuve_profil (id de réalisation ou 'competences')")
-                if kw.preuve_profil and kw.preuve_profil != "competences" and kw.preuve_profil not in known_ids:
-                    errors.append(f"mots_cles_ats '{kw.terme}' : preuve_profil '{kw.preuve_profil}' n'existe pas. Ids valides : {sorted(known_ids)} ou 'competences'")
+                    # Preuve inventée (« contrat », « SAVOIR-ÊTRE ») ou oubliée : on cherche dans la liste de
+                    # compétences ; si le texte du profil ne contient pas le terme, il redevient « absent ».
+                    kw.preuve_profil = "competences"
+                if not kw.present_dans_profil:
+                    kw.preuve_profil = None
                 if _norm(kw.terme) not in offer_text:
                     missing_terms.append(kw.terme)
             if missing_terms:
-                kept = [k for k in res.mots_cles_ats if k.terme not in missing_terms]
-                if len(kept) >= 5:
-                    # Mots-clés absents de l'offre (souvent des compétences du profil) : retirés, la notation reste
-                    log.info("Mots-clés absents de l'offre retirés : %s", missing_terms)
-                    res.mots_cles_ats = kept
-                else:
-                    errors.append(f"Ces mots-clés n'apparaissent pas dans l'offre, recopie-les tels qu'écrits : {missing_terms}")
-            return errors
+                # Mots-clés absents de l'offre (souvent des compétences du profil) : retirés, la notation reste
+                log.info("Mots-clés absents de l'offre retirés : %s", missing_terms)
+                res.mots_cles_ats = [k for k in res.mots_cles_ats if k.terme not in missing_terms]
+            return []
 
         return validate
 
@@ -252,7 +253,8 @@ class ScorerAgent:
 
         reason = self.hard_filters(offer)
         if reason:
-            offer.score = Score(total=0, breakdown={}, ats_keywords=[], red_flags=[], hard_filter_reason=reason, model="filtre_dur")
+            _set_score(session, offer, Score(total=0, breakdown={}, ats_keywords=[], red_flags=[],
+                                             hard_filter_reason=reason, model="filtre_dur"))
             offer.set_status(OfferStatus.REJECTED, reason)
             session.flush()
             log.info("Offre %s rejetée (filtre dur) : %s", offer.id, reason)
@@ -298,7 +300,7 @@ class ScorerAgent:
             from app.suivi import parse_deadline
             offer.deadline = parse_deadline(ie.date_limite)
 
-        offer.score = Score(
+        _set_score(session, offer, Score(
             total=total,
             breakdown={d: getattr(res, d).model_dump() for d in ScoringResult.DIMENSIONS}
                       | {"infos_extraites": ie.model_dump()},
@@ -307,7 +309,7 @@ class ScorerAgent:
             hard_filter_reason=reason,
             summary=res.resume,
             model=self.llm.label,
-        )
+        ))
         offer.set_status(OfferStatus.SCORED, f"score {total}")
         accepted = reason is None and total >= self.threshold
         if not accepted:
@@ -318,6 +320,20 @@ class ScorerAgent:
         session.flush()
         log.info("Offre %s : %s/100 -> %s", offer.id, total, "OK" if accepted else "rejet")
         return ScoreOutcome(total, accepted, reason, res)
+
+
+def _set_score(session: Session, offer: Offer, score: Score) -> None:
+    """Remplace la note de l'offre. Une ancienne note peut être restée en base alors que l'offre est repassée
+    « à noter » (offre remise en notation depuis une session périmée pendant qu'un autre thread la notait) :
+    elle est effacée AVANT l'ajout de la nouvelle. Sinon SQLAlchemy insère la nouvelle d'abord, la contrainte
+    UNIQUE(scores.offer_id) refuse, et l'offre est renotée pour rien à chaque relance."""
+    with session.no_autoflush:
+        old = session.scalar(select(Score).where(Score.offer_id == offer.id)) if offer.id is not None else None
+    if old is not None:
+        session.delete(old)
+        session.flush()
+        session.expire(offer, ["score"])
+    offer.score = score
 
 
 A_COMPLETER_TAG = "— à compléter (annonce partielle)"

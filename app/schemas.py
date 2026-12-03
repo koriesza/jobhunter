@@ -4,9 +4,11 @@
 """
 from __future__ import annotations
 
+import difflib
+import unicodedata
 from typing import ClassVar, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class Strict(BaseModel):
@@ -157,6 +159,20 @@ class DimensionScore(Strict):
         return _cut(v, 400)
 
 
+def _repair_keys(data: dict, fields) -> dict:
+    """Clé mal orthographiée par le modèle (« present_dain_profil », « importique ») : rattachée au champ attendu
+    le plus proche encore absent, au lieu de rejeter toute la notation."""
+    out = dict(data)
+    for k in [k for k in out if k not in fields]:
+        close = difflib.get_close_matches(k, [f for f in fields if f not in out], n=1, cutoff=0.6)
+        if close:
+            out[close[0]] = out.pop(k)
+    return out
+
+
+_TRUE = {"true", "oui", "yes", "vrai", "1"}
+
+
 class ATSKeyword(Strict):
     terme: str = Field(max_length=80)
     importance: Literal["critique", "important", "secondaire"]
@@ -164,6 +180,29 @@ class ATSKeyword(Strict):
     preuve_profil: Optional[str] = Field(
         default=None, description="id de réalisation (ex: r3), 'competences' (compétences, langues, certifications), ou null"
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _repare(cls, v):
+        """Petites fautes de forme réparées ici : la notation n'est pas redemandée à l'IA pour si peu.
+        Le doute va toujours vers « absent du profil » (la présence est revérifiée sur le texte du profil)."""
+        if not isinstance(v, dict):
+            return v
+        v = _repair_keys(v, cls.model_fields)
+        p = v.get("present_dans_profil")
+        if not isinstance(p, bool):
+            v["present_dans_profil"] = str(p).strip().lower() in _TRUE if p is not None else False
+        imp = unicodedata.normalize("NFKD", str(v.get("importance") or "")).encode("ascii", "ignore").decode().lower()
+        if imp not in ("critique", "important", "secondaire"):
+            v["importance"] = ("critique" if imp.startswith(("crit", "requis", "oblig", "indisp"))
+                               else "important" if imp.startswith(("import", "souhait")) else "secondaire")
+        preuve = v.get("preuve_profil")
+        if isinstance(preuve, list):
+            preuve = ", ".join(str(x) for x in preuve)
+        v["preuve_profil"] = (str(preuve).strip() or None) if preuve is not None else None
+        if v.get("terme") is not None:
+            v["terme"] = str(v["terme"]).strip()
+        return v
 
 
 class InfosExtraites(Strict):
@@ -185,10 +224,26 @@ class ScoringResult(Strict):
     localisation_teletravail: DimensionScore
     salaire: DimensionScore
     culture_secteur: DimensionScore
-    mots_cles_ats: list[ATSKeyword] = Field(min_length=5, max_length=25)
+    # Pas de minimum : une annonce courte (extrait d'alerte) n'a pas forcément 5 termes à recopier
+    mots_cles_ats: list[ATSKeyword] = Field(max_length=25)
     red_flags: list[str] = Field(default_factory=list, max_length=8)
     infos_extraites: InfosExtraites
     resume: str = Field(max_length=500, description="2 phrases : pourquoi postuler ou non")
+
+    @field_validator("mots_cles_ats", mode="before")
+    @classmethod
+    def _mots_cles(cls, v):
+        """Phrases entières (plus de 80 caractères : ce ne sont pas des mots-clés) retirées, liste limitée à 25."""
+        if not isinstance(v, list):
+            return v
+        keep = [k for k in v if not (isinstance(k, dict) and isinstance(k.get("terme"), str)
+                                     and len(k["terme"].strip()) > 80)]
+        return keep[:25]
+
+    @field_validator("red_flags", mode="before")
+    @classmethod
+    def _red_flags(cls, v):
+        return [str(x) for x in v if x][:8] if isinstance(v, list) else v
 
     @field_validator("resume", mode="before")
     @classmethod

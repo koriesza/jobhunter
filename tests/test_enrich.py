@@ -87,3 +87,38 @@ def test_offre_employeur_deja_en_base(session, ats):
     ats_offer = sourcer.upsert_offer(session, **ats_boards.to_offer_fields(board(JOB), JOB, company="Kerlab"))
     assert ats_offer and _indeed(session) is None
     assert session.query(Offer).count() == 1
+
+
+def test_offre_notee_pendant_le_complement_est_renotee(tmp_path, ats, monkeypatch):
+    """La liste des offres à compléter date du début du passage. Une offre notée et rejetée entre-temps par un
+    autre thread est relue avant la fusion : elle repart en notation, sans ancienne note restée en base
+    (sinon : UNIQUE scores.offer_id à chaque nouvelle notation)."""
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import sessionmaker
+    from app.models import Base
+    eng = create_engine(f"sqlite:///{tmp_path / 't.db'}")
+    Base.metadata.create_all(eng)
+    S = sessionmaker(bind=eng, expire_on_commit=False)
+    a = S()
+    cible = _indeed(a)
+    autre = _indeed(a, external_id="jk0", title="Head of Growth", company="Autre", content_hash="autre")  # traitée avant
+    a.commit()
+
+    vrai = enrich.enrich_offer
+
+    def enrich_offer(db, o, *args, **kw):
+        if o.id == autre.id:            # pendant ce temps, la notation (autre thread) rejette l'offre cible
+            b = S()
+            x = b.get(Offer, cible.id)
+            x.score = Score(total=35, breakdown={}, ats_keywords=[], red_flags=[])
+            x.set_status(OfferStatus.SCORED, "score 35")
+            x.set_status(OfferStatus.REJECTED, "score 35 < seuil 70")
+            b.commit()
+            return "introuvable"
+        return vrai(db, o, *args, **kw)
+    monkeypatch.setattr(enrich, "enrich_offer", enrich_offer)
+
+    assert enrich.enrich_partial_offers(a) == [cible.id]
+    c = S()
+    assert c.get(Offer, cible.id).status == OfferStatus.SCRAPED
+    assert c.scalar(select(Score).where(Score.offer_id == cible.id)) is None

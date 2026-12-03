@@ -112,6 +112,13 @@ def enrich_partial_offers(db: Session, limit: int = 50) -> list[int]:
     cache = ats_boards.Cache()
     out, stats = [], {"complete": 0, "renoter": 0, "introuvable": 0, "alias": 0}
     for o in todo:
+        # La liste date du début du passage (plusieurs minutes) : entre-temps, un autre thread a pu noter ou
+        # rejeter l'offre. Sans relecture, la fusion travaille sur un statut périmé : annonce complétée mais
+        # ancienne note gardée, ou offre remise « à noter » avec sa note encore en base.
+        db.refresh(o)
+        if o.status not in (OfferStatus.SCRAPED, OfferStatus.SCORED, OfferStatus.REJECTED) \
+                or (o.status == OfferStatus.REJECTED and not dedup.auto_rejected(o)):
+            continue
         try:
             res = enrich_offer(db, o, cache, reader=reader if firecrawl_due(o) else None,
                                employer=due(o.enrich_tried_at))

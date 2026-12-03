@@ -17,7 +17,7 @@ import enum
 import hashlib
 import re
 import unicodedata
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from sqlalchemy import (
@@ -28,6 +28,10 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+ECHEC_IA = "Réponse de l'IA invalide"
+ECHEC_IA_PAUSE_H = 24
 
 
 class UTCDateTime(TypeDecorator):
@@ -144,6 +148,20 @@ class Offer(Base):
             raise ValueError(f"Transition interdite : {self.status.value} -> {new.value}")
         self.history.append(StatusHistory(from_status=self.status, to_status=new, note=note[:500]))
         self.status = new
+
+    def note_echec_ia(self, etape: str, detail: str = "") -> None:
+        """L'IA a renvoyé une réponse invalide après tous ses essais : noté dans l'historique (statut inchangé)."""
+        self.set_status(self.status, f"{ECHEC_IA} ({etape}) : nouvel essai dans {ECHEC_IA_PAUSE_H} h. {detail}".strip(),
+                        force=True)
+
+    def echec_ia_recent(self, now: Optional[datetime] = None) -> bool:
+        """Dernière étape de l'historique = échec de l'IA de moins de ECHEC_IA_PAUSE_H heures : pas de relance
+        automatique avant (la même réponse invalide reviendrait), et la recherche ne l'attend pas."""
+        last = self.history[-1] if self.history else None
+        if last is None or not (last.note or "").startswith(ECHEC_IA):
+            return False
+        at = last.at or utcnow()
+        return at > (now or utcnow()) - timedelta(hours=ECHEC_IA_PAUSE_H)
 
     @staticmethod
     def compute_hash(company: str, title: str, location: str | None) -> str:

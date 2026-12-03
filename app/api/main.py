@@ -840,11 +840,16 @@ def sourcing_progress(s: Session = Depends(db)):
     left = None
     if ids:
         rows = s.execute(select(Offer.id, Offer.status).where(Offer.id.in_(ids))).all()
-        left = sum(1 for _, st in rows if st == OfferStatus.SCRAPED)
+        waiting = [i for i, st in rows if st == OfferStatus.SCRAPED]
+        # Offre que l'IA n'a pas pu noter (réponse invalide) : reprise dans 24 h, la recherche ne l'attend pas
+        failed = {o.id for o in s.scalars(select(Offer).where(Offer.id.in_(waiting))).all()
+                  if o.echec_ia_recent()} if waiting else set()
+        left = len(waiting) - len(failed)
         if left == 0 and progress.running():
-            kept = sum(1 for _, st in rows if st != OfferStatus.REJECTED)
+            kept = sum(1 for i, st in rows if st != OfferStatus.REJECTED and i not in failed)
             progress.set_summary(f"{kept} qualifiée{'s' if kept > 1 else ''}",
                                  f"{len(ids)} nouvelle{'s' if len(ids) > 1 else ''} offre{'s' if len(ids) > 1 else ''} trouvée"
-                                 f"{'s' if len(ids) > 1 else ''}, {kept} qualifiée{'s' if kept > 1 else ''} par l'IA")
+                                 f"{'s' if len(ids) > 1 else ''}, {kept} qualifiée{'s' if kept > 1 else ''} par l'IA"
+                                 + (f", {len(failed)} que l'IA n'a pas pu noter (nouvel essai dans 24 h)" if failed else ""))
             progress.finish()
     return JSONResponse(progress.snapshot(left))

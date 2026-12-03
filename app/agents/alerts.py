@@ -363,9 +363,35 @@ def parse_job_page(html: str, page_text: str = "") -> dict:
             "deadline": jp.get("validThrough") or None,      # date limite de candidature (schema.org)
         }
     og = dict(re.findall(r'<meta[^>]+property="og:(\w+)"[^>]+content="([^"]*)"', html))
-    return {"title": og.get("title", ""), "company": "", "location": None,
-            "description": page_text.strip() or og.get("description", ""), "contract_type": None,
+    text = strip_page_noise(page_text)
+    ft = _france_travail_fields(text)
+    return {"title": og.get("title", ""), "company": ft.get("company", ""), "location": ft.get("location"),
+            "description": text or og.get("description", ""), "contract_type": ft.get("contract_type"),
             "salary_min": None, "salary_max": None, "remote_policy": None, "deadline": None}
+
+
+# Début des blocs qui entourent l'annonce sur une page d'offre (offres voisines, services du site) : tout ce qui
+# suit est coupé. Si l'annonce elle-même n'a pas été lue, il reste moins de 300 caractères et l'offre est marquée
+# partielle, au lieu d'être notée sur le texte des autres offres.
+_PAGE_NOISE = re.compile(r"D['’]autres offres peuvent vous int[ée]resser|D[ée]couvrez d['’]autres services web", re.I)
+
+
+def strip_page_noise(text: str) -> str:
+    m = _PAGE_NOISE.search(text or "")
+    return (text[:m.start()] if m else text or "").strip()
+
+
+def _france_travail_fields(text: str) -> dict:
+    """Entreprise, lieu et contrat de la rubrique « Critères de l'offre » d'une page France Travail."""
+    if not re.search(r"Crit[èe]res de l['’]offre", text or ""):
+        return {}
+    out = {}
+    for key, pat in (("location", r"^Lieu de travail\s+(.+)$"), ("contract_type", r"^Contrat\s+(.+)$"),
+                     ("company", r"^L['’]employeur\s*\n+\s*(.+)$")):
+        m = re.search(pat, text, re.M)
+        if m and m.group(1).strip():
+            out[key] = m.group(1).strip()[:200]
+    return out
 
 
 def detect_apply_target(description: str, page_html: str = "") -> tuple[Optional[str], Optional[str], Optional[str]]:
@@ -389,16 +415,42 @@ def detect_apply_target(description: str, page_html: str = "") -> tuple[Optional
     return apply_url, ats, contact
 
 
+# Texte des composants web (shadow DOM) : France Travail affiche l'annonce dans <descriptif-offre>, que
+# innerText ne lit pas. Chaque bloc est lu à part, composants imbriqués compris, styles et scripts exclus.
+_SHADOW_TEXT_JS = """(sel) => {
+  const root = document.querySelector(sel) || document.body;
+  const out = [];
+  const visit = (scope) => {
+    for (const host of scope.querySelectorAll('*')) {
+      if (!host.shadowRoot) continue;
+      const t = [...host.shadowRoot.children]
+        .filter(c => !['STYLE', 'SCRIPT', 'LINK', 'TEMPLATE'].includes(c.tagName))
+        .map(c => c.innerText || '').join('\\n').trim();
+      if (t) out.push(t);
+      visit(host.shadowRoot);
+    }
+  };
+  visit(root);
+  return out;
+}"""
+
+
 def fetch_job_page(url: str, page=None) -> tuple[str, str]:
-    """(html, texte visible) d'une page d'offre, rendue par Chromium (certaines sont générées en JavaScript)."""
+    """(html, texte visible) d'une page d'offre, rendue par Chromium (certaines sont générées en JavaScript).
+    Le texte des composants web (shadow DOM) passe en premier : c'est là que certains sites mettent l'annonce."""
     page.goto(url, wait_until="domcontentloaded", timeout=30000)
     try:
         page.wait_for_load_state("networkidle", timeout=8000)
     except Exception:  # noqa: BLE001
         pass
     html = page.content()
-    text = page.inner_text("main") if page.locator("main").count() else page.inner_text("body")
-    return html, text
+    sel = "main" if page.locator("main").count() else "body"
+    text = page.inner_text(sel)
+    try:
+        shadow = page.evaluate(_SHADOW_TEXT_JS, sel) or []
+    except Exception:  # noqa: BLE001  le texte ordinaire reste utilisable
+        shadow = []
+    return html, "\n\n".join([*shadow, text]).strip()
 
 
 # ───────────────────────── Orchestration ─────────────────────────
@@ -426,6 +478,11 @@ def run_alert_sourcing(db: Session, messages: Optional[Iterable[tuple[str, str, 
                 ProcessedEmail.processed_at >= datetime.now().astimezone() - timedelta(days=int(cfg.get("jours", 3)) + 1)
             ).delete(synchronize_session=False)
             db.commit()   # avant la lecture des emails : la base ne reste pas verrouillée pendant ce temps
+        try:   # pages mal lues (France Travail, composants web) : relues, et renotées comme de nouvelles offres
+            rep.created += repair_noisy_offers(db)
+        except Exception:  # noqa: BLE001  la réparation ne bloque jamais la lecture des alertes
+            log.exception("Alertes : relecture des pages mal lues en échec")
+            db.rollback()
         messages = fetch_alert_emails(int(cfg.get("jours", 3)), cfg.get("expediteurs", []))
 
     pending: list[tuple[JobLink, str]] = []
@@ -525,6 +582,78 @@ def purge_blocked_offers(db: Session) -> int:
         db.flush()
         log.info("Alertes : %d offres issues d'une page bloquée supprimées pour être recréées", len(bad))
     return len(bad)
+
+
+_OFFER_CLOSED = re.compile(r"n['’]est plus en ligne|offre cl[ôo]tur[ée]e", re.I)
+
+
+def noisy_description(description: str) -> bool:
+    """Texte enregistré sans l'annonce : seulement les boutons de la page puis les offres voisines
+    (pages France Travail lues avant la lecture des composants web)."""
+    d = description or ""
+    return bool(_PAGE_NOISE.search(d)) and len(strip_page_noise(d)) < 300
+
+
+def repair_noisy_offers(db: Session, fetch=None) -> list[int]:
+    """Offres d'alerte enregistrées avec le texte des offres voisines au lieu de l'annonce : la page est relue et
+    l'offre repart en notation. Seulement celles en attente de note ou rejetées par la notation automatique, jamais
+    une offre rejetée par toi, validée ou envoyée. Page toujours illisible : offre marquée partielle (plus de
+    notation sur un texte qui n'est pas l'annonce). Renvoie les offres à noter."""
+    from app.agents import dedup
+    from app.matching import is_unknown_company
+    from app.models import Offer, OfferStatus
+    todo = [o for o in db.scalars(select(Offer).where(
+        Offer.source.like("alerte_%"),
+        Offer.status.in_([OfferStatus.SCRAPED, OfferStatus.SCORED, OfferStatus.REJECTED]))).all()
+        if noisy_description(o.description)
+        and o.application is None
+        and (o.status != OfferStatus.REJECTED or dedup.auto_rejected(o))]
+    if not todo:
+        return []
+
+    out: list[int] = []
+
+    def work(page):
+        for o in todo:
+            info = None
+            try:
+                html, text = (fetch or fetch_job_page)(o.url, page)
+                if not is_blocked_page(html, text):
+                    info = parse_job_page(html, text)
+            except Exception as e:  # noqa: BLE001  page retirée ou bloquée
+                log.info("Offre %s : page illisible (%s)", o.id, e.__class__.__name__)
+            if info and _OFFER_CLOSED.search(info["description"][:600]):
+                o.score = None
+                o.set_status(OfferStatus.REJECTED, "offre plus en ligne (clôturée)", force=True)
+                db.commit()
+                continue
+            if info and len(info["description"]) >= 300:
+                o.description = info["description"]
+                for k in ("location", "contract_type", "salary_min", "salary_max", "remote_policy"):
+                    if not getattr(o, k) and info.get(k):
+                        setattr(o, k, info[k])
+                if is_unknown_company(o.company) and info.get("company"):
+                    o.company = info["company"][:200]
+                note = "annonce relue (page mal lue la première fois) : nouvelle analyse"
+            else:
+                o.description = (f"{dedup.PARTIAL_MARK} — la page de l'offre n'a pas pu être lue]\n"
+                                 f"Intitulé : {o.title}\n{o.company}\n{o.location or ''}").strip()
+                note = "page illisible : notation sur l'intitulé seul"
+            if o.status != OfferStatus.SCRAPED or o.score is not None:
+                o.score = None
+                o.set_status(OfferStatus.SCRAPED, note, force=True)
+            db.commit()                     # offre par offre : la base n'est pas verrouillée pendant la lecture
+            out.append(o.id)
+            if fetch is None:
+                time.sleep(random.uniform(2, 5))   # rythme humain
+
+    if fetch:
+        work(None)
+    else:
+        with _browser_page() as page:
+            work(page)
+    log.info("Alertes : %d offres relues (annonce mal lue la première fois)", len(out))
+    return out
 
 
 def _already(db: Session, link: JobLink) -> bool:

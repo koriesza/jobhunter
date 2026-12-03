@@ -131,3 +131,87 @@ def test_lien_mal_forme_ne_bloque_pas_la_collecte():
     assert detect_apply_target("Postuler : http://[cassé/x puis https://jobs.lever.co/kerlab/1 ou rh@kerlab.fr",
                                '<a href="http://[oops">x</a>') == ("https://jobs.lever.co/kerlab/1", "lever", "rh@kerlab.fr")
     assert extract_job_links('<a href="http://click.[x/abc">Growth Manager chez Kerlab</a>', resolve=False) == []
+
+
+# ───────────── Pages France Travail : annonce dans un composant web (shadow DOM) ─────────────
+
+OFFRE_FT = ("Offre n° 217CXMC\nCHARGE DE WEBMARKETING RENNES (H/F)\n"
+            + "Vous concevez les campagnes d'e-mailing, animez les sites internet et suivez les indicateurs. " * 6
+            + "\nCritères de l’offre\nLieu de travail 35 - RENNES\nContrat CDD - 3 Mois - Contrat travail\n"
+              "L'employeur\nASKORIA\nSecteur d'activité Formation")
+AUTOUR_FT = ("Aide\nPostuler à l'offre CHARGE DE WEBMARKETING RENNES (H/F)\nAjouter cette offre à ma sélection\n"
+             "D'autres offres peuvent vous intéresser :\n" + "Chargé de communication (F/H) RANDSTAD 35 - RENNES CDI\n" * 30
+             + "Découvrez d'autres services web\nRéussir son CV et sa lettre de motivation")
+
+
+def test_annonce_dans_un_composant_web_est_lue(tmp_path):
+    from playwright.sync_api import sync_playwright
+    html = tmp_path / "ft.html"
+    html.write_text(
+        "<html><body><main><pre>" + AUTOUR_FT.split("D'autres")[0] + "</pre><descriptif-offre></descriptif-offre>"
+        "<pre>D'autres" + AUTOUR_FT.split("D'autres", 1)[1] + "</pre></main><script>"
+        "const r = document.querySelector('descriptif-offre').attachShadow({mode: 'open'});"
+        f"r.innerHTML = '<style>p{{color:red}}</style><div style=\"white-space:pre-line\">' + {json.dumps(OFFRE_FT)} + '</div>';"
+        "</script></body></html>", encoding="utf-8")
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        try:
+            _, text = alerts.fetch_job_page(html.as_uri(), b.new_page())
+        finally:
+            b.close()
+    assert text.startswith("Offre n° 217CXMC") and "color:red" not in text
+    info = alerts.parse_job_page("<html></html>", text)
+    assert "e-mailing" in info["description"] and "RANDSTAD" not in info["description"]   # offres voisines coupées
+    assert (info["company"], info["location"], info["contract_type"]) == (
+        "ASKORIA", "35 - RENNES", "CDD - 3 Mois - Contrat travail")
+
+
+def test_page_sans_l_annonce_marquee_partielle(session, monkeypatch):
+    """Annonce non lue : il ne reste que les boutons de la page -> offre partielle, pas notée sur les offres voisines."""
+    monkeypatch.setattr(alerts.time, "sleep", lambda *_: None)
+    msgs = [("<m2@ft>", "France Travail <offres@francetravail.fr>",
+             '<a href="https://candidat.francetravail.fr/offres/recherche/detail/217CXMC">CHARGE DE WEBMARKETING</a>'
+             "<p>ASKORIA</p><p>Rennes (35)</p>")]
+    rep = alerts.run_alert_sourcing(session, messages=msgs, fetch=lambda url, page: ("<html></html>", AUTOUR_FT))
+    assert rep.partial == 1
+    o = session.query(Offer).one()
+    assert "ANNONCE COMPLÈTE INACCESSIBLE" in o.description and "RANDSTAD" not in o.description
+
+
+def test_offres_mal_lues_relues_et_renotees(session):
+    from app.models import OfferStatus, Score
+    def offre(ext, status, rejet=None, url="https://candidat.francetravail.fr/offres/recherche/detail/X"):
+        o = Offer(source="alerte_france_travail", external_id=ext, url=url, title="CHARGE DE WEBMARKETING",
+                  company="Entreprise non précisée", description=AUTOUR_FT, content_hash=ext)
+        session.add(o)
+        session.flush()
+        if status != OfferStatus.SCRAPED:
+            o.score = Score(total=40, breakdown={}, ats_keywords=[], red_flags=[], model="m")
+            o.set_status(OfferStatus.SCORED, "score 40")
+            o.set_status(OfferStatus.REJECTED, rejet)
+        return o
+    attente = offre("a", OfferStatus.SCRAPED)
+    auto = offre("b", OfferStatus.REJECTED, "score 40 < seuil 70")
+    a_la_main = offre("c", OfferStatus.REJECTED, "rejetée par toi")
+    disparue = offre("d", OfferStatus.SCRAPED, url="https://candidat.francetravail.fr/offres/recherche/detail/GONE")
+    close = offre("e", OfferStatus.REJECTED, "score 40 < seuil 70",
+                  url="https://candidat.francetravail.fr/offres/recherche/detail/CLOSED")
+    session.commit()
+
+    def fetch(url, page):
+        if url.endswith("GONE"):
+            raise RuntimeError("404")
+        if url.endswith("CLOSED"):
+            return "<html></html>", ("Aide\nL'offre de CHARGE DE WEBMARKETING n°X n'est plus en ligne (offre clôturée). "
+                                     + "Si vous le souhaitez vous pouvez effectuer une nouvelle recherche. " * 5)
+        return "<html></html>", OFFRE_FT + "\n\n" + AUTOUR_FT
+
+    ids = alerts.repair_noisy_offers(session, fetch=fetch)
+    assert sorted(ids) == sorted([attente.id, auto.id, disparue.id])
+    assert auto.status == OfferStatus.SCRAPED and auto.score is None          # repart en notation
+    assert "e-mailing" in auto.description and auto.company == "ASKORIA" and auto.location == "35 - RENNES"
+    assert a_la_main.status == OfferStatus.REJECTED and a_la_main.description == AUTOUR_FT   # ton choix prime
+    assert disparue.description.startswith("[ANNONCE COMPLÈTE INACCESSIBLE")              # plus de boucle d'échecs
+    assert close.status == OfferStatus.REJECTED and close.score is None and close.id not in ids   # plus en ligne
+    assert close.history[-1].note == "offre plus en ligne (clôturée)"
+    assert alerts.repair_noisy_offers(session, fetch=fetch) == []                          # une seule fois

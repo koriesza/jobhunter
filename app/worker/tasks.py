@@ -18,7 +18,7 @@ from app.agents.sourcer import run_sourcing
 from app.agents.writer import WriterAgent
 from app.config import get_settings
 from app.db import session_scope
-from app.llm import LLMError, configured as llm_configured
+from app.llm import LLMError, LLMInvalidOutput, configured as llm_configured
 from app.models import Offer, OfferStatus
 from app.notify import notify, offer_link
 from app.worker.runtime import task
@@ -89,14 +89,28 @@ def source_all() -> int:
     return len(ids)
 
 
-@task(retry_on=(LLMError,), backoff=60, max_retries=3)
-def score_offer(offer_id: int) -> Optional[int]:
+def _echec_ia(offer_id: int, etape: str, e: LLMInvalidOutput) -> None:
+    """Réponse invalide à chaque essai : pas de relance de la tâche (la même réponse reviendrait), l'échec est
+    noté sur l'offre ; la relance des offres bloquées la reprend 24 h plus tard."""
+    log.warning("Offre %s : %s abandonnée, %s", offer_id, etape, e)
     with session_scope() as db:
         offer = db.get(Offer, offer_id)
-        if offer is None or offer.status != OfferStatus.SCRAPED:
-            return offer_id if offer and offer.status == OfferStatus.SCORED else None
-        out = ScorerAgent().score_offer(db, offer)
-        return offer_id if out.accepted else None
+        if offer is not None:
+            offer.note_echec_ia(etape, str(e)[:300])
+
+
+@task(retry_on=(LLMError,), backoff=60, max_retries=3)
+def score_offer(offer_id: int) -> Optional[int]:
+    try:
+        with session_scope() as db:
+            offer = db.get(Offer, offer_id)
+            if offer is None or offer.status != OfferStatus.SCRAPED:
+                return offer_id if offer and offer.status == OfferStatus.SCORED else None
+            out = ScorerAgent().score_offer(db, offer)
+            return offer_id if out.accepted else None
+    except LLMInvalidOutput as e:          # avant la relance : seules les erreurs passagères sont réessayées
+        _echec_ia(offer_id, "notation", e)
+        return None
 
 
 @task(retry_on=(LLMError,), backoff=120, max_retries=3)
@@ -104,6 +118,14 @@ def write_draft(offer_id: Optional[int], force: bool = False) -> Optional[int]:
     """`force` : rédaction demandée à la main (bouton), même si la rédaction automatique est coupée."""
     if offer_id is None:
         return None
+    try:
+        return _write_draft(offer_id, force)
+    except LLMInvalidOutput as e:          # rien d'enregistré à moitié : la session de rédaction est annulée
+        _echec_ia(offer_id, "rédaction", e)
+        return None
+
+
+def _write_draft(offer_id: int, force: bool) -> Optional[int]:
     with session_scope() as db:
         offer = db.get(Offer, offer_id)
         if offer is None or offer.status != OfferStatus.SCORED:
@@ -160,9 +182,11 @@ def process_pending() -> int:
         return 0                       # sans IA, les offres attendent simplement d'être notées
     stale = datetime.now(timezone.utc) - timedelta(minutes=30)   # évite de doubler une tâche en cours
     with session_scope() as db:
-        q = lambda st: select(Offer.id).where(Offer.status == st, Offer.updated_at < stale)  # noqa: E731
-        scraped = db.scalars(q(OfferStatus.SCRAPED)).all()
-        scored = db.scalars(q(OfferStatus.SCORED)).all()
+        # Sauf celles dont l'IA vient de rendre une réponse invalide : reprises après une pause de 24 h
+        q = lambda st: [o.id for o in db.scalars(select(Offer).where(  # noqa: E731
+            Offer.status == st, Offer.updated_at < stale)).all() if not o.echec_ia_recent()]
+        scraped = q(OfferStatus.SCRAPED)
+        scored = q(OfferStatus.SCORED)
     for oid in scraped:
         enqueue_pipeline(oid)
     if not features.enabled("redaction"):
