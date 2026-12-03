@@ -120,6 +120,7 @@ def test_reponse_bavarde_et_preuves_multiples_acceptees(session, offer):
     ("Growth Manager", "Saint-Grégoire (35)", "Sur site.", None),
     ("Growth Manager", "France (À distance)", "", None),                         # lieu LinkedIn, annonce vide
     ("Growth Manager", "Lyon (Hybride)", "", "Localisation hors zone"),
+    ("Offre d’alternance - Chargé(e) de Communication", "Rennes", "…", "Titre exclu"),   # apostrophe typographique
 ])
 def test_filtres_durs(session, title, location, desc, expected):
     o = Offer(source="t", external_id=title + location, url="u", title=title, company="X",
@@ -137,6 +138,23 @@ def test_filtre_dur_ne_consomme_pas_de_llm(session):
     llm = FakeLLM([])
     out = ScorerAgent(llm=llm).score_offer(session, o)
     assert not out.accepted and llm.calls == [] and o.status == OfferStatus.REJECTED
+
+
+def test_contrat_refuse_lu_dans_l_annonce_par_l_ia(session):
+    """Extrait Jooble sans contrat : l'IA lit « Contrat d'alternance » dans l'annonce, l'offre est écartée
+    (et pas gardée « à compléter »)."""
+    o = Offer(source="jooble", external_id="alt", url="u", title="Assistant marketing et communication H/F",
+              company="IPAC", location="Rennes", description="Assistant marketing et communication. " * 20,
+              content_hash="alt")
+    session.add(o)
+    session.flush()
+    d = good_scoring()
+    d["infos_extraites"]["contrat"] = "Contrat d'alternance"
+    out = ScorerAgent(llm=FakeLLM([d])).score_offer(session, o)
+    assert not out.accepted and o.status == OfferStatus.REJECTED
+    assert o.history[-1].note == "Contrat refusé (Contrat d'alternance)"
+    assert ScorerAgent(llm=FakeLLM([])).contrat_refuse("Stage de fin d’études")
+    assert not ScorerAgent(llm=FakeLLM([])).contrat_refuse("CDI")
 
 
 def test_transition_interdite(offer):

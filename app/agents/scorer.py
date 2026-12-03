@@ -47,7 +47,10 @@ def _remote_location(offer) -> bool:
 
 
 def _norm(s: str | None) -> str:
-    s = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode().lower()
+    # Apostrophe typographique (« d’alternance ») : gardée comme séparateur, sinon les mots se collent
+    # (« dalternance ») et un mot exclu n'est plus reconnu
+    s = re.sub(r"[’‘ʼ`´]", "'", s or "")
+    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
     return re.sub(r"\s+", " ", s)
 
 
@@ -131,8 +134,7 @@ class ScorerAgent:
         if _norm(offer.company) in {_norm(x) for x in self.c.get("entreprises_exclues", [])}:
             return f"Entreprise exclue ({offer.company})"
 
-        refused = {_norm(x) for x in self.c.get("contrat", {}).get("refuses", [])}
-        if offer.contract_type and _norm(offer.contract_type) in refused:
+        if self.contrat_refuse(offer.contract_type):
             return f"Contrat refusé ({offer.contract_type})"
 
         min_salary = self.c.get("salaire", {}).get("brut_annuel_min")
@@ -151,6 +153,12 @@ class ScorerAgent:
                 if not ok:
                     return f"{ZONE_REFUS} ({pourquoi})"
         return None
+
+    def contrat_refuse(self, contrat: Optional[str]) -> bool:
+        """« Alternance », « Contrat d'alternance », « Stage de fin d'études »… : un contrat refusé cité en mot entier."""
+        c = _norm(contrat)
+        return bool(c) and any(re.search(rf"(?<![a-z0-9]){re.escape(_norm(x))}(?![a-z0-9])", c)
+                               for x in self.c.get("contrat", {}).get("refuses", []) if str(x).strip())
 
     # ───────────── 2. Appel LLM ─────────────
 
@@ -233,6 +241,9 @@ class ScorerAgent:
         return round(total)
 
     def post_filters(self, res: ScoringResult) -> Optional[str]:
+        # Contrat lu dans l'annonce par l'IA (la source ne le donnait pas : extrait Jooble, alerte email…)
+        if self.contrat_refuse(res.infos_extraites.contrat):
+            return f"Contrat refusé ({res.infos_extraites.contrat})"
         min_salary = self.c.get("salaire", {}).get("brut_annuel_min")
         if min_salary and res.infos_extraites.salaire_max and res.infos_extraites.salaire_max < min_salary:
             return f"Salaire max détecté dans le texte ({res.infos_extraites.salaire_max} €) < minimum"
