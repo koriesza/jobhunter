@@ -49,10 +49,12 @@
     <a href="/spontanees" {% if request.url.path.startswith('/spontanees') %}aria-current="page"{% endif %}>Candidatures spontanées</a>
     <a href="/wiki" {% if request.url.path.startswith('/wiki') %}aria-current="page"{% endif %}>Wiki</a>
     <a href="/bienvenue" {% if request.url.path.startswith('/bienvenue') %}aria-current="page"{% endif %}>Démarrage</a>
+  </nav>
+  {% block topbar %}{% endblock %}
+  <nav class="topbar-icons" aria-label="Notifications et réglages">
     <a href="/notifications" class="nav-icon nav-notifs" aria-label="Notifications" title="Notifications" {% if request.url.path.startswith('/notifications') %}aria-current="page"{% endif %}><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg><span class="nav-badge" data-notif-badge {% if not nl %}hidden{% endif %}><span class="sr-only">, non lues : </span>{{ nl if nl < 100 else '99+' }}</span></a>
     <a href="/reglages" class="nav-icon" aria-label="Réglages" title="Réglages" {% if request.url.path.startswith('/reglages') %}aria-current="page"{% endif %}><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg></a>
   </nav>
-  {% block topbar %}{% endblock %}
   {% set m = moi() %}
   {% set dem_menu = demarrage() %}
   <details class="profile-menu" data-menu>

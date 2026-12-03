@@ -1,5 +1,5 @@
-"""Barre du haut : « Notifications » et « Réglages » passent en icônes (cloche i-bell, roue i-settings)
-en fin de topnav, sans texte visible ; la pastille des non lues reste sur la cloche."""
+"""Barre du haut : « Notifications » (cloche i-bell) et « Réglages » (roue i-settings) sont en icônes
+à droite de la barre, juste avant le menu profil ; la pastille des non lues reste sur la cloche."""
 import re
 
 from fastapi.testclient import TestClient
@@ -14,15 +14,21 @@ def _topnav(html: str) -> str:
     return html[debut:fin]
 
 
-def _lien(nav: str, href: str) -> str:
-    """Le bloc <a href="…">…</a> de la topnav dont la balise ouvrante porte cet href."""
-    for m in re.finditer(r"<a\b[^>]*>.*?</a>", nav, re.S):
+def _icones(html: str) -> str:
+    debut = html.index('<nav class="topbar-icons"')
+    fin = html.index("</nav>", debut)
+    return html[debut:fin]
+
+
+def _lien(bloc: str, href: str) -> str:
+    """Le bloc <a href="…">…</a> dont la balise ouvrante porte cet href."""
+    for m in re.finditer(r"<a\b[^>]*>.*?</a>", bloc, re.S):
         if f'href="{href}"' in m.group(0).split(">", 1)[0]:
             return m.group(0)
-    raise AssertionError(f"aucun lien vers {href} dans la topnav")
+    raise AssertionError(f"aucun lien vers {href} dans le bloc")
 
 
-def test_icones_cloche_et_roue_en_fin_de_topnav():
+def test_icones_cloche_et_roue_a_droite():
     init_db()
     client = TestClient(app)
     r = client.get("/")
@@ -34,22 +40,21 @@ def test_icones_cloche_et_roue_en_fin_de_topnav():
     assert 'aria-label="Notifications"' in html
     assert 'aria-label="Réglages"' in html
 
+    # 2. La topnav ne contient plus ni /notifications ni /reglages
     nav = _topnav(html)
+    assert 'href="/notifications"' not in nav
+    assert 'href="/reglages"' not in nav
 
-    # 2. Le lien /notifications de la topnav embarque #i-bell, celui vers /reglages embarque #i-settings
-    lien_notifs = _lien(nav, "/notifications")
+    # 3. Les deux liens sont dans le bloc topbar-icons, inchangés
+    icones = _icones(html)
+    lien_notifs = _lien(icones, "/notifications")
     assert "#i-bell" in lien_notifs
     assert 'class="nav-icon nav-notifs"' in lien_notifs
-    lien_reglages = _lien(nav, "/reglages")
+    assert "data-notif-badge" in lien_notifs
+    lien_reglages = _lien(icones, "/reglages")
     assert 'class="nav-icon"' in lien_reglages
     assert "#i-settings" in lien_reglages
 
-    # Les deux icônes sont bien en fin de topnav, après « Démarrage »
-    assert nav.index('href="/bienvenue"') < nav.index('href="/notifications"')
-    assert nav.index('href="/bienvenue"') < nav.index('href="/reglages"')
-
-    # 3. Plus de texte visible « Notifications » dans la topnav
-    assert ">Notifications<" not in nav
-
-    # 4. La pastille des non lues est toujours là
-    assert "data-notif-badge" in nav
+    # 4. Dans la page, topbar-icons est après « Importer une offre » et avant le menu profil
+    assert html.index("Importer une offre") < html.index('class="topbar-icons"')
+    assert html.index('class="topbar-icons"') < html.index('class="profile-menu"')

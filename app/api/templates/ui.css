@@ -959,9 +959,17 @@ form[data-dirty] .save-state { color: var(--st-gate-fg); font-weight: 500; }
 
 /* ───────────── Onglet Notifications ───────────── */
 .nav-notifs { display: inline-flex; align-items: center; gap: 6px; }
-.topnav a.nav-icon { padding-inline: 8px; position: relative; }
-.topnav a.nav-icon .icon { width: 20px; height: 20px; }
-.nav-icon .nav-badge { position: absolute; top: 0; right: -2px; }
+.topbar-icons { display: flex; align-items: center; gap: 2px; margin-inline-start: auto; }
+.topbar-actions + .topbar-icons { margin-inline-start: 0; }
+.topbar-icons + .profile-menu { margin-inline-start: 0; }
+.topbar-icons a.nav-icon {
+  position: relative; display: inline-grid; place-items: center;
+  width: 36px; height: 36px; border-radius: var(--r-md); color: var(--c-text-muted);
+}
+.topbar-icons a.nav-icon:hover { background: var(--c-hover); color: var(--c-text); }
+.topbar-icons a.nav-icon[aria-current=page] { color: var(--c-text); background: var(--c-sunken); }
+.topbar-icons a.nav-icon .icon { width: 20px; height: 20px; }
+.nav-icon .nav-badge { position: absolute; top: 2px; right: 0; }
 .nav-badge {
   min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
   display: inline-grid; place-items: center;
