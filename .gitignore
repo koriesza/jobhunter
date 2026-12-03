@@ -22,3 +22,6 @@ setup.log
 tools/
 __pycache__/
 .pytest_cache/
+
+# ── Journaux de Mistral Vibe ──
+logs/
