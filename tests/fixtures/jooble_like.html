@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Développeur Python (H/F) — Kerlab (page d'offre façon Jooble)</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 700px; margin: 40px auto; }
+  #popup-overlay { position: fixed; inset: 0; z-index: 1000; background: rgba(0, 0, 0, .6);
+                   display: flex; align-items: center; justify-content: center; }
+  #popup { background: #fff; color: #111; padding: 24px; border-radius: 8px; max-width: 420px; text-align: center; }
+  #popup button { margin: 8px 0; padding: 8px 16px; }
+</style>
+</head>
+<body>
+<h1>Développeur Python (H/F) — Kerlab</h1>
+<p>CDI, Rennes (35). Missions : API, tests, CI/CD, revues de code.</p>
+<p><a data-test-name="_awayButtonTop" href="jooble_employer_form.html" target="_blank">Postuler</a></p>
+
+<script>
+  // Pop-up d'abonnement façon Jooble, ajoutée 300 ms après le chargement.
+  // Libellé du lien de fermeture : ?skip=… (défaut « Passer pour l'instant »).
+  const libelle = new URLSearchParams(location.search).get('skip') || "Passer pour l'instant";
+  setTimeout(() => {
+    const overlay = document.createElement('div');
+    overlay.id = 'popup-overlay';
+    const popup = document.createElement('div');
+    popup.id = 'popup';
+    popup.innerHTML = '<h2>Nos abonnés sont embauchés 3 fois plus vite</h2>'
+      + '<p><button type="button" id="popup-google">Continuer avec Google</button></p>'
+      + '<p><a href="#" id="skip"></a></p>';
+    popup.querySelector('#skip').textContent = libelle;
+    overlay.appendChild(popup);
+    document.body.appendChild(overlay);
+    popup.querySelector('#skip').addEventListener('click', e => {
+      e.preventDefault();
+      overlay.remove();   // supprimée définitivement : elle ne revient pas
+    });
+  }, 300);
+</script>
+</body>
+</html>

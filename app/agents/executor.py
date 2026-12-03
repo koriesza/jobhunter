@@ -317,6 +317,56 @@ class AshbyAdapter(GenericAdapter):
         return page.evaluate(ASHBY_PROBLEMS_JS) if btn else ["bouton d'envoi introuvable"]
 
 
+JOOBLE_SKIP_RE = re.compile(r"passer pour (l['’]instant|le moment)|continuer sans abonnement", re.I)
+
+
+def skip_jooble_popup(page: Page, timeout_ms: int = 4000) -> bool:
+    """Ferme la pop-up d'abonnement Jooble (« Nos abonnés sont embauchés X fois plus vite ») en cliquant
+    son lien « Passer pour l'instant » & co. Renvoie True si une pop-up a été fermée, False sinon.
+    Ne lève jamais d'exception."""
+    try:
+        waited = 0
+        while waited <= timeout_ms:
+            try:
+                # liens et boutons d'abord, puis n'importe quel élément (lien codé en <span> cliquable)
+                for loc in (page.locator("a, button, [role=button]").filter(has_text=JOOBLE_SKIP_RE),
+                            page.get_by_text(JOOBLE_SKIP_RE)):
+                    for i in range(loc.count()):
+                        el = loc.nth(i)
+                        if el.is_visible():
+                            el.click()
+                            page.wait_for_timeout(500)
+                            return True
+            except Exception as e:  # noqa: BLE001 — la pop-up n'est qu'un confort, jamais bloquant
+                log.info("skip_jooble_popup : recherche interrompue (%s)", e)
+            if waited >= timeout_ms:
+                break
+            page.wait_for_timeout(250)
+            waited += 250
+    except Exception as e:  # noqa: BLE001
+        log.info("skip_jooble_popup : %s", e)
+    return False
+
+
+class JoobleAdapter(GenericAdapter):
+    """fr.jooble.org : la fiche d'offre affiche une pop-up d'abonnement et le bouton « Postuler » mène
+    au site de l'employeur (lien /away/<id> qui ouvrirait un nouvel onglet : on navigue plutôt dans
+    le même onglet, que fill_and_wait suit via page.url)."""
+    name = "jooble"
+
+    def open_form(self, page: Page) -> None:
+        skip_jooble_popup(page)
+        link = page.locator('a[data-test-name="_awayButtonTop"]')
+        if not link.count():
+            link = page.locator('a[href*="/away/"]')
+        if link.count():
+            href = link.first.evaluate("el => el.href")   # href absolu
+            if href:
+                page.goto(href, wait_until="domcontentloaded")
+        skip_jooble_popup(page, timeout_ms=2000)   # la pop-up peut réapparaître
+        page.wait_for_load_state("domcontentloaded")
+
+
 def pick_adapter(url: str, ats_type: Optional[str] = None) -> GenericAdapter:
     u = url.lower()
     if ats_type == "lever" or "lever.co" in u:
@@ -325,6 +375,8 @@ def pick_adapter(url: str, ats_type: Optional[str] = None) -> GenericAdapter:
         return GreenhouseAdapter()
     if ats_type == "ashby" or "ashbyhq.com" in u:
         return AshbyAdapter()
+    if "jooble." in u:
+        return JoobleAdapter()
     # Workday / WTTJ : comptes candidats et étapes multiples -> heuristique + finition manuelle
     return GenericAdapter()
 
@@ -436,6 +488,13 @@ def fill_and_wait(
         page.goto(url, wait_until="domcontentloaded")
         adapter.open_form(page)
         page.wait_for_load_state("domcontentloaded")
+        if adapter.name == "jooble":
+            # Jooble n'héberge que la fiche : le formulaire est chez l'employeur (atteint via « Postuler »)
+            adapter = pick_adapter(page.url)
+            adapter.defer_questions = answerer is not None
+            if adapter.name != "jooble":
+                adapter.open_form(page)
+                page.wait_for_load_state("domcontentloaded")
 
         step("Remplissage du formulaire (identité, CV, lettre)")
         report = adapter.fill(page, data)
@@ -618,6 +677,11 @@ def make_answerer(offer, profile, mode: str):
     return ans.Answerer(ans.context_for_offer(offer, profile), mode=mode, cfg=cfg)
 
 
+JOOBLE_MANUEL = ("À envoyer toi-même : Jooble bloque le remplissage automatique (vérification anti-robot). "
+                 "Ouvre l'offre dans ton navigateur habituel, clique « Postuler » puis « Passer pour l'instant » si une fenêtre "
+                 "d'abonnement s'affiche, et joins le CV et la lettre.")
+
+
 def run_for_offer(offer_id: int, mode: str = "dashboard", headless: bool = False) -> str:
     from app.db import session_scope
     from app.models import Application, Offer, OfferStatus
@@ -657,6 +721,35 @@ def run_for_offer(offer_id: int, mode: str = "dashboard", headless: bool = False
         notify(f"✉️ Brouillon email prêt : {title} — {company}\n{eml}\nOuvre-le, relis, envoie, puis marque « envoyée » : {offer_link(offer_id)}")
         print(f"Brouillon créé : {eml}  (double-clic pour l'ouvrir dans ton client mail)")
         return "email_draft"
+
+    if "jooble." in (url or "").lower():
+        # Offre sans lien employeur : la page Jooble bloque le navigateur automatisé (anti-robot).
+        # On cherche d'abord le formulaire publié sur la page carrières de l'employeur ; sinon, envoi manuel.
+        from app.agents import autopilot
+        found = None
+        try:
+            with session_scope() as db:
+                offer = db.get(Offer, offer_id)
+                found = autopilot.find_direct_form(offer)
+                if found and found.get("apply_url"):
+                    offer.apply_url = found["apply_url"]
+                    offer.ats_type = found.get("ats_type")
+                    log.info("Offre %s : formulaire de l'employeur trouvé (%s) au lieu de Jooble",
+                             offer_id, found["apply_url"])
+        except Exception as e:  # noqa: BLE001 — recherche en panne = rien trouvé
+            log.info("Offre %s : recherche du formulaire de l'employeur échouée : %s", offer_id, e)
+            found = None
+        if found and found.get("apply_url"):
+            url, ats = found["apply_url"], found.get("ats_type")
+        else:
+            with session_scope() as db:
+                offer = db.get(Offer, offer_id)
+                offer.application.send_log = JOOBLE_MANUEL
+                offer.application.filled_at = None
+            notify(f"🖐️ À envoyer toi-même : {title} — {company}\nJooble bloque le remplissage automatique : ouvre "
+                   f"l'offre dans ton navigateur.\nPostuler : {url}\nCV et lettre : {offer_link(offer_id)}")
+            print(f"À envoyer toi-même : {title} — {company} — Postuler : {url} — CV et lettre : {offer_link(offer_id)}")
+            return "jooble_manuel"
 
     def poll() -> Optional[str]:
         with session_scope() as db:

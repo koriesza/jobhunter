@@ -253,7 +253,10 @@
 
       {% if o.status.value == 'APPROVED' %}
       <div class="actionbar">
-        {% if a.send_log %}
+        {% set jooble_bloque = (a.send_log or '').startswith('À envoyer toi-même : Jooble') %}
+        {% if jooble_bloque %}
+        <a class="btn btn-primary" href="{{ o.apply_url or o.url }}" target="_blank" rel="noopener">{{ ui.icon('external') }}Postuler sur le site</a>
+        {% elif a.send_log %}
         {% if filling(o.id) %}
         <button class="btn btn-primary" disabled>{{ ui.icon('clock') }}Formulaire en cours de remplissage…</button>
         {# Chromium ouvert : la fiche se recharge seule pour passer en « Envoyée » dès que tu as cliqué « Envoyer » #}
@@ -273,7 +276,8 @@
         <form method="post" action="/offers/{{ o.id }}/mark-applied"><button class="btn">{{ ui.icon('check') }}Marquer comme envoyée</button></form>
         <span class="spacer"></span>
         <form method="post" action="/offers/{{ o.id }}/regenerate"><button class="btn btn-quiet">{{ ui.icon('refresh') }}Régénérer (repasse en brouillon)</button></form>
-        {% if a.send_log %}<p class="hint">« Remplir le formulaire pour moi » ouvre une fenêtre Chromium avec le formulaire pré-rempli (CV et lettre joints) : complète ce qui manque (CAPTCHA…) et clique toi-même sur « Envoyer », la candidature passe alors en envoyée. Ou postule sur le site toi-même, puis reviens cliquer « Marquer comme envoyée » (même bouton pour un envoi par email).</p>{% endif %}
+        {% if jooble_bloque %}<p class="hint">{{ a.send_log }}</p>
+        {% elif a.send_log %}<p class="hint">« Remplir le formulaire pour moi » ouvre une fenêtre Chromium avec le formulaire pré-rempli (CV et lettre joints) : complète ce qui manque (CAPTCHA…) et clique toi-même sur « Envoyer », la candidature passe alors en envoyée. Ou postule sur le site toi-même, puis reviens cliquer « Marquer comme envoyée » (même bouton pour un envoi par email).</p>{% endif %}
       </div>
       {% endif %}
     </section>
