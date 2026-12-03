@@ -297,18 +297,36 @@ label, .label { display: block; font-size: var(--fs-13); font-weight: 500; color
   .stage { border-block-end: 1px solid var(--c-border); }
   .stage::after { display: none; }
 }
-/* Rond de progression des files (SCRAPED / SCORED) : en haut à droite de l'étape */
-.stage-ring {
-  position: absolute; inset-block-start: var(--s-3); inset-inline-end: var(--s-3);
-  width: 22px; height: 22px; transform: rotate(-90deg);
-}
-.stage-ring[hidden] { display: none; }
-.stage-ring circle { fill: none; stroke-width: 4; }
-.stage-ring .ring-bg { stroke: var(--c-sunken); }
-.stage-ring .ring-fg { stroke: currentColor; transition: stroke-dasharray .4s ease; }
-.stage.is-working .stage-ring { animation: none; }
+/* Ligne de progression en bas des cases « Scrapée » / « Scorée » (la case .stage est position: relative) */
+.stage-bar { position: absolute; inset-inline: var(--s-3); inset-block-end: 6px; height: 4px;
+  border-radius: 999px; background: var(--c-sunken); overflow: hidden; }
+.stage-bar[hidden] { display: none; }
+.stage-bar-fill { position: relative; display: block; height: 100%; width: 0; border-radius: inherit;
+  background: var(--c-accent); transition: width .6s ease; overflow: hidden; }
+.stage.is-working .stage-bar-fill::after { content: ""; position: absolute; inset: 0;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / .55), transparent);
+  animation: jh-reflet 1.4s linear infinite; }
+.stage.is-working .stage-bar::before { content: ""; position: absolute; inset-block: 0; width: 30%;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, currentColor 25%, transparent), transparent);
+  animation: jh-reflet 1.8s ease-in-out infinite; }   /* visible même quand le remplissage est encore à 0 */
+@keyframes jh-reflet { from { transform: translateX(-100%); } to { transform: translateX(400%); } }
+
+/* Rond de progression d'une offre en cours de traitement (cellule Statut de la liste) */
+.offer-ring { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: 8px;
+  font-size: var(--fs-12); color: var(--c-text-muted); vertical-align: middle; white-space: nowrap; }
+.offer-ring[hidden] { display: none; }
+.offer-ring svg { width: 18px; height: 18px; transform: rotate(-90deg); flex: none; }
+.offer-ring circle { fill: none; stroke-width: 4; }
+.offer-ring .ring-bg { stroke: var(--c-sunken); }
+.offer-ring .ring-fg { stroke: var(--c-accent); transition: stroke-dasharray .5s ease; }
+.offer-ring .ring-spin { stroke: var(--c-accent); opacity: .35; transform-origin: 18px 18px;
+  animation: jh-tourne 1s linear infinite; }
+.offer-ring.is-slow .ring-spin { animation-duration: 2.2s; }
+.offer-ring.is-done .ring-spin { display: none; }
+@keyframes jh-tourne { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
-  .stage-ring .ring-fg { transition: none; }
+  .offer-ring .ring-spin, .stage.is-working .stage-bar-fill::after, .stage.is-working .stage-bar::before { animation: none; }
+  .offer-ring .ring-spin { opacity: .6; }
 }
 
 /* ───────────── 8 bis. Résultats (KPI) ───────────── */

@@ -58,8 +58,8 @@
      {% if current == v %}aria-current="page"{% elif not current and v in ACTIVE %}data-in-view{% endif %}>
     <span class="stage-name">{{ LABELS[v] }}</span>
     <span class="stage-count">{{ n }}</span>
-    {% if v in ('SCRAPED', 'SCORED') %}<svg class="stage-ring" viewBox="0 0 36 36" aria-hidden="true" hidden><circle class="ring-bg" cx="18" cy="18" r="15.9"/><circle class="ring-fg" cx="18" cy="18" r="15.9" pathLength="100" stroke-dasharray="0 100"/></svg><span class="sr-only" data-ring-label></span>{% endif %}
     <span class="stage-sub">{{ sub }}</span>
+    {% if v in ('SCRAPED', 'SCORED') %}<span class="stage-bar" aria-hidden="true" hidden><span class="stage-bar-fill"></span></span><span class="sr-only" data-bar-label></span>{% endif %}
   </a>
   {% endfor %}
   <div class="stage-out">
@@ -122,6 +122,10 @@
         <td class="num c-salary">{{ ui.salary(o) or '—' }}</td>
         <td class="c-fresh">{{ ui.when(o.scraped_at) }}</td>
         <td class="c-status">{{ ui.status(o.status.value) }}
+          {%- if o.status.value in ('SCRAPED', 'SCORED') %}<span class="offer-ring" data-offer-ring="{{ o.id }}" hidden>
+            <svg viewBox="0 0 36 36" aria-hidden="true"><circle class="ring-bg" cx="18" cy="18" r="15.9"/><circle class="ring-fg" cx="18" cy="18" r="15.9" pathLength="100" stroke-dasharray="0 100"/><circle class="ring-spin" cx="18" cy="18" r="15.9" pathLength="100" stroke-dasharray="18 82"/></svg>
+            <span class="offer-ring-label" data-ring-text></span>
+          </span>{% endif %}
           {%- if o.status.value == 'INTERVIEW' and a and a.interview_at %}<span class="when">{{ ui.when(a.interview_at, 'local') }}</span>{% endif %}
           {%- if o.id in relance_ids %}<span class="due">à relancer</span>{% endif %}
           {%- set dl = deadline_label(o) %}{% if dl %}<span class="due" title="Date limite de candidature indiquée dans l’annonce">{{ dl }}</span>{% endif %}
@@ -178,35 +182,74 @@
 <script>
 (function () {
   var stages = Array.prototype.slice.call(document.querySelectorAll('.stage[data-file]'));
-  if (!stages.length) return;
+  var rings = Array.prototype.slice.call(document.querySelectorAll('[data-offer-ring]'));
+  if (!stages.length && !rings.length) return;
   var max = {};
-  stages.forEach(function (el) {
-    var n = parseInt(el.querySelector('.stage-count').textContent, 10) || 0;
-    max[el.getAttribute('data-file')] = n;
-  });
+  var vus = {};   // offres vues « en cours » à un tick précédent
+
+  stages.forEach(function (el) { max[el.getAttribute('data-file')] = 0; });
   var draftEl = document.querySelector('.stage[data-file-count="DRAFT_READY"]');
 
   function tick() {
     if (document.hidden) return;
     fetch('/pipeline/files').then(function (r) { return r.ok ? r.json() : null; }).then(function (data) {
       if (!data) return;
+      var enCours = data.en_cours || {};
+
+      rings.forEach(function (el) {
+        var id = el.getAttribute('data-offer-ring');
+        var fg = el.querySelector('.ring-fg');
+        var txt = el.querySelector('[data-ring-text]');
+        var info = enCours[id];
+        if (info) {
+          el.hidden = false;
+          vus[id] = true;
+          el.classList.remove('is-done');
+          fg.setAttribute('stroke-dasharray', info.pct + ' 100');
+          if (info.depuis_s > 120) {
+            el.classList.add('is-slow');
+            txt.textContent = info.etape + ' · lent';
+          } else {
+            el.classList.remove('is-slow');
+            txt.textContent = info.etape + ' · ' + info.pct + ' %';
+          }
+          el.title = 'Étape « ' + info.etape + ' », mise à jour il y a ' + info.depuis_s + ' s';
+        } else if (vus[id]) {
+          el.hidden = false;
+          fg.setAttribute('stroke-dasharray', '100 100');
+          el.classList.remove('is-slow');
+          el.classList.add('is-done');
+          txt.textContent = 'Terminé';
+        } else {
+          el.hidden = true;
+        }
+      });
+
       stages.forEach(function (el) {
         var key = el.getAttribute('data-file');
         var n = data[key] || 0;
         if (n > max[key]) max[key] = n;
-        var ring = el.querySelector('.stage-ring');
-        var fg = el.querySelector('.ring-fg');
-        var label = el.querySelector('[data-ring-label]');
+        var courant = 0;
+        for (var id in enCours) {
+          var e = enCours[id];
+          if ((key === 'SCRAPED' && e.etape === 'Notation') || (key === 'SCORED' && e.etape !== 'Notation')) {
+            courant = e.pct;
+            break;
+          }
+        }
+        var bar = el.querySelector('.stage-bar');
+        var fill = el.querySelector('.stage-bar-fill');
+        var label = el.querySelector('[data-bar-label]');
         var count = el.querySelector('.stage-count');
-        if (n > 0 && max[key] > 0) {
-          var pct = Math.round((max[key] - n) / max[key] * 100);
-          ring.hidden = false;
-          fg.setAttribute('stroke-dasharray', pct + ' 100');
-          count.textContent = n;
-          label.textContent = pct + ' % traité';
+        if (n > 0) {
+          var pct = Math.min(99, Math.round(((max[key] - n) + courant / 100) / max[key] * 100));
+          bar.hidden = false;
+          fill.style.width = pct + '%';
           el.classList.add('is-working');
+          count.textContent = n;
+          label.textContent = pct + ' % de la file traité';
         } else {
-          ring.hidden = true;
+          bar.hidden = true;
           el.classList.remove('is-working');
           max[key] = 0;
           count.textContent = 0;
@@ -216,7 +259,8 @@
     }).catch(function () { /* réseau indisponible : réessai au tour suivant */ });
   }
 
-  setInterval(tick, 5000);
+  setInterval(tick, 3000);
+  tick();
   document.addEventListener('visibilitychange', function () { if (!document.hidden) tick(); });
 })();
 </script>

@@ -16,6 +16,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from starlette.requests import Request
 
+from app import avancement
 from app.config import get_settings
 from app.db import SessionLocal, init_db
 from app.models import Application, Offer, OfferStatus, Score
@@ -971,11 +972,12 @@ def sourcing_progress(s: Session = Depends(db)):
 
 @app.get("/pipeline/files")
 def pipeline_files(s: Session = Depends(db)):
-    """Taille des files « Scrapée » et « Scorée » (rond de progression du dashboard, interrogé toutes les 5 s)."""
+    """Taille des files « Scrapée » et « Scorée » + offres en cours de traitement (dashboard, interrogé toutes les 3 s)."""
     rows = s.execute(select(Offer.status, func.count()).group_by(Offer.status)).all()
     counts = {st.value: n for st, n in rows}
     return JSONResponse({
         "SCRAPED": counts.get(OfferStatus.SCRAPED.value, 0),
         "SCORED": counts.get(OfferStatus.SCORED.value, 0),
         "DRAFT_READY": counts.get(OfferStatus.DRAFT_READY.value, 0),
+        "en_cours": {str(oid): e for oid, e in avancement.en_cours().items()},
     })

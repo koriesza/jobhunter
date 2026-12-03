@@ -11,6 +11,7 @@ from typing import Optional
 
 from sqlalchemy import select
 
+from app import avancement
 from app import features
 from app.agents import autopilot
 from app.agents.scorer import ScorerAgent
@@ -106,11 +107,14 @@ def score_offer(offer_id: int) -> Optional[int]:
             offer = db.get(Offer, offer_id)
             if offer is None or offer.status != OfferStatus.SCRAPED:
                 return offer_id if offer and offer.status == OfferStatus.SCORED else None
+            avancement.etape(offer_id, "Notation", 30)
             out = ScorerAgent().score_offer(db, offer)
             return offer_id if out.accepted else None
     except LLMInvalidOutput as e:          # avant la relance : seules les erreurs passagères sont réessayées
         _echec_ia(offer_id, "notation", e)
         return None
+    finally:
+        avancement.fin(offer_id)
 
 
 @task(retry_on=(LLMError,), backoff=120, max_retries=3)
@@ -123,6 +127,8 @@ def write_draft(offer_id: Optional[int], force: bool = False) -> Optional[int]:
     except LLMInvalidOutput as e:          # rien d'enregistré à moitié : la session de rédaction est annulée
         _echec_ia(offer_id, "rédaction", e)
         return None
+    finally:
+        avancement.fin(offer_id)
 
 
 def _write_draft(offer_id: int, force: bool) -> Optional[int]:

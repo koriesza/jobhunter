@@ -21,6 +21,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from app import avancement
 from app import lang as L
 from app.config import get_settings, load_criteres
 from app.llm import LLMClient
@@ -566,6 +567,7 @@ class WriterAgent:
     def run(self, session: Session, offer: Offer) -> Application:
         if offer.status != OfferStatus.SCORED:
             raise ValueError(f"Offre {offer.id} au statut {offer.status.value}, attendu SCORED")
+        avancement.etape(offer.id, "CV", 10)
 
         out_dir = get_settings().output_dir / f"{offer.id:05d}_{_slug(offer.company)}"
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -579,9 +581,11 @@ class WriterAgent:
         # CV -> PDF -> contrôle ATS sur le texte extrait ; une régénération si des mots-clés prouvés manquent
         cv = self.tailor_cv(offer)
         cv_pdf = render_cv_pdf(self.profile, cv, out_dir / f"CV_{base}.pdf", self._lang)
+        avancement.etape(offer.id, "Contrôle ATS", 40)
         report = ats.check(cv_pdf, self.profile, [e.experience_id for e in cv.experiences], kws,
                            cv_titles(self.profile, cv, self._lang))
         if report.missing_proven or report.parse_issues:
+            avancement.etape(offer.id, "CV, 2e version", 50)
             log.info("Contrôle ATS %s/100, nouvelle version du CV (manquants : %s)", report.score, report.missing_proven)
             fb = []
             if report.missing_proven:
@@ -599,6 +603,7 @@ class WriterAgent:
                 cv_pdf = render_cv_pdf(self.profile, cv, out_dir / f"CV_{base}.pdf", self._lang)
 
         spontaneous = offer.source == "spontanee"
+        avancement.etape(offer.id, "Tri IA", 65)
         if not spontaneous and (load_criteres().get("ats") or {}).get("tri_ia", True):
             try:  # tri par IA : informatif + seuil du pilote automatique ; une panne ne bloque pas la rédaction
                 sc = ats.ai_screen(self.screen_llm, ats.extract_pdf_text(cv_pdf), offer)
@@ -617,6 +622,7 @@ class WriterAgent:
 
         app = offer.application or Application(offer_id=offer.id)
         data_dir = get_settings().data_dir
+        avancement.etape(offer.id, "Lettre", 75)
         if spontaneous:   # email court, CV en pièce jointe, pas de lettre séparée
             mail = self.write_spontaneous(offer, cv)
             from app.agents.decideurs import transparency_line
@@ -632,6 +638,7 @@ class WriterAgent:
             app.letter_pdf_path = letter_pdf.relative_to(data_dir).as_posix()
             app.short_message = letter.message_court
             app.email_subject = letter.objet_email
+        avancement.etape(offer.id, "Finalisation", 95)
         app.cv_json = cv.model_dump()
         app.cv_pdf_path = cv_pdf.relative_to(data_dir).as_posix()
         app.ats_report = report.as_dict()
