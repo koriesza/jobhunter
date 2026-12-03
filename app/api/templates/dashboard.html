@@ -53,10 +53,12 @@
       ('INTERVIEW', 'win', 'entretiens obtenus')] %}
   {% set n = cnt.get(v, 0) %}
   <a class="stage" href="{{ '/' if current == v and not relance else '/?status=' ~ v }}" data-tone="{{ tone }}"
+     {% if v in ('SCRAPED', 'SCORED') %}data-file="{{ v }}"{% elif v == 'DRAFT_READY' %}data-file-count="DRAFT_READY"{% endif %}
      {% if n %}data-has{% else %}data-zero{% endif %}
      {% if current == v %}aria-current="page"{% elif not current and v in ACTIVE %}data-in-view{% endif %}>
     <span class="stage-name">{{ LABELS[v] }}</span>
     <span class="stage-count">{{ n }}</span>
+    {% if v in ('SCRAPED', 'SCORED') %}<svg class="stage-ring" viewBox="0 0 36 36" aria-hidden="true" hidden><circle class="ring-bg" cx="18" cy="18" r="15.9"/><circle class="ring-fg" cx="18" cy="18" r="15.9" pathLength="100" stroke-dasharray="0 100"/></svg><span class="sr-only" data-ring-label></span>{% endif %}
     <span class="stage-sub">{{ sub }}</span>
   </a>
   {% endfor %}
@@ -172,6 +174,52 @@
     </div>
   </form>
 </div>
+
+<script>
+(function () {
+  var stages = Array.prototype.slice.call(document.querySelectorAll('.stage[data-file]'));
+  if (!stages.length) return;
+  var max = {};
+  stages.forEach(function (el) {
+    var n = parseInt(el.querySelector('.stage-count').textContent, 10) || 0;
+    max[el.getAttribute('data-file')] = n;
+  });
+  var draftEl = document.querySelector('.stage[data-file-count="DRAFT_READY"]');
+
+  function tick() {
+    if (document.hidden) return;
+    fetch('/pipeline/files').then(function (r) { return r.ok ? r.json() : null; }).then(function (data) {
+      if (!data) return;
+      stages.forEach(function (el) {
+        var key = el.getAttribute('data-file');
+        var n = data[key] || 0;
+        if (n > max[key]) max[key] = n;
+        var ring = el.querySelector('.stage-ring');
+        var fg = el.querySelector('.ring-fg');
+        var label = el.querySelector('[data-ring-label]');
+        var count = el.querySelector('.stage-count');
+        if (n > 0 && max[key] > 0) {
+          var pct = Math.round((max[key] - n) / max[key] * 100);
+          ring.hidden = false;
+          fg.setAttribute('stroke-dasharray', pct + ' 100');
+          count.textContent = n;
+          label.textContent = pct + ' % traité';
+          el.classList.add('is-working');
+        } else {
+          ring.hidden = true;
+          el.classList.remove('is-working');
+          max[key] = 0;
+          count.textContent = 0;
+        }
+      });
+      if (draftEl) draftEl.querySelector('.stage-count').textContent = data.DRAFT_READY || 0;
+    }).catch(function () { /* réseau indisponible : réessai au tour suivant */ });
+  }
+
+  setInterval(tick, 5000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) tick(); });
+})();
+</script>
 {% endblock %}
 
 {% block drawer %}

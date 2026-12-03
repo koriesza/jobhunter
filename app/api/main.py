@@ -967,3 +967,15 @@ def sourcing_progress(s: Session = Depends(db)):
                                  + (f", {len(failed)} que l'IA n'a pas pu noter (nouvel essai dans 24 h)" if failed else ""))
             progress.finish()
     return JSONResponse(progress.snapshot(left))
+
+
+@app.get("/pipeline/files")
+def pipeline_files(s: Session = Depends(db)):
+    """Taille des files « Scrapée » et « Scorée » (rond de progression du dashboard, interrogé toutes les 5 s)."""
+    rows = s.execute(select(Offer.status, func.count()).group_by(Offer.status)).all()
+    counts = {st.value: n for st, n in rows}
+    return JSONResponse({
+        "SCRAPED": counts.get(OfferStatus.SCRAPED.value, 0),
+        "SCORED": counts.get(OfferStatus.SCORED.value, 0),
+        "DRAFT_READY": counts.get(OfferStatus.DRAFT_READY.value, 0),
+    })

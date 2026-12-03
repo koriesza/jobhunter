@@ -297,6 +297,19 @@ label, .label { display: block; font-size: var(--fs-13); font-weight: 500; color
   .stage { border-block-end: 1px solid var(--c-border); }
   .stage::after { display: none; }
 }
+/* Rond de progression des files (SCRAPED / SCORED) : en haut à droite de l'étape */
+.stage-ring {
+  position: absolute; inset-block-start: var(--s-3); inset-inline-end: var(--s-3);
+  width: 22px; height: 22px; transform: rotate(-90deg);
+}
+.stage-ring[hidden] { display: none; }
+.stage-ring circle { fill: none; stroke-width: 4; }
+.stage-ring .ring-bg { stroke: var(--c-sunken); }
+.stage-ring .ring-fg { stroke: currentColor; transition: stroke-dasharray .4s ease; }
+.stage.is-working .stage-ring { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .stage-ring .ring-fg { transition: none; }
+}
 
 /* ───────────── 8 bis. Résultats (KPI) ───────────── */
 .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-2) var(--s-5); margin-block-end: var(--s-4); }
