@@ -35,6 +35,7 @@
   <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
   <symbol id="i-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
   <symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></symbol>
   <symbol id="i-hand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a2 2 0 0 0-4 0M14 10V4a2 2 0 0 0-4 0v2M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></symbol>
 </svg>
 
@@ -43,13 +44,13 @@
   <nav class="topnav" aria-label="Sections">
     <a href="/" {% if request.url.path == '/' %}aria-current="page"{% endif %}>Offres</a>
     {% set nl = notif_non_lues() %}
-    <a href="/notifications" class="nav-notifs" {% if request.url.path.startswith('/notifications') %}aria-current="page"{% endif %}>Notifications<span class="nav-badge" data-notif-badge {% if not nl %}hidden{% endif %}><span class="sr-only">, non lues : </span>{{ nl if nl < 100 else '99+' }}</span></a>
     {% set ml = messagerie_non_lus() %}
     <a href="/messagerie" class="nav-notifs" {% if request.url.path.startswith('/messagerie') %}aria-current="page"{% endif %}>Messagerie{% if ml %}<span class="nav-badge"><span class="sr-only">, fils non lus : </span>{{ ml }}</span>{% endif %}</a>
     <a href="/spontanees" {% if request.url.path.startswith('/spontanees') %}aria-current="page"{% endif %}>Candidatures spontanées</a>
-    <a href="/reglages" {% if request.url.path.startswith('/reglages') %}aria-current="page"{% endif %}>Réglages</a>
     <a href="/wiki" {% if request.url.path.startswith('/wiki') %}aria-current="page"{% endif %}>Wiki</a>
     <a href="/bienvenue" {% if request.url.path.startswith('/bienvenue') %}aria-current="page"{% endif %}>Démarrage</a>
+    <a href="/notifications" class="nav-icon nav-notifs" aria-label="Notifications" title="Notifications" {% if request.url.path.startswith('/notifications') %}aria-current="page"{% endif %}><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg><span class="nav-badge" data-notif-badge {% if not nl %}hidden{% endif %}><span class="sr-only">, non lues : </span>{{ nl if nl < 100 else '99+' }}</span></a>
+    <a href="/reglages" class="nav-icon" aria-label="Réglages" title="Réglages" {% if request.url.path.startswith('/reglages') %}aria-current="page"{% endif %}><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg></a>
   </nav>
   {% block topbar %}{% endblock %}
   {% set m = moi() %}

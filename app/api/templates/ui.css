@@ -946,6 +946,9 @@ form[data-dirty] .save-state { color: var(--st-gate-fg); font-weight: 500; }
 
 /* ───────────── Onglet Notifications ───────────── */
 .nav-notifs { display: inline-flex; align-items: center; gap: 6px; }
+.topnav a.nav-icon { padding-inline: 8px; position: relative; }
+.topnav a.nav-icon .icon { width: 20px; height: 20px; }
+.nav-icon .nav-badge { position: absolute; top: 0; right: -2px; }
 .nav-badge {
   min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
   display: inline-grid; place-items: center;
