@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from app.config import get_settings, load_criteres
+from app.profile import current_employer
 from app.schemas import MasterProfile, ReponsesFormulaire
 
 log = logging.getLogger("answerer")
@@ -43,6 +44,7 @@ KIND_LABEL = {
     "checkboxes": "cases multiples", "checkbox": "case unique",
 }
 MAX_MEMORY = 500
+TRUSTED_SOURCES = ("memoire", "regle_optin", "regle_profil")   # saisies sans relecture, même en pilote auto
 
 
 def config() -> dict[str, Any]:
@@ -262,6 +264,105 @@ def pre_classify(q: Question) -> bool:
     return False
 
 
+# ───────────────────────── Questions simples réglées par ton profil ─────────────────────────
+# Droit de travailler, langues, « comment avez-vous connu l'offre » : la réponse est dans ton profil, pas
+# besoin du modèle (et elles restent remplies quand il est en panne). Réponse sûre seulement : au moindre
+# doute (pays non cité, langue absente du profil, niveau illisible), la question passe au modèle.
+
+YES_OPT_RE = re.compile(r"^(yes|oui|ja|si)\b")
+NO_OPT_RE = re.compile(r"^(no|non|nein)\b")
+WORK_RE = re.compile(r"(legally|authori[sz]ed|eligible|entitled|right|permitted|able) to (work|live and work)|"
+                     r"work (permit|authori[sz]ation|visa)|autorise\S* a travailler|droit de travailler|"
+                     r"permis de travail|autorisation de travail|titre de sejour")
+SPONSOR_RE = re.compile(r"sponsor|parrainage|(need|require)\w* (a )?visa|besoin d.un visa")
+FRANCE_RE = re.compile(r"\bfrance\b")
+LANG_RX = {
+    "anglais": r"english|anglais|englisch", "francais": r"french|francais|franzosisch",
+    "allemand": r"german|allemand|deutsch", "espagnol": r"spanish|espagnol|espanol",
+    "italien": r"italian|italien", "portugais": r"portuguese|portugais", "neerlandais": r"dutch|neerlandais",
+}
+LANG_QUESTION_RE = re.compile(r"fluen|courant|speak|parle|level|niveau|proficien|native|maternelle|bilingu|maitris|basi|notions?|"
+                              r"command of|knowledge of|intermedia|conversational|\b[abc][12]\b")
+HEAR_RE = re.compile(r"how did you (hear|find|learn|discover|come across)|where did you (hear|find|see)|"
+                     r"comment (avez|as)[- ](vous|tu) (connu|entendu|trouve|decouvert)|par quel (biais|moyen|canal)|"
+                     r"source (of|de) (the |l.)?(offre|annonce|job|application|candidature)")
+HEAR_OPTION_RX = {
+    "LinkedIn": r"linkedin", "Welcome to the Jungle": r"welcome|jungle|wttj", "Indeed": r"indeed",
+    "HelloWork": r"hellowork", "Apec": r"\bapec\b",
+}
+HEAR_AVOID_RE = re.compile(r"recommand|referr|referral|coopt|employee|salarie|friend|\bami\b|other|autre|^$")
+CAREER_OPTION_RE = re.compile(r"career|carriere|site (web|internet)|website|company (site|page)|job board|"
+                              r"(notre|our) site|site de l.entreprise")
+
+
+def _level(text: str) -> Optional[int]:
+    """Niveau de langue : 4 langue maternelle, 3 courant, 2 intermédiaire, 1 notions ; None si illisible."""
+    t = _norm(text)
+    if re.search(r"maternel|native|natif|mother tongue|bilingu", t):
+        return 4
+    if m := re.search(r"toeic\D{0,5}(\d{3})", t):
+        return 3 if int(m.group(1)) >= 785 else 2 if int(m.group(1)) >= 550 else 1
+    if m := re.search(r"ielts\D{0,5}(\d(?:[.,]\d)?)", t):
+        return 3 if float(m.group(1).replace(",", ".")) >= 7 else 2
+    if re.search(r"\bc[12]\b|courant|fluen|professionnel|professional|avance|advanced|excellent|toefl|cambridge", t):
+        return 3
+    if re.search(r"\bb[12]\b|intermedia|bon niveau|conversation|working", t):
+        return 2
+    if re.search(r"\ba[12]\b|scolaire|notions?|basi|debutant|elementa", t):
+        return 1
+    return None
+
+
+def _yes_no(q: Question) -> tuple[Optional[str], Optional[str]]:
+    opts = ["Oui", "Non"] if q.kind == "checkbox" else q.options
+    return (next((o for o in opts if YES_OPT_RE.search(_norm(o))), None),
+            next((o for o in opts if NO_OPT_RE.search(_norm(o))), None))
+
+
+def profile_rule(q: Question, profile: MasterProfile, facts: dict[str, str]) -> bool:
+    """Répond depuis ton profil quand la réponse est certaine. Retourne True si la question est réglée."""
+    text = _norm(f"{q.label} {q.help}")
+    answer, why = None, ""
+    yes, no = _yes_no(q) if q.kind in CHOICE_KINDS - {"checkboxes"} else (None, None)
+
+    if HEAR_RE.search(text):
+        # Peu importe pour toi : la vraie source si elle est connue et proposée, sinon une option neutre
+        # (jamais « recommandé par un salarié », faux ; ni « autre », qui ouvre une question « précisez »)
+        src = facts.get("source_offre") or ""
+        if q.kind in ("text", "textarea"):
+            answer = src or "Site carrières de l'entreprise"
+        elif q.kind in CHOICE_KINDS - {"checkbox", "checkboxes"}:
+            rx = HEAR_OPTION_RX.get(src)
+            rx = re.compile(rx) if rx else CAREER_OPTION_RE if src.startswith("Site carrières") else None
+            answer = ((_pick(q.options, rx) if rx else None) or _pick(q.options, CAREER_OPTION_RE)
+                      or _pick(q.options, re.compile("linkedin"))
+                      or next((o for o in q.options if not HEAR_AVOID_RE.search(_norm(o))), None))
+        why = "source de l'offre" if src else "source de l'offre inconnue : option neutre (sans importance)"
+    elif yes and no and (WORK_RE.search(text) or SPONSOR_RE.search(text)) and FRANCE_RE.search(text):
+        auth = profile.reponses_types.autorisation_travail_france
+        if SPONSOR_RE.search(text):
+            answer = no if auth else None          # sans autorisation, le besoin de visa dépend du cas : pour toi
+        elif auth is not None:
+            answer = yes if auth else no
+        why = "autorisation de travail en France (profil)"
+    elif yes and no and LANG_QUESTION_RE.search(text):
+        langs = [k for k, rx in LANG_RX.items() if re.search(rx, text)]
+        if len(langs) == 1:
+            mine = next((l for l in profile.langues if _norm(l.langue) == langs[0]), None)
+            have = _level(mine.niveau) if mine else None
+            need = (4 if re.search(r"native|maternel|mother tongue", text) else
+                    1 if re.search(r"basi|notions?|elementa|\ba[12]\b", text) else
+                    2 if re.search(r"intermedia|conversational|\bb[12]\b|working", text) else
+                    3 if re.search(r"fluen|courant|bilingu|proficien|advanced|avance|\bc[12]\b|professional", text) else 2)
+            if have is not None:
+                answer = yes if have >= need else no
+                why = f"langue : {mine.langue} ({mine.niveau}) dans ton profil"
+    if not answer:
+        return False
+    q.categorie, q.proposed, q.source, q.confiance, q.why = "fait", answer, "regle_profil", 100, why
+    return True
+
+
 # ───────────────────────── Faits déclarés ─────────────────────────
 
 def _eur(n: int) -> str:
@@ -279,6 +380,7 @@ def build_facts(profile: MasterProfile, company: str = "", offer_source: str = "
     f: dict[str, str] = {
         "prenom": i.prenom, "nom": i.nom, "nom_complet": f"{i.prenom} {i.nom}", "email": i.email,
         "telephone": i.telephone, "ville": i.ville, "linkedin": i.linkedin, "portfolio": i.portfolio,
+        "entreprise_actuelle_ou_derniere": current_employer(profile),
     }
     for lang in profile.langues:
         f[f"langue_{_norm(lang.langue)}"] = lang.niveau
@@ -372,6 +474,17 @@ class AnswerContext:
     offer_id: Optional[int] = None
 
 
+def unavailable_reason(e: Exception) -> str:
+    """Raison courte et lisible (notification, fiche) quand le modèle n'a pas pu répondre."""
+    from app.llm import transient
+
+    m = re.match(r"(\w+) HTTP (\d{3})", str(e))
+    if m:
+        what = "panne passagère, réessaie plus tard" if transient(int(m.group(2))) else "requête refusée"
+        return f"modèle indisponible ({m.group(1)}, erreur {m.group(2)} : {what})"
+    return f"modèle indisponible ({str(e).splitlines()[0][:80] if str(e) else e.__class__.__name__})"
+
+
 def _same_label(entry: str, label: str) -> bool:
     """« Intitulé (précision) » du rapport et intitulé de question : l'un peut être tronqué."""
     a, b = (re.sub(r"\s+", " ", x).strip() for x in (entry, label))
@@ -413,17 +526,20 @@ class Answerer:
         self.questions = collect_questions(page)
         todo = []
         for q in self.questions:
-            if q.value or pre_classify(q) or self._from_memory(q):
+            if q.value or pre_classify(q) or self._from_memory(q) or profile_rule(q, self.ctx.profile, self.facts):
                 continue
             todo.append(q)
+        for q in self.questions:   # réponses sûres (profil, mémoire, règles) saisies avant d'attendre le modèle
+            if q.proposed and self._should_fill(q):
+                q.filled = self._apply(page, q, q.proposed)
         if todo:
             try:
                 self._ask_llm(todo)
             except Exception as e:  # noqa: BLE001 — sans modèle, les questions restent simplement pour toi
                 log.warning("Répondeur indisponible : %s", e)
                 for q in todo:
-                    q.why, q.a_valider = f"modèle indisponible ({str(e)[:80]})", True
-        for q in self.questions:
+                    q.why, q.a_valider = unavailable_reason(e), True
+        for q in todo:
             if q.proposed and self._should_fill(q):
                 q.filled = self._apply(page, q, q.proposed)
         self._update_report(report)
@@ -555,7 +671,7 @@ class Answerer:
     def _should_fill(self, q: Question) -> bool:
         if self.mode != "auto":
             return True
-        if q.source in ("memoire", "regle_optin") or q.categorie == "sensible":
+        if q.source in TRUSTED_SOURCES or q.categorie == "sensible":
             return True
         if q.a_valider or (q.confiance or 0) < self.seuil:
             q.why = q.why or f"confiance {q.confiance} < {self.seuil} : laissée pour toi"
@@ -606,7 +722,7 @@ class Answerer:
                 for q in self.questions if q.required and not q.filled and not q.value]
         report.left_for_you = kept + left
         report.answered = {q.label: q.proposed for q in self.questions if q.filled}
-        report.to_review = [q.label for q in self.questions if q.filled and q.source not in ("memoire", "regle_optin")
+        report.to_review = [q.label for q in self.questions if q.filled and q.source not in TRUSTED_SOURCES
                             and (q.categorie == "ouverte" or q.a_valider or (q.confiance or 0) < self.seuil)]
         report.questions = [q.as_dict() for q in self.questions]
         if answered_labels:

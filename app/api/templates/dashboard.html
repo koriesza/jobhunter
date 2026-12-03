@@ -129,8 +129,8 @@
         <td class="c-actions">
           <span class="acts">
             <a class="icon-btn" href="{{ o.url }}" target="_blank" rel="noopener" title="Ouvrir l’annonce d’origine (u)" aria-label="Ouvrir l’annonce d’origine">{{ ui.icon('external') }}</a>
-            {% if a and a.cv_pdf_path %}<a class="icon-btn" href="/files/{{ o.id }}/cv" target="_blank" title="CV adapté (PDF)">CV</a>{% endif %}
-            {% if a and a.letter_pdf_path %}<a class="icon-btn" href="/files/{{ o.id }}/lettre" target="_blank" title="Lettre de motivation (PDF)">LM</a>{% endif %}
+            {% if a and a.cv_pdf_path %}<a class="icon-btn" href="/files/{{ o.id }}/cv?v={{ a.created_at.timestamp() | int if a.created_at else 0 }}" target="_blank" title="CV adapté (PDF)">CV</a>{% endif %}
+            {% if a and a.letter_pdf_path %}<a class="icon-btn" href="/files/{{ o.id }}/lettre?v={{ a.created_at.timestamp() | int if a.created_at else 0 }}" target="_blank" title="Lettre de motivation (PDF)">LM</a>{% endif %}
             {% if o.status.value in ('SCRAPED', 'SCORED', 'DRAFT_READY', 'APPROVED') %}
             <form method="post" action="/offers/{{ o.id }}/reject" data-reject>
               <button class="icon-btn is-danger" title="Rejeter (x)" aria-label="Rejeter {{ o.title }}">{{ ui.icon('x') }}</button>

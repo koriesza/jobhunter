@@ -91,6 +91,13 @@ def _linkedin_hors_ligne(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _pas_de_formulaire_employeur(monkeypatch):
+    """Aucun test n'interroge les vraies pages carrières : pas de formulaire direct trouvé, sauf test dédié."""
+    import app.agents.autopilot as _ap
+    monkeypatch.setattr(_ap, "find_direct_form", lambda offer: None)
+
+
+@pytest.fixture(autouse=True)
 def _geo_disponible():
     """Chaque test repart avec geo.api.gouv.fr « disponible » (le coupe-circuit d'un test ne fuit pas)."""
     _geo._PANNE.update(echecs=0, jusqua=0.0)

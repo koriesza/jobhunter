@@ -199,11 +199,16 @@ def process_pending() -> int:
 @task
 def send_approved(offer_id: int) -> str:
     """Lancée par le bouton « Approuver » : envoie la candidature tout de suite."""
-    with session_scope() as db:
-        offer = db.get(Offer, offer_id)
-        if offer is None or offer.status != OfferStatus.APPROVED or not offer.application:
-            return "ignoree"
-        return autopilot.send_after_approval(db, offer)
+    from app import envoi
+    try:
+        with session_scope() as db:
+            offer = db.get(Offer, offer_id)
+            if offer is None or offer.status != OfferStatus.APPROVED or not offer.application:
+                return "ignoree"
+            envoi.etape(offer_id, "Préparation : choix entre email et formulaire du site")
+            return autopilot.send_after_approval(db, offer)
+    finally:
+        envoi.fin(offer_id)       # après l'enregistrement en base : la fiche lit alors le résultat
 
 
 

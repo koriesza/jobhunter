@@ -34,6 +34,21 @@ class LLMInvalidOutput(LLMError):
     saturé, réessayer quelques minutes plus tard redonne la même réponse : la tâche n'est pas relancée."""
 
 
+def transient(code: int) -> bool:
+    """Panne passagère : quota (429) ou erreur du serveur (500-599, dont les 520-524 de Cloudflare)."""
+    return code == 429 or 500 <= code <= 599
+
+
+def error_detail(body: str) -> str:
+    """Texte d'erreur lisible : une page HTML (page d'erreur Cloudflare…) est résumée par son titre."""
+    body = (body or "").strip()
+    if not re.match(r"(?is)\s*(<!doctype|<html|<!--|<head|<body)", body):
+        return body[:300]
+    title = re.search(r"(?is)<title[^>]*>(.*?)</title>", body)
+    title = re.sub(r"\s+", " ", title.group(1)).strip() if title else ""
+    return f"page d'erreur du service ({title[:120]})" if title else "page d'erreur du service"
+
+
 def _text(content) -> str:
     """Contenu d'un message : texte simple, ou liste de morceaux (réflexion + texte, chez Mistral)."""
     if isinstance(content, list):
@@ -128,7 +143,8 @@ class LLMClient:
             return self._call_retrying(system, messages, schema, temperature)
         except LLMError as e:
             fb = self.s.llm_fallback_model
-            if fb and fb != self.model and any(x in str(e) for x in ("503", "429", "injoignable")):
+            m = re.search(r"HTTP (\d{3})", str(e))
+            if fb and fb != self.model and ((m and transient(int(m.group(1)))) or "injoignable" in str(e)):
                 log.warning("%s saturé, bascule sur le modèle de secours %s", self.model, fb)
                 self.model = fb
                 return self._call_retrying(system, messages, schema, temperature)
@@ -140,12 +156,12 @@ class LLMClient:
                 return self._call(system, messages, schema, temperature)
             except httpx.HTTPStatusError as e:
                 code = e.response.status_code
-                if code in (429, 500, 502, 503, 529) and i < 3:
+                if transient(code) and i < 3:
                     wait = 2 ** (i + 1)
                     log.warning("HTTP %s chez %s, nouvel essai dans %ss", code, self.provider, wait)
                     time.sleep(wait)
                     continue
-                raise LLMError(f"{self.provider} HTTP {code} : {e.response.text[:300]}") from e
+                raise LLMError(f"{self.provider} HTTP {code} : {error_detail(e.response.text)}") from e
             except httpx.TransportError as e:   # délai dépassé, connexion coupée : le modèle est surchargé
                 if i < 3:
                     wait = 2 ** (i + 1)

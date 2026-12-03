@@ -633,3 +633,62 @@ document.addEventListener("submit", function (e) {
   setInterval(maj, 60000);
   document.addEventListener("visibilitychange", maj);
 })();
+
+/* Fiche de l'offre : envoi de la candidature suivi en direct (étapes, durée, puis résultat) */
+(function () {
+  "use strict";
+  var box = document.querySelector("[data-envoi]");
+  if (!box || !window.fetch) return;
+  var id = box.getAttribute("data-envoi");
+  var list = box.querySelector("[data-envoi-etapes]"), texte = box.querySelector("[data-envoi-texte]");
+  var duree = box.querySelector("[data-envoi-duree]"), live = box.querySelector("[data-envoi-live]");
+  var titre = document.title, timer = null, dernier = "", fini = false;
+
+  function rendre(st) {
+    duree.textContent = st.secondes != null ? "· " + (st.secondes < 60 ? st.secondes + " s" :
+      Math.floor(st.secondes / 60) + " min " + String(st.secondes % 60).padStart(2, "0")) : "";
+    if (st.etapes.length) {
+      list.hidden = false;
+      list.innerHTML = "";
+      st.etapes.forEach(function (t, i) {
+        var li = document.createElement("li");
+        var enCours = i === st.etapes.length - 1 && st.en_cours;
+        li.className = enCours ? "is-now" : "is-done";
+        if (enCours) li.setAttribute("aria-current", "step");
+        li.textContent = t;
+        list.appendChild(li);
+      });
+      texte.textContent = st.en_cours ? "Cette fiche se met à jour toute seule. Tu peux changer d’onglet : tu seras prévenu."
+                                      : "Enregistrement du résultat…";
+      var derniere = st.etapes[st.etapes.length - 1];
+      if (derniere !== dernier) { dernier = derniere; live.textContent = derniere; }
+    }
+  }
+
+  function terminer(st) {
+    fini = true;
+    var msg = st.envoyee ? "Candidature envoyée" : st.bloque ? "L’envoi n’est pas parti" : "Envoi terminé : à vérifier";
+    live.textContent = msg + (st.compte_rendu ? ". " + st.compte_rendu : "");
+    if (document.hidden) {
+      document.title = (st.envoyee ? "✓ " : "⚠ ") + msg + " · " + titre;   // visible dans l'onglet
+      document.addEventListener("visibilitychange", function () { if (!document.hidden) location.reload(); });
+    } else {
+      setTimeout(function () { location.reload(); }, 600);
+    }
+  }
+
+  function suivre() {
+    fetch("/offers/" + id + "/envoi", { credentials: "same-origin", cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
+      .then(function (st) {
+        rendre(st);
+        if (st.fini || st.bloque) return terminer(st);
+        timer = setTimeout(suivre, document.hidden ? 5000 : 2000);
+      })
+      .catch(function () { timer = setTimeout(suivre, 8000); });
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden && !fini) { clearTimeout(timer); suivre(); }
+  });
+  suivre();
+})();

@@ -14,7 +14,8 @@ Cycle (tâche de fond toutes les 10 min, app/worker/runtime.py) :
 
 Jamais d'envoi automatique sur LinkedIn, Indeed, WTTJ, France Travail, HelloWork, APEC ou Workday :
 ces plateformes exigent ton compte candidat et interdisent l'automatisation ; ces offres te sont
-signalées avec le lien pour postuler toi-même (CV et lettre déjà prêts).
+signalées avec le lien pour postuler toi-même (CV et lettre déjà prêts). Avant cela, on cherche la même
+offre sur la page carrières de l'employeur (use_direct_form) : trouvée, la candidature passe par son formulaire.
 """
 from __future__ import annotations
 
@@ -97,6 +98,31 @@ def channel_for(offer: Offer, c: dict) -> Optional[str]:
     return None
 
 
+def find_direct_form(offer: Offer) -> Optional[dict]:
+    """La même offre publiée sur la page carrières de l'employeur (réseau : remplacé dans les tests)."""
+    from app.agents.enrich import direct_apply
+    return direct_apply(offer)
+
+
+def use_direct_form(offer: Offer, c: dict) -> bool:
+    """Offre sans canal (agrégateur comme Jooble ou Himalayas, plateforme à compte candidat) : si l'employeur
+    publie la même offre sur son propre ATS, le lien de candidature pointe désormais vers ce formulaire.
+    Retourne True si le lien a changé."""
+    if "formulaire" not in c["canaux"] or (offer.ats_type or "").lower() == "email" or not offer.company:
+        return False
+    try:
+        found = find_direct_form(offer)
+    except Exception as e:  # noqa: BLE001 — page carrières en panne : l'offre reste simplement manuelle
+        log.info("Formulaire direct de %s introuvable : %s", offer.company, e)
+        return False
+    if not found or (found["ats_type"] or "").lower() not in FORM_ATS:
+        return False
+    log.info("Offre %s : formulaire de l'employeur trouvé (%s), à la place de %s",
+             offer.id, found["apply_url"], offer.apply_url or offer.url)
+    offer.apply_url, offer.ats_type = found["apply_url"], found["ats_type"]
+    return True
+
+
 def in_send_window(c: dict, now: Optional[datetime] = None) -> bool:
     local = (now or utcnow()).astimezone(PARIS)
     if c["jours_ouvres_seulement"] and local.weekday() >= 5:
@@ -142,7 +168,7 @@ def maybe_auto_approve(db: Session, offer: Offer, c: Optional[dict] = None, now:
     days = int(c.get("delai_meme_entreprise_jours") or 0)
     if days and suivi.recent_applications_same_company(db, offer, days):
         return "meme_entreprise"
-    ch = channel_for(offer, c)
+    ch = channel_for(offer, c) or (channel_for(offer, c) if use_direct_form(offer, c) else None)
     if ch is None:
         return "manuel"
     if ch == "email" and suivi.address_bounced(db, offer.contact_email):
@@ -167,14 +193,14 @@ def maybe_auto_approve(db: Session, offer: Offer, c: Optional[dict] = None, now:
 
 def _applicant(offer: Offer):
     from app.agents.executor import ApplicantData
-    from app.profile import get_profile
+    from app.profile import current_employer, get_profile
 
     s, p, a = get_settings(), get_profile(), offer.application
     ident = p.identite
     return ApplicantData(
         first_name=ident.prenom, last_name=ident.nom, email=ident.email, phone=ident.telephone,
         city=ident.ville, linkedin=ident.linkedin, portfolio=ident.portfolio,
-        current_company=next((e.entreprise for e in p.experiences if not e.fin), ""),
+        current_company=current_employer(p),
         cv_path=s.data_dir / a.cv_pdf_path if a.cv_pdf_path else None,
         letter_path=s.data_dir / a.letter_pdf_path if a.letter_pdf_path else None,
         message=a.short_message or "",
@@ -204,6 +230,7 @@ def send_by_email(offer: Offer) -> str:
 
 
 def send_by_form(offer: Offer, c: dict, headless: bool = True) -> tuple[str, dict, Optional[Path]]:
+    from app import envoi
     from app.agents.executor import fill_and_wait, make_answerer
     from app.profile import get_profile
 
@@ -214,7 +241,7 @@ def send_by_form(offer: Offer, c: dict, headless: bool = True) -> tuple[str, dic
         outcome, report, shot = fill_and_wait(
             offer.apply_url or offer.url, d, ats_type=offer.ats_type, mode="auto", headless=headless,
             check_consents=bool(c["cocher_consentements"]), screenshot_dir=out_dir, user_data_dir=Path(profile_dir),
-            answerer=answerer,
+            answerer=answerer, on_step=lambda texte: envoi.etape(offer.id, texte),
         )
     return outcome, report.as_dict(), shot
 
@@ -232,8 +259,10 @@ def send_one(db: Session, offer: Offer, c: dict, notify=None) -> str:
         a.send_log = "Non envoyée : la date limite de candidature est dépassée."
         db.flush()
         return "date_limite"
+    from app import envoi
     try:
         if a.channel == "email":
+            envoi.etape(offer.id, f"Envoi de l'email à {offer.contact_email}")
             if suivi.address_bounced(db, offer.contact_email):
                 raise RuntimeError(f"l'adresse {offer.contact_email} a déjà renvoyé un email en erreur (rebond)")
             if _opposed(offer.contact_email):
@@ -251,6 +280,7 @@ def send_one(db: Session, offer: Offer, c: dict, notify=None) -> str:
         a.auto_send_at = None
         a.send_log = f"Erreur : {e}"[:2000]
         notify(f"⛔ Envoi automatique impossible : {label}\n{e}\nÀ faire toi-même : {offer_link(offer.id)}")
+        envoi.fin(offer.id)
         return "error"
 
     if outcome == "submitted":
@@ -269,9 +299,11 @@ def send_one(db: Session, offer: Offer, c: dict, notify=None) -> str:
         reasons = report.get("blocked") or [outcome]
         a.send_log = "Non envoyée : " + " ; ".join(reasons)
         notify(f"✋ Pas envoyée automatiquement : {label}\nRaison : {'; '.join(reasons)}\n"
-               f"Pour finir : double-clic sur agent4_offres_approuvees.bat (il remplit le formulaire, tu cliques Envoyer)\n"
+               f"Pour finir : sur la fiche, clique « Remplir le formulaire pour moi » (il remplit le formulaire, "
+               f"tu cliques Envoyer)\n"
                f"{offer_link(offer.id)}")
     db.flush()
+    envoi.fin(offer.id)
     return outcome
 
 
@@ -372,7 +404,8 @@ def send_after_approval(db: Session, offer: Offer, notify=None) -> str:
         a.send_log = "Non envoyée : le profil est encore celui de l'exemple (config/profil_maitre.json)."
         db.flush()
         return "profil_exemple"
-    ch = channel_for(offer, c | {"canaux": ["email", "formulaire"]})
+    both = c | {"canaux": ["email", "formulaire"]}
+    ch = channel_for(offer, both) or (channel_for(offer, both) if use_direct_form(offer, both) else None)
     if ch is None:
         a.send_log = ("À envoyer toi-même : ce site demande ton compte candidat (LinkedIn, Indeed, WTTJ…). "
                       "Clique « Postuler sur le site », joins le CV et la lettre, puis « Marquer comme envoyée ».")

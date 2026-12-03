@@ -76,12 +76,34 @@ def _write_pdf(html: str, out: Path) -> Path:
     return out
 
 
+def cv_titles(profile: MasterProfile, cv: TailoredCV, lang: str = "fr") -> dict[str, str]:
+    """Intitulé de poste affiché pour chaque expérience du CV : traduit par le Rédacteur (vérifié) pour un CV
+    en anglais, sinon celui du profil. Sert au rendu ET au contrôle ATS (qui cherche ce qui est affiché)."""
+    out = {}
+    for item in cv.experiences:
+        exp = profile.experience(item.experience_id)
+        if exp:
+            out[item.experience_id] = (item.poste.strip() if lang == "en" and item.poste and item.poste.strip()
+                                       else exp.poste)
+    return out
+
+
+def cv_formations(profile: MasterProfile, cv: TailoredCV, lang: str = "fr") -> list[dict]:
+    """Formations du profil, dans son ordre ; intitulé du diplôme traduit pour un CV en anglais.
+    École et année viennent toujours du profil."""
+    tr = {f.formation_id: f.diplome.strip() for f in cv.formations if f.diplome.strip()} if lang == "en" else {}
+    return [{"diplome": tr.get(f.id, f.diplome), "etablissement": f.etablissement, "annee": f.annee}
+            for f in profile.formations]
+
+
 def build_cv_context(profile: MasterProfile, cv: TailoredCV, lang: str = "fr") -> dict:
     experiences = []
+    titles = cv_titles(profile, cv, lang)
     for item in cv.experiences:
         exp = profile.experience(item.experience_id)
         experiences.append({
             "exp": exp, "bullets": [b.texte for b in item.bullets],
+            "poste": titles.get(item.experience_id, exp.poste if exp else ""),
             # CV en anglais : contexte traduit par le Rédacteur (vérifié), sinon celui du profil
             "contexte": (item.contexte if lang == "en" and item.contexte else exp.contexte) if exp else "",
         })
@@ -90,6 +112,7 @@ def build_cv_context(profile: MasterProfile, cv: TailoredCV, lang: str = "fr") -
     ident = profile.identite
     years = age(ident.date_naissance) if ident.afficher_age else None
     return {"p": profile, "cv": cv, "experiences": experiences, "lang": lang, "L": labels,
+            "formations": cv_formations(profile, cv, lang),
             "age_txt": labels["age"].format(years) if years else "",
             "permis": profile.reponses_types.permis_b is True}
 

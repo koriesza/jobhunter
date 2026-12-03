@@ -88,11 +88,13 @@
       </div>
     </div>
     {%- elif a and o.status.value == 'APPROVED' and not a.send_log %}
-    <div class="callout" data-tone="flight" role="status">
+    <div class="callout" data-tone="flight" data-envoi="{{ o.id }}">
       {{ ui.icon('send') }}
       <div class="body">
-        <strong>Envoi en cours…</strong>
-        <p>JobHunter envoie la candidature (email ou formulaire du site). Actualise la page dans une minute : elle passera en « Envoyée » si c’est parti.</p>
+        <strong>Envoi en cours… <span class="envoi-duree" data-envoi-duree></span></strong>
+        <ol class="envoi-etapes" data-envoi-etapes hidden></ol>
+        <p data-envoi-texte>JobHunter envoie la candidature (email ou formulaire du site). Cette fiche se met à jour toute seule dès que c’est parti.</p>
+        <p class="sr-only" role="status" aria-live="polite" data-envoi-live></p>
       </div>
     </div>
     {%- endif %}
@@ -193,8 +195,8 @@
       {% endif %}
 
       <div class="docs">
-        {% if a.cv_pdf_path %}<a class="doc" href="/files/{{ o.id }}/cv?inline=1" target="_blank" data-preview="CV" aria-pressed="false">{{ ui.icon('file') }}<span>CV <small>PDF</small></span></a>{% endif %}
-        {% if a.letter_pdf_path %}<a class="doc" href="/files/{{ o.id }}/lettre?inline=1" target="_blank" data-preview="Lettre de motivation" aria-pressed="false">{{ ui.icon('file') }}<span>Lettre <small>PDF</small></span></a>{% endif %}
+        {% if a.cv_pdf_path %}<a class="doc" href="/files/{{ o.id }}/cv?v={{ a.created_at.timestamp() | int if a.created_at else 0 }}&inline=1" target="_blank" data-preview="CV" aria-pressed="false">{{ ui.icon('file') }}<span>CV <small>PDF</small></span></a>{% endif %}
+        {% if a.letter_pdf_path %}<a class="doc" href="/files/{{ o.id }}/lettre?v={{ a.created_at.timestamp() | int if a.created_at else 0 }}&inline=1" target="_blank" data-preview="Lettre de motivation" aria-pressed="false">{{ ui.icon('file') }}<span>Lettre <small>PDF</small></span></a>{% endif %}
         {% if a.submission_screenshot %}<a class="doc" href="/files/{{ o.id }}/capture?inline=1" target="_blank" data-preview="Capture après envoi" aria-pressed="false">{{ ui.icon('image') }}<span>Capture après envoi</span></a>{% endif %}
       </div>
       <div class="preview" data-preview-box hidden>
@@ -252,7 +254,16 @@
       {% if o.status.value == 'APPROVED' %}
       <div class="actionbar">
         {% if a.send_log %}
-        <a class="btn btn-primary" href="{{ o.apply_url or o.url }}" target="_blank" rel="noopener">{{ ui.icon('external') }}Postuler sur le site</a>
+        {% if filling(o.id) %}
+        <button class="btn btn-primary" disabled>{{ ui.icon('clock') }}Formulaire en cours de remplissage…</button>
+        {# Chromium ouvert : la fiche se recharge seule pour passer en « Envoyée » dès que tu as cliqué « Envoyer » #}
+        <script>setTimeout(() => location.reload(), 5000);</script>
+        {% elif filling_other(o.id) %}
+        <button class="btn btn-primary" disabled title="Envoie ou ferme d’abord le formulaire déjà ouvert dans Chromium">{{ ui.icon('clock') }}Un autre formulaire est ouvert</button>
+        {% else %}
+        <form method="post" action="/offers/{{ o.id }}/fill"><button class="btn btn-primary" onclick="this.disabled=true;this.textContent='Ouverture du formulaire…';this.form.submit()">{{ ui.icon('send') }}Remplir le formulaire pour moi</button></form>
+        {% endif %}
+        <a class="btn" href="{{ o.apply_url or o.url }}" target="_blank" rel="noopener">{{ ui.icon('external') }}Postuler sur le site</a>
         {% endif %}
         {% if not a.send_log or send_stalled(a) %}
         <form method="post" action="/offers/{{ o.id }}/send"><button class="btn btn-primary" onclick="this.disabled=true;this.textContent='Envoi en cours…';this.form.submit()">{{ ui.icon('send') }}Envoyer maintenant</button></form>
@@ -262,7 +273,7 @@
         <form method="post" action="/offers/{{ o.id }}/mark-applied"><button class="btn">{{ ui.icon('check') }}Marquer comme envoyée</button></form>
         <span class="spacer"></span>
         <form method="post" action="/offers/{{ o.id }}/regenerate"><button class="btn btn-quiet">{{ ui.icon('refresh') }}Régénérer (repasse en brouillon)</button></form>
-        {% if a.send_log %}<p class="hint">Postule sur le site, joins le CV et la lettre, envoie, puis reviens cliquer « Marquer comme envoyée ». Même bouton pour un envoi par email.</p>{% endif %}
+        {% if a.send_log %}<p class="hint">« Remplir le formulaire pour moi » ouvre une fenêtre Chromium avec le formulaire pré-rempli (CV et lettre joints) : complète ce qui manque (CAPTCHA…) et clique toi-même sur « Envoyer », la candidature passe alors en envoyée. Ou postule sur le site toi-même, puis reviens cliquer « Marquer comme envoyée » (même bouton pour un envoi par email).</p>{% endif %}
       </div>
       {% endif %}
     </section>

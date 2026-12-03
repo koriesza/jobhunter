@@ -90,7 +90,10 @@ TEXT_PATTERNS: list[tuple[str, str]] = [
     ("first_name", r"pr[eé]nom|first.?name|given.?name|\bfname\b"),
     ("last_name", r"(^|[^a-z])nom( de famille)?([^a-z]|$)(?!.*complet)|last.?name|family.?name|surname|\blname\b"),
     ("full_name", r"nom complet|full.?name|^name$|^nom$|votre nom|\bname\b"),
-    ("current_company", r"entreprise actuelle|current (company|employer)|\borg\b|soci[eé]t[eé] actuelle"),
+    ("current_company", r"entreprise actuelle|current (company|employer)|\borg\b|soci[eé]t[eé] actuelle|"
+                        r"current or (last|previous|most recent) (company|employer)|"
+                        r"(last|previous|most recent|latest) (company|employer)|dernier employeur|"
+                        r"derni[eè]re entreprise|entreprise (actuelle|r[eé]cente) ou"),
     ("city", r"\bville\b|\bcity\b|\blocalisation\b|\blocation\b|lieu de r[eé]sidence"),   # pas « relocation »
 ]
 TEXTAREA_PATTERNS: list[tuple[str, str]] = [
@@ -135,6 +138,19 @@ def _norm(s: str) -> str:
     return unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower().strip()
 
 
+def name_key(label: str) -> str:
+    """Champ « nom » d'un ATS (Ashby : #_systemfield_name) : nom complet par défaut, mais l'entreprise peut
+    l'intituler « First name » et ajouter un champ « Last name » à côté (formulaire Alan)."""
+    lab = _norm(label or "")
+    if re.search(r"nom complet|full.?name|nom et prenom|prenom et nom|first and last|name and surname", lab):
+        return "full_name"
+    if re.search(r"prenom|first.?name|given.?name", lab):
+        return "first_name"
+    if re.search(r"last.?name|family.?name|surname|nom de famille", lab):
+        return "last_name"
+    return "full_name"
+
+
 def _match(desc: str, patterns: list[tuple[str, str]]) -> Optional[str]:
     d = _norm(desc)
     for key, pat in patterns:
@@ -159,6 +175,8 @@ class GenericAdapter:
         for selector, key in self.explicit.items():
             loc = page.locator(selector)
             if loc.count():
+                if key == "full_name":   # champ « nom » de l'ATS que l'entreprise a renommé « First name »
+                    key = name_key(loc.first.evaluate(DESCRIBE_JS)["label"])
                 self._put(loc.first, key, data, report, selector)
 
         for i in range(page.locator("input, textarea, select").count()):
@@ -314,6 +332,8 @@ def pick_adapter(url: str, ats_type: Optional[str] = None) -> GenericAdapter:
 # ───────────────────────── Pause humaine ─────────────────────────
 
 BANNER_JS = """([msg]) => {
+  const old = document.getElementById('__jobhunter_banner');
+  if (old) { old.textContent = msg; document.body.style.paddingTop = (old.offsetHeight + 8) + 'px'; return; }
   const b = document.createElement('div');
   b.id = '__jobhunter_banner';
   b.textContent = msg;
@@ -323,6 +343,9 @@ BANNER_JS = """([msg]) => {
   document.body.appendChild(b);
   document.body.style.paddingTop = (b.offsetHeight + 8) + 'px';
 }"""
+
+WAIT_MSG = ("JobHunter remplit les questions de l'entreprise… Patiente sans rien toucher "
+            "(jusqu'à 2 minutes si le modèle est lent). Ce bandeau changera quand ce sera fini.")
 
 WATCH_SUBMIT_JS = """() => {
   if (window.__jhWatching) return; window.__jhWatching = true;
@@ -384,6 +407,7 @@ def fill_and_wait(
     user_data_dir: Optional[Path] = None,
     check_consents: bool = False,
     answerer=None,                               # app.agents.answerer.Answerer : questions personnalisées
+    on_step: Optional[Callable[[str], None]] = None,   # étape en cours, affichée en direct sur la fiche
 ) -> tuple[str, FillReport, Optional[Path]]:
     """Retourne (issue, rapport, capture) ; issue ∈ {"submitted", "cancelled", "timeout", "blocked"}.
 
@@ -394,6 +418,7 @@ def fill_and_wait(
     adapter = pick_adapter(url, ats_type)
     adapter.defer_questions = answerer is not None
     submitted: dict = {}
+    step = on_step or (lambda _texte: None)
 
     def on_submit(how: str, values=None) -> None:
         submitted.setdefault("how", how)
@@ -407,13 +432,18 @@ def fill_and_wait(
         )
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         page.expose_function("__jhSubmitted", on_submit)
+        step("Ouverture de la page de candidature")
         page.goto(url, wait_until="domcontentloaded")
         adapter.open_form(page)
         page.wait_for_load_state("domcontentloaded")
 
+        step("Remplissage du formulaire (identité, CV, lettre)")
         report = adapter.fill(page, data)
         # Pilote auto + CAPTCHA : l'envoi sera refusé de toute façon, inutile de payer le modèle
         if answerer is not None and not (mode == "auto" and page.evaluate(CAPTCHA_JS)):
+            if mode != "auto":   # le modèle peut mettre 1 à 2 minutes : sans ce bandeau, la page semble bloquée
+                page.evaluate(BANNER_JS, [WAIT_MSG])
+            step("Réponses aux questions du formulaire (IA, 1 à 2 min)")
             answerer.run(page, report)
         btn = adapter.submit_button(page)
         report.submit_found = btn is not None
@@ -425,6 +455,7 @@ def fill_and_wait(
         if mode != "auto":
             page.evaluate(BANNER_JS, [f"JobHunter : relis tout. Rien n'est envoyé sans toi.{todo}"])
         page.evaluate(WATCH_SUBMIT_JS)
+        already_there = frozenset(confirm_phrases(page))   # « merci… » déjà écrit dans le formulaire : pas une confirmation
 
         before = screenshot_dir / f"prefill_{datetime.now():%Y%m%d_%H%M%S}.png"
         page.screenshot(path=str(before), full_page=True)
@@ -432,6 +463,7 @@ def fill_and_wait(
             on_ready(report, before)
 
         if mode == "auto":
+            step("Vérifications puis clic sur « Envoyer »")
             outcome = _auto_decision(page, btn, report, check_consents, adapter, submitted)
         else:
             outcome = _wait_for_decision(page, btn, submitted, mode, poll_decision, timeout_s, on_blocked, adapter)
@@ -442,15 +474,51 @@ def fill_and_wait(
             except Exception:  # noqa: BLE001 — la mémoire ne doit jamais faire échouer un envoi
                 log.exception("Mémorisation des réponses impossible")
         if outcome == "submitted":
-            page.wait_for_timeout(2500)  # laisse la page de confirmation s'afficher
+            step("Attente de la page de confirmation du site")
+            report.confirmed = wait_confirmation(page, already_there)
             shot = screenshot_dir / f"submitted_{datetime.now():%Y%m%d_%H%M%S}.png"
             try:
                 page.screenshot(path=str(shot), full_page=True)
-                report.confirmed = bool(CONFIRM_RE.search(page.inner_text("body")))
             except Exception:  # page fermée par l'ATS après envoi
                 shot = None
         ctx.close()
     return outcome, report, shot
+
+
+def confirm_phrases(page) -> set[str]:
+    """Phrases de confirmation présentes dans la page, hors bandeau JobHunter (« Merci de joindre ton CV »
+    dans le formulaire lui-même ne doit pas passer pour un accusé de réception)."""
+    text = page.evaluate("() => { const b = document.getElementById('__jobhunter_banner');"
+                         " return document.body.innerText.replace(b ? b.innerText : '', ''); }")
+    return {m.group(0).lower() for m in CONFIRM_RE.finditer(text or "")}
+
+
+def wait_confirmation(page, before: frozenset = frozenset(), timeout_ms: int = 20000,
+                      step_ms: int = 1000) -> Optional[bool]:
+    """Après le clic sur « Envoyer » : attend la page « Merci, candidature reçue » (l'envoi d'un ATS comme Ashby
+    prend plusieurs secondes, bouton qui tourne). Seules comptent les phrases absentes du formulaire (`before`).
+    True : confirmée ; False : rien vu dans le délai ; None : page fermée (on ne sait pas)."""
+    waited = 0
+    while True:
+        try:
+            if confirm_phrases(page) - before:
+                return True
+            if waited >= timeout_ms:
+                return False
+            page.wait_for_timeout(step_ms)
+        except Exception as e:  # noqa: BLE001 — onglet fermé ou page partie ailleurs
+            log.info("Page de confirmation illisible : %s", e)
+            return None
+        waited += step_ms
+
+
+def submitted_log(confirmed: Optional[bool]) -> str:
+    """Ligne affichée sur la fiche sous « Candidature envoyée »."""
+    if confirmed:
+        return "Envoyée par toi depuis le formulaire pré-rempli : page de confirmation du site vue."
+    return ("Tu as cliqué « Envoyer » dans le formulaire pré-rempli, mais le site n'a pas affiché de page de "
+            "confirmation (envoi lent ou refusé par sa protection anti-robot). Vérifie l'email d'accusé de réception ; "
+            "sans email, postule sur le site toi-même.")
 
 
 def _auto_decision(page, btn, report: FillReport, check_consents: bool, adapter: Optional[GenericAdapter] = None,
@@ -572,8 +640,10 @@ def run_for_offer(offer_id: int, mode: str = "dashboard", headless: bool = False
         lang, spontaneous = app.langue, (app.letter_json or {}).get("kind") == "spontane"
         ps = (app.letter_json or {}).get("ps") or ""
 
+    from app.profile import current_employer
+
     ident = prof.identite
-    current = next((e.entreprise for e in prof.experiences if not e.fin), "")
+    current = current_employer(prof)
     data = ApplicantData(
         first_name=ident.prenom, last_name=ident.nom, email=ident.email, phone=ident.telephone,
         city=ident.ville, linkedin=ident.linkedin, portfolio=ident.portfolio, current_company=current,
@@ -623,10 +693,15 @@ def run_for_offer(offer_id: int, mode: str = "dashboard", headless: bool = False
     with session_scope() as db:
         offer = db.get(Offer, offer_id)
         if outcome == "submitted":
-            offer.application.applied_at = datetime.now(timezone.utc)
-            offer.application.submission_screenshot = shot.relative_to(s.data_dir).as_posix() if shot else None
+            a = offer.application
+            a.applied_at = datetime.now(timezone.utc)
+            a.submission_screenshot = shot.relative_to(s.data_dir).as_posix() if shot else None
+            # remplace l'ancien « Non envoyée : CAPTCHA… », qui restait affiché sous « Candidature envoyée »
+            a.send_log = submitted_log(report.confirmed)
+            a.fill_report = report.as_dict()
             offer.set_status(OfferStatus.APPLIED, "envoyée après validation humaine")
-            notify(f"✅ Candidature envoyée : {title} — {company}\n{offer_link(offer_id)}")
+            doubt = "" if report.confirmed else f"\n⚠️ {a.send_log}"
+            notify(f"✅ Candidature envoyée : {title} — {company}{doubt}\n{offer_link(offer_id)}")
         else:
             offer.application.filled_at = None
             print(f"Rien n'a été envoyé ({outcome}). L'offre reste APPROVED.")

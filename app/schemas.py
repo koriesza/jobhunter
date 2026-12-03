@@ -269,6 +269,15 @@ class CVExperience(Strict):
     contexte: Optional[str] = Field(
         default=None, max_length=400,
         description="CV en anglais seulement : traduction fidèle du contexte de l'expérience (null sinon)")
+    poste: Optional[str] = Field(
+        default=None, max_length=120,
+        description="CV en anglais seulement : traduction fidèle et usuelle de l'intitulé du poste (null sinon)")
+
+
+class CVFormation(Strict):
+    formation_id: str
+    diplome: str = Field(min_length=2, max_length=160,
+                         description="traduction anglaise fidèle de l'intitulé du diplôme (nom d'école exclu)")
 
 
 class TailoredCV(Strict):
@@ -277,6 +286,8 @@ class TailoredCV(Strict):
     experiences: list[CVExperience] = Field(min_length=1, description="ordre = ordre d'affichage")
     competences_mises_en_avant: list[str] = Field(min_length=4, max_length=14)
     mots_cles_injectes: list[str] = Field(default_factory=list, description="mots-clés ATS effectivement placés")
+    formations: list[CVFormation] = Field(
+        default_factory=list, description="CV en anglais seulement : intitulés des diplômes traduits ([] sinon)")
 
 
 class CoverLetter(Strict):

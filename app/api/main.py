@@ -85,6 +85,48 @@ def send_stalled(a) -> bool:
 templates.env.globals["send_stalled"] = send_stalled
 
 
+# ───────────────────────── Agent 4 lancé depuis la fiche (au lieu de agent4_offres_approuvees.bat) ─────────────────────────
+
+_FILL_PROCS: dict = {}     # offre -> processus Agent 4 en cours (Chromium visible, attend ton clic « Envoyer »)
+
+
+def filling(offer_id: int) -> bool:
+    """Un Chromium de remplissage est ouvert pour cette offre (lancé depuis la fiche)."""
+    p = _FILL_PROCS.get(offer_id)
+    return p is not None and p.poll() is None
+
+
+def filling_other(offer_id: int) -> bool:
+    """Un remplissage est déjà ouvert pour une AUTRE offre : le profil Chromium ne s'ouvre qu'une fois à la fois."""
+    return any(filling(o) for o in list(_FILL_PROCS) if o != offer_id)
+
+
+def launch_fill(offer_id: int) -> bool:
+    """Lance l'Agent 4 pour UNE offre, comme le .bat mais sans console : Chromium s'ouvre, remplit le formulaire
+    et attend que tu cliques « Envoyer » (ou « Confirmer l'envoi » sur la fiche). False s'il tourne déjà."""
+    import os
+    import subprocess
+    import sys
+    if filling(offer_id) or filling_other(offer_id):
+        return False
+    exe = Path(sys.executable)
+    if exe.name.lower() == "pythonw.exe" and exe.with_name("python.exe").exists():
+        exe = exe.with_name("python.exe")          # pythonw n'a pas de sortie : le journal resterait vide
+    root = Path(__file__).resolve().parents[2]
+    journal = open(get_settings().data_dir / "agent4.log", "ab")    # noqa: SIM115 (gardé ouvert par le processus)
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    _FILL_PROCS[offer_id] = subprocess.Popen(
+        [str(exe), "-m", "app.agents.executor", "--offer-id", str(offer_id)], cwd=str(root), env=env,
+        stdout=journal, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    journal.close()                                 # le processus a sa propre copie
+    return True
+
+
+templates.env.globals["filling"] = filling
+templates.env.globals["filling_other"] = filling_other
+
+
 def _is_partial(description: Optional[str]) -> bool:
     from app.agents.dedup import is_partial
     return is_partial(description)
@@ -507,7 +549,9 @@ def offer_file(offer_id: int, kind: str, inline: bool = False, s: Session = Depe
     path = (get_settings().data_dir / rel).resolve()
     if get_settings().data_dir.resolve() not in path.parents or not path.exists():
         raise HTTPException(404)
-    return FileResponse(path, filename=path.name, content_disposition_type="inline" if inline else "attachment")
+    # no-cache : un CV régénéré garde le même nom de fichier ; sans ça la fenêtre réaffiche l'ancienne copie
+    return FileResponse(path, filename=path.name, content_disposition_type="inline" if inline else "attachment",
+                        headers={"Cache-Control": "no-cache"})
 
 
 # ───────────────────────── Actions (human-in-the-loop) ─────────────────────────
@@ -530,6 +574,8 @@ def approuver(s: Session, o: Offer, message: str = "") -> None:
     o.application.send_log = None
     o.set_status(OfferStatus.APPROVED, "validé dans le dashboard")
     s.commit()                                   # le worker doit voir l'offre approuvée
+    from app import envoi
+    envoi.debut(offer_id, "Envoi demandé, démarrage…")
     try:
         from app.worker.tasks import send_approved
         send_approved.delay(offer_id)            # envoi immédiat en arrière-plan
@@ -597,11 +643,45 @@ def send_now(offer_id: int, s: Session = Depends(db)):
     o.application.approved_at = datetime.now(timezone.utc)
     o.application.send_log = None
     s.commit()
+    from app import envoi
+    envoi.debut(offer_id, "Envoi demandé, démarrage…")
     try:
         from app.worker.tasks import send_approved
         send_approved.delay(offer_id)
     except Exception:  # noqa: BLE001
         log.exception("Impossible de lancer l'envoi de l'offre %s", offer_id)
+    return _back(offer_id)
+
+
+@app.get("/offers/{offer_id}/envoi")
+def envoi_progress(offer_id: int, s: Session = Depends(db)):
+    """Avancement de l'envoi, lu toutes les 2 s par la fiche (« Envoi en cours… » qui bouge tout seul).
+    `fini` vient de la base (statut ou compte rendu d'envoi), les étapes de la mémoire du programme."""
+    from app import envoi
+    o = _get(s, offer_id)
+    a = o.application
+    fini = o.status != OfferStatus.APPROVED or bool(a and a.send_log)
+    e = envoi.etat(offer_id) or {}
+    return {
+        "fini": fini, "statut": o.status.value, "envoyee": o.status == OfferStatus.APPLIED,
+        "compte_rendu": (a.send_log if a else None) or "",
+        "etapes": e.get("etapes") or [], "en_cours": bool(e.get("en_cours")), "secondes": e.get("secondes"),
+        "bloque": bool(a) and not fini and not e.get("en_cours") and send_stalled(a),
+        "titre": f"{o.title} — {o.company}",
+    }
+
+
+@app.post("/offers/{offer_id}/fill")
+def fill_form(offer_id: int, s: Session = Depends(db)):
+    """Bouton « Remplir le formulaire » : envoi automatique impossible (CAPTCHA, champ inconnu…), l'Agent 4
+    pré-remplit le formulaire dans un Chromium visible et c'est toi qui cliques « Envoyer »."""
+    o = _get(s, offer_id)
+    if o.status != OfferStatus.APPROVED or not o.application:
+        return _back(offer_id)
+    try:
+        launch_fill(offer_id)
+    except Exception:  # noqa: BLE001
+        log.exception("Impossible de lancer le remplissage de l'offre %s", offer_id)
     return _back(offer_id)
 
 

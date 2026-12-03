@@ -1,6 +1,8 @@
 """Chargement du profil maître + version condensée envoyée aux LLM."""
 from __future__ import annotations
 
+import re
+
 from app.config import get_settings, load_profil_raw
 from app.schemas import MasterProfile
 
@@ -33,6 +35,18 @@ def _clear() -> None:
 
 
 get_profile.cache_clear = _clear  # type: ignore[attr-defined]
+
+
+PERSONAL_RE = re.compile(r"projets? perso|personal projects?|side projects?|auto-?entrepreneur perso", re.I)
+
+
+def current_employer(p: MasterProfile) -> str:
+    """« Entreprise actuelle ou dernière entreprise » d'un formulaire : l'expérience en cours, sinon la plus
+    récente, sans les projets personnels (« Projets personnels » n'est pas une entreprise)."""
+    pros = [e for e in p.experiences if e.entreprise and not PERSONAL_RE.search(e.entreprise)]
+    if not pros:
+        return ""
+    return max(pros, key=lambda e: (e.fin is None, e.fin or "", e.debut or "")).entreprise
 
 
 def profile_for_prompt(p: MasterProfile) -> str:

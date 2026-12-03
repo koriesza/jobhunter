@@ -1166,3 +1166,15 @@ html[data-theme=verre] :is(input[type=text], input[type=url], input[type=search]
   html[data-theme=verre] { --c-surface: rgb(255 255 255 / 0.92); --c-sunken: rgb(241 244 247 / 0.95); }
   html[data-theme=verre] :is(.topbar, .panel, .table-wrap, .pipeline, details.fold, .pop, .callout, .drawer, .theme-choice) { backdrop-filter: none; -webkit-backdrop-filter: none; }
 }
+
+/* Fiche de l'offre : étapes de l'envoi en direct */
+.envoi-duree { font-weight: 400; font-variant-numeric: tabular-nums; opacity: 0.75; }
+.envoi-etapes { list-style: none; padding: 0; margin-block: var(--s-2) 0; display: grid; gap: var(--s-1); font-size: var(--fs-13); }
+.envoi-etapes li { display: flex; align-items: center; gap: var(--s-2); }
+.envoi-etapes li::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--ic); }
+.envoi-etapes li.is-done { opacity: 0.7; }
+.envoi-etapes li.is-done::before { width: 10px; height: 6px; border-radius: 0; background: none; border: solid var(--ic); border-width: 0 0 2px 2px; rotate: -45deg; translate: 0 -2px; }
+.envoi-etapes li.is-now { font-weight: 600; }
+.envoi-etapes li.is-now::before { background: none; border: 2px solid var(--ic); border-inline-end-color: transparent; animation: envoi-tourne 0.9s linear infinite; }
+@keyframes envoi-tourne { to { rotate: 360deg; } }
+@media (prefers-reduced-motion: reduce) { .envoi-etapes li.is-now::before { animation: none; border-inline-end-color: var(--ic); } }

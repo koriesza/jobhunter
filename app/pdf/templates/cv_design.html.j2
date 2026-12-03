@@ -58,9 +58,9 @@
     <h2>{{ L.skills }}</h2>
     <div>{% for s in cv.competences_mises_en_avant %}<span class="skill">{{ s }}</span>{% endfor %}</div>
 
-    {% if p.formations %}
+    {% if formations %}
     <h2>{{ L.education }}</h2>
-    {% for f in p.formations %}<p><strong>{{ f.diplome }}</strong><br><span class="muted">{{ f.etablissement }} · {{ f.annee }}</span></p>{% endfor %}
+    {% for f in formations %}<p><strong>{{ f.diplome }}</strong><br><span class="muted">{{ f.etablissement }} · {{ f.annee }}</span></p>{% endfor %}
     {% endif %}
 
     {% if p.langues or p.certifications or permis %}
@@ -87,7 +87,7 @@
     {% for item in experiences %}
     <section class="exp">
       <div class="exp-head">
-        <span class="exp-title">{{ item.exp.poste }}</span>
+        <span class="exp-title">{{ item.poste }}</span>
         <span class="exp-dates">{{ item.exp.debut | mois(lang) }} – {{ item.exp.fin | mois(lang) }}</span>
       </div>
       <div class="exp-company">{{ item.exp.entreprise }}{% if item.exp.lieu %}<span class="muted"> · {{ item.exp.lieu }}</span>{% endif %}</div>

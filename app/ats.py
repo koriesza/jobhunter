@@ -216,7 +216,9 @@ class ATSReport:
         return asdict(self)
 
 
-def parse_check(text: str, profile: MasterProfile, cv_experience_ids: list[str]) -> list[str]:
+def parse_check(text: str, profile: MasterProfile, cv_experience_ids: list[str],
+                titles: Optional[dict[str, str]] = None) -> list[str]:
+    """`titles` : intitulé de poste réellement affiché par expérience (traduit dans un CV en anglais)."""
     issues = []
     n = _norm(text)
     if len(text.strip()) < 400:
@@ -236,8 +238,9 @@ def parse_check(text: str, profile: MasterProfile, cv_experience_ids: list[str])
             issues.append(f"Rubrique standard absente : {key}")
     for exp_id in cv_experience_ids:
         e = profile.experience(exp_id)
-        if e and (_norm(e.entreprise) not in n or _norm(e.poste)[:25] not in n):
-            issues.append(f"Poste ou entreprise mal lu : {e.poste} — {e.entreprise}")
+        poste = (titles or {}).get(exp_id) or (e.poste if e else "")
+        if e and (_norm(e.entreprise) not in n or _norm(poste)[:25] not in n):
+            issues.append(f"Poste ou entreprise mal lu : {poste} — {e.entreprise}")
     if len(MONTH_OR_YEAR.findall(text)) < len(cv_experience_ids):
         issues.append("Dates d'expérience insuffisamment lisibles")
     return issues
@@ -259,10 +262,11 @@ def keyword_report(text: str, ats_keywords: list[dict]) -> tuple[int, int, list[
     return cov, raw, found, miss_p, miss_u
 
 
-def check(pdf_path: Path, profile: MasterProfile, cv_experience_ids: list[str], ats_keywords: list[dict]) -> ATSReport:
+def check(pdf_path: Path, profile: MasterProfile, cv_experience_ids: list[str], ats_keywords: list[dict],
+          titles: Optional[dict[str, str]] = None) -> ATSReport:
     text = extract_pdf_text(pdf_path)
     rep = ATSReport(text_chars=len(text))
-    rep.parse_issues = parse_check(text, profile, cv_experience_ids)
+    rep.parse_issues = parse_check(text, profile, cv_experience_ids, titles)
     rep.keyword_coverage, rep.raw_coverage, rep.found, rep.missing_proven, rep.missing_unproven = \
         keyword_report(text, ats_keywords)
     rep.score = max(0, rep.keyword_coverage - 15 * len(rep.parse_issues))

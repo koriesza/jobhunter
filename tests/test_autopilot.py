@@ -136,14 +136,17 @@ def _form_offer(html: str) -> int:
 
 
 def test_formulaire_incomplet_bloque(notes):
-    oid = _form_offer(DEMO.read_text(encoding="utf-8"))         # liste déroulante obligatoire : pas devinée
+    # liste déroulante obligatoire que rien ne permet de deviner (« comment avez-vous connu l'offre », elle,
+    # est désormais toujours remplie : voir test_agent4_erreurs.py)
+    html = DEMO.read_text(encoding="utf-8").replace("Comment avez-vous connu cette offre ?", "Quelle équipe vous intéresse ?")
+    oid = _form_offer(html)
     s = SessionLocal()
     o = s.get(Offer, oid)
     assert autopilot.maybe_auto_approve(s, o, CFG, MARDI_10H) == "formulaire"
     out = autopilot.send_one(s, o, CFG, notes.append)
     s.commit()
     assert out == "blocked" and o.status == OfferStatus.APPROVED and o.application.auto_send_at is None
-    assert "Comment avez-vous connu" in o.application.send_log
+    assert "Quelle équipe vous intéresse" in o.application.send_log
     assert o.application.fill_report["consents_checked"]          # la case RGPD, elle, a été cochée
     assert any("Pas envoyée automatiquement" in n for n in notes)
     s.close()

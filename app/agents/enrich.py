@@ -74,22 +74,45 @@ def enrich_offer(db: Session, offer: Offer, cache: Optional[ats_boards.Cache] = 
     return res
 
 
-def _from_employer(db: Session, offer: Offer, cache: Optional[ats_boards.Cache] = None) -> str:
-    offer.enrich_tried_at = utcnow()
+def _employer_job(offer: Offer, cache: Optional[ats_boards.Cache] = None) -> Optional[tuple[ats_boards.Board, dict]]:
+    """La même offre sur la page carrières de l'employeur : (page, offre) ou None."""
     if is_unknown_company(offer.company):
-        return "introuvable"
+        return None
     found = ats_boards.detect(offer.company, cache)
     if not found:
-        return "introuvable"
+        return None
     title = offer.title
     try:
         board = ats_boards.fetch_board(found["ats"], found["slug"],
                                        want=lambda t: title_similarity(title, t) >= MIN_SIMILARITY - 0.25)
     except (ats_boards.BoardNotFound, httpx.HTTPError, ValueError) as e:
         log.info("Page carrières %s:%s illisible : %s", found["ats"], found["slug"], e)
-        return "introuvable"
+        return None
     job = best_match(offer, board)
-    if not job or not job.get("description"):
+    return (board, job) if job else None
+
+
+def direct_apply(offer: Offer, cache: Optional[ats_boards.Cache] = None) -> Optional[dict]:
+    """Lien de candidature directe chez l'employeur : {'apply_url', 'ats_type'} ou None.
+
+    Pour une offre venue d'un agrégateur (Jooble, Himalayas, LinkedIn…) dont l'annonce est déjà complète
+    (donc jamais passée par le complément ci-dessus) : seul le lien de candidature change, pour que le
+    pilote automatique puisse remplir le formulaire de l'employeur au lieu de te renvoyer vers l'agrégateur."""
+    hit = _employer_job(offer, cache)
+    if not hit:
+        return None
+    board, job = hit
+    url = job.get("apply_url") or job.get("url")
+    return {"apply_url": url, "ats_type": board.ats} if url else None
+
+
+def _from_employer(db: Session, offer: Offer, cache: Optional[ats_boards.Cache] = None) -> str:
+    offer.enrich_tried_at = utcnow()
+    hit = _employer_job(offer, cache)
+    if not hit:
+        return "introuvable"
+    board, job = hit
+    if not job.get("description"):
         return "introuvable"
     fields = ats_boards.to_offer_fields(board, job, company=offer.company)
     # L'offre de l'ATS existe déjà en base (page carrières suivie) : c'est un doublon, la fusion s'en charge
