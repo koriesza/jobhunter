@@ -83,6 +83,14 @@ class FakeLLM(LLMClient):
 
 
 @pytest.fixture(autouse=True)
+def _linkedin_hors_ligne(monkeypatch):
+    """Aucun test ne lit le vrai LinkedIn : adresse injoignable par défaut (les tests passent un faux client)."""
+    import app.agents.linkedin as _li
+    monkeypatch.setattr(_li, "PUBLIC_URL", "http://127.0.0.1:9/{0}")
+    monkeypatch.setattr(_li, "MIN_INTERVAL_S", 0.0)
+
+
+@pytest.fixture(autouse=True)
 def _geo_disponible():
     """Chaque test repart avec geo.api.gouv.fr « disponible » (le coupe-circuit d'un test ne fuit pas)."""
     _geo._PANNE.update(echecs=0, jusqua=0.0)

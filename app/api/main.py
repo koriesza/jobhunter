@@ -779,10 +779,21 @@ def import_offer(
     location: str = Form(""), description: str = Form(""), s: Session = Depends(db),
 ):
     """Import manuel : LinkedIn, WTTJ, Indeed… colle l'URL et le texte de l'annonce."""
+    from app.agents import linkedin
     from app.agents.sourcer import fetch_page_text, upsert_offer
 
+    if not description.strip() and linkedin.job_id(url):
+        # LinkedIn : page publique de l'offre (la page complète demande souvent une connexion)
+        info = linkedin.PublicReader().read(url) or {}
+        description = info.get("description") or ""
+        location = location or info.get("location") or ""
     if not description.strip():
-        description = fetch_page_text(url)
+        try:
+            description = fetch_page_text(url)
+        except Exception:  # noqa: BLE001  page illisible : l'offre est gardée, le complément réessaiera
+            description = ""
+        if linkedin.is_login_wall("", description):
+            description = ""          # page « S'inscrire sur LinkedIn » : ce n'est pas l'annonce
     offer = upsert_offer(
         s, source="manual", external_id=hashlib.sha1(url.encode()).hexdigest()[:16], url=url, apply_url=url,
         ats_type=None, title=title.strip(), company=company.strip(), location=location.strip() or None,

@@ -31,6 +31,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.agents.sourcer import html_to_text, upsert_offer
+from app.agents.linkedin import is_login_wall
 from app.suivi import parse_deadline
 from app import urls
 from app.config import get_settings, load_criteres
@@ -516,7 +517,9 @@ def run_alert_sourcing(db: Session, messages: Optional[Iterable[tuple[str, str, 
             if link.source not in NO_FETCH_SOURCES:
                 try:
                     html, text = (fetch or fetch_job_page)(link.url, page)
-                    if is_blocked_page(html, text):
+                    if is_blocked_page(html, text) or is_login_wall(html, text):
+                        # page anti-robot, ou « S'inscrire sur LinkedIn » : l'offre part de l'email, et le
+                        # complément relit sa page publique juste après (app/agents/linkedin.py)
                         rep.errors.append(f"{link.source}:{link.external_id} page anti-robot")
                         html = ""
                     else:

@@ -10,6 +10,8 @@ un extrait, et la candidature passerait par Indeed. Ici, pour chaque offre parti
      avec l'extrait est renotée.
   4. sinon, en option (Réglages → Sources), la page Indeed de l'offre est lue avec Firecrawl
      (app/agents/indeed.py).
+Une offre LinkedIn (alerte ou ajoutée à la main) est d'abord relue sur sa page publique (app/agents/linkedin.py) :
+Firecrawl refuse LinkedIn, et le navigateur reçoit parfois la page de connexion au lieu de l'annonce.
 """
 from __future__ import annotations
 
@@ -21,7 +23,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.agents import ats_boards, dedup, indeed
+from app.agents import ats_boards, dedup, indeed, linkedin
 from app.config import load_criteres
 from app.matching import (is_unknown_company, location_compatible, location_tokens, title_similarity,
                           user_place_tokens)
@@ -48,11 +50,24 @@ def best_match(offer: Offer, board: ats_boards.Board) -> Optional[dict]:
     return scored[0][1]
 
 
+CLOSED_NOTE = "offre plus en ligne (clôturée)"
+
+
 def enrich_offer(db: Session, offer: Offer, cache: Optional[ats_boards.Cache] = None,
-                 reader=None, employer: bool = True) -> str:
-    """'introuvable', 'alias', 'complete' ou 'renoter' (voir dedup.merge).
-    `reader` (indeed.FirecrawlReader) : lecture de la page Indeed si l'employeur ne publie pas l'annonce."""
-    res = _from_employer(db, offer, cache) if employer else "introuvable"
+                 reader=None, employer: bool = True, public=None) -> str:
+    """'introuvable', 'alias', 'complete', 'renoter' (voir dedup.merge) ou 'cloturee'.
+    `reader` (indeed.FirecrawlReader) : lecture de la page Indeed si l'employeur ne publie pas l'annonce.
+    `public` (linkedin.PublicReader) : page publique d'une offre LinkedIn, lue avant de chercher l'employeur."""
+    res = "introuvable"
+    if employer and public is not None and public.applies(offer):
+        offer.enrich_tried_at = utcnow()
+        res = public.complete(offer)
+        if res == "cloturee":
+            offer.score = None
+            offer.set_status(OfferStatus.REJECTED, CLOSED_NOTE, force=True)
+            return res
+    if res == "introuvable" and employer:
+        res = _from_employer(db, offer, cache)
     if res == "introuvable" and reader is not None and reader.applies(offer):
         offer.firecrawl_tried_at = utcnow()
         res = reader.complete(offer)
@@ -91,14 +106,17 @@ def enrich_partial_offers(db: Session, limit: int = 50) -> list[int]:
     if cfg is False:
         return []
     now = utcnow()
-    candidates = db.scalars(select(Offer).where(
+    # Extrait d'alerte marqué, mais aussi texte vide ou trop court (offre ajoutée à la main dont la page n'a pas
+    # été lue, page de connexion LinkedIn enregistrée à la place de l'annonce)
+    candidates = [o for o in db.scalars(select(Offer).where(
         Offer.status.in_([OfferStatus.SCRAPED, OfferStatus.SCORED, OfferStatus.REJECTED]),
         Offer.scraped_at >= now - timedelta(days=MAX_AGE_DAYS),
-        Offer.description.like(f"{dedup.PARTIAL_MARK}%"),
-    ).order_by(Offer.id.desc())).all()
+        Offer.application == None,  # noqa: E711
+    ).order_by(Offer.id.desc())).all() if dedup.is_partial(o.description)]
     reader = None
     if indeed.enabled():
         reader = indeed.FirecrawlReader()
+    public = linkedin.PublicReader()
 
     def due(at) -> bool:
         return at is None or _aware(at) < now - timedelta(days=RETRY_DAYS)
@@ -110,7 +128,7 @@ def enrich_partial_offers(db: Session, limit: int = 50) -> list[int]:
             if (due(o.enrich_tried_at) or firecrawl_due(o))
             and (o.status != OfferStatus.REJECTED or dedup.auto_rejected(o))][:limit]
     cache = ats_boards.Cache()
-    out, stats = [], {"complete": 0, "renoter": 0, "introuvable": 0, "alias": 0}
+    out, stats = [], {"complete": 0, "renoter": 0, "introuvable": 0, "alias": 0, "cloturee": 0}
     for o in todo:
         # La liste date du début du passage (plusieurs minutes) : entre-temps, un autre thread a pu noter ou
         # rejeter l'offre. Sans relecture, la fusion travaille sur un statut périmé : annonce complétée mais
@@ -121,7 +139,7 @@ def enrich_partial_offers(db: Session, limit: int = 50) -> list[int]:
             continue
         try:
             res = enrich_offer(db, o, cache, reader=reader if firecrawl_due(o) else None,
-                               employer=due(o.enrich_tried_at))
+                               employer=due(o.enrich_tried_at), public=public)
         except Exception as e:  # noqa: BLE001  une entreprise en panne ne bloque pas les autres
             log.warning("Complément de l'offre %s impossible : %s", o.id, e)
             res = None
@@ -135,9 +153,9 @@ def enrich_partial_offers(db: Session, limit: int = 50) -> list[int]:
             out.append(o.id)
     db.commit()
     if todo:
-        log.info("Offres partielles : %d examinées, %d complétées, %d renotées, %d sans annonce complète "
-                 "(Firecrawl : %d crédits)", len(todo), stats["complete"], stats["renoter"], stats["introuvable"],
-                 reader.used if reader else 0)
+        log.info("Offres partielles : %d examinées, %d complétées, %d renotées, %d clôturées, %d sans annonce "
+                 "complète (Firecrawl : %d crédits, LinkedIn : %d pages)", len(todo), stats["complete"],
+                 stats["renoter"], stats["cloturee"], stats["introuvable"], reader.used if reader else 0, public.used)
     return out
 
 
