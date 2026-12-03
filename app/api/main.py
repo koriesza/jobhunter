@@ -611,6 +611,21 @@ def supprimer(offer_id: int, s: Session = Depends(db)):
     return _back()
 
 
+@app.post("/offers/{offer_id}/origine")
+def trouver_origine(offer_id: int, s: Session = Depends(db)):
+    """Bouton manuel de la fiche : retrouve l'offre d'origine d'une offre d'agrégateur (Jooble…)."""
+    from app.agents import origine
+    o = _get(s, offer_id)
+    t = origine.trouver(o)
+    if t and not t["expiree"]:
+        origine.appliquer(o, t)
+        s.commit()
+        return RedirectResponse(f"/offers/{offer_id}?origine=trouvee", status_code=303)
+    if t:
+        return RedirectResponse(f"/offers/{offer_id}?origine=expiree", status_code=303)
+    return RedirectResponse(f"/offers/{offer_id}?origine=introuvable", status_code=303)
+
+
 @app.post("/offers/{offer_id}/regenerate")
 def regenerate(offer_id: int, s: Session = Depends(db)):
     o = _get(s, offer_id)
