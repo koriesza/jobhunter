@@ -31,9 +31,14 @@
         {% if o.contact_email %}<div><dt>Contact</dt><dd>{{ o.contact_email }}{% set ci = o.contact_info or {} %}{% if ci.email == o.contact_email and ci.nature in ('publiee', 'deduite') %}<br><span class="muted">{{ ci.nom }} ({{ ci.role }}) · {{ 'adresse publiée par la structure' if ci.nature == 'publiee' else 'adresse déduite (format ' ~ ci.format ~ ', prouvé par ' ~ ci.preuve_format ~ ')' }} · <a href="{{ ci.preuve_url }}" target="_blank" rel="noopener">nommé ici</a></span>{% endif %}</dd></div>{% endif %}
         {% if o.other_sources %}<div><dt>Aussi publiée sur</dt><dd>{% for x in o.other_sources %}<a href="{{ x.url }}" target="_blank" rel="noopener">{{ x.source | replace('alerte_', '') }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</dd></div>{% endif %}
       </dl>
+      {% set origine_qp = request.query_params.get('origine') %}
+      {% if origine_qp == 'trouvee' %}<p class="hint">Offre d'origine trouvée : « Page de candidature » mène maintenant au site d'origine.</p>{% endif %}
+      {% if origine_qp == 'expiree' %}<p class="hint">L'offre semble expirée sur son site d'origine. Si c'est le cas, clique « Plus disponible ».</p>{% endif %}
+      {% if origine_qp == 'introuvable' %}<p class="hint">Offre d'origine introuvable : postule depuis Jooble dans ton navigateur.</p>{% endif %}
       <p class="offer-links">
         <a class="btn btn-sm" href="{{ o.url }}" target="_blank" rel="noopener">{{ ui.icon('external') }}Voir l’annonce</a>
         {% if o.apply_url and o.apply_url != o.url %}<a class="btn btn-sm btn-quiet" href="{{ o.apply_url }}" target="_blank" rel="noopener">{{ ui.icon('external') }}Page de candidature</a>{% endif %}
+        {% if 'jooble.' in (o.url or '') and (not o.apply_url or 'jooble.' in o.apply_url) %}<form method="post" action="/offers/{{ o.id }}/origine" style="display:inline"><button class="btn btn-sm btn-quiet" onclick="this.disabled=true;this.textContent='Recherche…';this.form.submit()">{{ ui.icon('search') }}Trouver l'offre d'origine</button></form>{% endif %}
         {% if o.status.value not in ('APPLIED', 'INTERVIEW', 'EMPLOYER_REJECTED') and o.status.value != 'REJECTED' %}<form method="post" action="/offers/{{ o.id }}/plus-dispo" style="display:inline"><button class="btn btn-sm btn-quiet" title="Le site indique que l'offre n'est plus en ligne">{{ ui.icon('x') }}Plus disponible</button></form>{% endif %}
         <form method="post" action="/offers/{{ o.id }}/supprimer" style="display:inline" onsubmit="return confirm('Supprimer définitivement cette offre ?')"><button class="btn btn-sm btn-danger">Supprimer</button></form>
       </p>

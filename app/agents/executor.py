@@ -680,6 +680,8 @@ def make_answerer(offer, profile, mode: str):
 JOOBLE_MANUEL = ("À envoyer toi-même : Jooble bloque le remplissage automatique (vérification anti-robot). "
                  "Ouvre l'offre dans ton navigateur habituel, clique « Postuler » puis « Passer pour l'instant » si une fenêtre "
                  "d'abonnement s'affiche, et joins le CV et la lettre.")
+JOOBLE_EXPIREE = ("L'offre semble expirée sur son site d'origine : vérifie le lien avant d'envoyer. "
+                  "Si elle n'est plus en ligne, clique « Plus disponible ».")
 
 
 def run_for_offer(offer_id: int, mode: str = "dashboard", headless: bool = False) -> str:
@@ -724,7 +726,8 @@ def run_for_offer(offer_id: int, mode: str = "dashboard", headless: bool = False
 
     if "jooble." in (url or "").lower():
         # Offre sans lien employeur : la page Jooble bloque le navigateur automatisé (anti-robot).
-        # On cherche d'abord le formulaire publié sur la page carrières de l'employeur ; sinon, envoi manuel.
+        # On cherche d'abord le formulaire publié sur la page carrières de l'employeur, puis l'offre
+        # d'origine (lien « Postuler » suivi avec Firecrawl) ; sinon, envoi manuel.
         from app.agents import autopilot
         found = None
         try:
@@ -742,14 +745,40 @@ def run_for_offer(offer_id: int, mode: str = "dashboard", headless: bool = False
         if found and found.get("apply_url"):
             url, ats = found["apply_url"], found.get("ats_type")
         else:
-            with session_scope() as db:
-                offer = db.get(Offer, offer_id)
-                offer.application.send_log = JOOBLE_MANUEL
-                offer.application.filled_at = None
-            notify(f"🖐️ À envoyer toi-même : {title} — {company}\nJooble bloque le remplissage automatique : ouvre "
-                   f"l'offre dans ton navigateur.\nPostuler : {url}\nCV et lettre : {offer_link(offer_id)}")
-            print(f"À envoyer toi-même : {title} — {company} — Postuler : {url} — CV et lettre : {offer_link(offer_id)}")
-            return "jooble_manuel"
+            from app.agents import origine
+            t = None
+            try:
+                with session_scope() as db:
+                    offer = db.get(Offer, offer_id)
+                    t = origine.trouver(offer)
+                    if t and not t["expiree"]:
+                        origine.appliquer(offer, t)
+                        log.info("Offre %s : offre d'origine trouvée (%s, %s) au lieu de Jooble",
+                                 offer_id, t["url"], t["methode"])
+            except Exception as e:  # noqa: BLE001 — recherche en panne = rien trouvé
+                log.info("Offre %s : recherche de l'offre d'origine échouée : %s", offer_id, e)
+                t = None
+            if t and not t["expiree"]:
+                url, ats = t["url"], None
+            elif t and t["expiree"]:
+                with session_scope() as db:
+                    offer = db.get(Offer, offer_id)
+                    offer.application.send_log = JOOBLE_EXPIREE
+                    offer.application.filled_at = None
+                notify(f"🖐️ À envoyer toi-même : {title} — {company}\nOffre d'origine (peut-être expirée) : "
+                       f"{t['url']}\nCV et lettre : {offer_link(offer_id)}")
+                print(f"À envoyer toi-même : {title} — {company} — Offre d'origine : {t['url']} — "
+                      f"CV et lettre : {offer_link(offer_id)}")
+                return "origine_expiree"
+            else:
+                with session_scope() as db:
+                    offer = db.get(Offer, offer_id)
+                    offer.application.send_log = JOOBLE_MANUEL
+                    offer.application.filled_at = None
+                notify(f"🖐️ À envoyer toi-même : {title} — {company}\nJooble bloque le remplissage automatique : ouvre "
+                       f"l'offre dans ton navigateur.\nPostuler : {url}\nCV et lettre : {offer_link(offer_id)}")
+                print(f"À envoyer toi-même : {title} — {company} — Postuler : {url} — CV et lettre : {offer_link(offer_id)}")
+                return "jooble_manuel"
 
     def poll() -> Optional[str]:
         with session_scope() as db:
