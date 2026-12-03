@@ -260,7 +260,7 @@
 
       {% if o.status.value == 'APPROVED' %}
       <div class="actionbar">
-        {% set jooble_bloque = (a.send_log or '').startswith('À envoyer toi-même : Jooble') %}
+        {% set jooble_bloque = (a.send_log or '').startswith('À envoyer toi-même : Jooble') and 'jooble.' in (o.apply_url or o.url or '') %}
         {% if jooble_bloque %}
         <a class="btn btn-primary" href="{{ o.apply_url or o.url }}" target="_blank" rel="noopener">{{ ui.icon('external') }}Postuler sur le site</a>
         {% elif a.send_log %}

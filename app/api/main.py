@@ -620,6 +620,8 @@ def trouver_origine(offer_id: int, s: Session = Depends(db)):
     t = origine.trouver(o)
     if t and not t["expiree"]:
         origine.appliquer(o, t)
+        if o.application and (o.application.send_log or "").startswith("À envoyer toi-même : Jooble"):
+            o.application.send_log = None      # l'envoi automatique redevient possible sur le site d'origine
         s.commit()
         return RedirectResponse(f"/offers/{offer_id}?origine=trouvee", status_code=303)
     if t:
