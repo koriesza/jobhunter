@@ -591,6 +591,26 @@ def reject(offer_id: int, reason: str = Form("refus manuel"), s: Session = Depen
     return _back()
 
 
+@app.post("/offers/{offer_id}/plus-dispo")
+def plus_dispo(offer_id: int, s: Session = Depends(db)):
+    """Le site indique que l'offre n'est plus en ligne : elle sort de la liste mais reste en base
+    (pour ne pas être re-scrapée). Sans effet si la candidature est déjà partie."""
+    from app.agents.enrich import CLOSED_NOTE
+    o = _get(s, offer_id)
+    if o.status not in (OfferStatus.APPLIED, OfferStatus.INTERVIEW, OfferStatus.EMPLOYER_REJECTED):
+        if o.status != OfferStatus.REJECTED:      # double-clic : déjà signalée
+            o.set_status(OfferStatus.REJECTED, CLOSED_NOTE + " — signalée par toi", force=True)
+    return _back()
+
+
+@app.post("/offers/{offer_id}/supprimer")
+def supprimer(offer_id: int, s: Session = Depends(db)):
+    """Suppression définitive : les cascades du modèle suppriment score, candidature et historique."""
+    o = _get(s, offer_id)
+    s.delete(o)
+    return _back()
+
+
 @app.post("/offers/{offer_id}/regenerate")
 def regenerate(offer_id: int, s: Session = Depends(db)):
     o = _get(s, offer_id)

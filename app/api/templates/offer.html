@@ -34,6 +34,8 @@
       <p class="offer-links">
         <a class="btn btn-sm" href="{{ o.url }}" target="_blank" rel="noopener">{{ ui.icon('external') }}Voir l’annonce</a>
         {% if o.apply_url and o.apply_url != o.url %}<a class="btn btn-sm btn-quiet" href="{{ o.apply_url }}" target="_blank" rel="noopener">{{ ui.icon('external') }}Page de candidature</a>{% endif %}
+        {% if o.status.value not in ('APPLIED', 'INTERVIEW', 'EMPLOYER_REJECTED') and o.status.value != 'REJECTED' %}<form method="post" action="/offers/{{ o.id }}/plus-dispo" style="display:inline"><button class="btn btn-sm btn-quiet" title="Le site indique que l'offre n'est plus en ligne">{{ ui.icon('x') }}Plus disponible</button></form>{% endif %}
+        <form method="post" action="/offers/{{ o.id }}/supprimer" style="display:inline" onsubmit="return confirm('Supprimer définitivement cette offre ?')"><button class="btn btn-sm btn-danger">Supprimer</button></form>
       </p>
     </div>
     {% if o.score %}
