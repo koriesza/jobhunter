@@ -131,6 +131,7 @@ def jobs() -> list[Job]:
         Job("rattrapage des offres bloquées", T.process_pending, {15}),
         Job("alertes email", T.source_alerts, {5}, set(range(7, 22, 2))),
         Job("pilote automatique", T.autopilot_tick, every(10)),
+        Job("formulaires employeurs", T.employer_links_tick, {45}),
         Job("réponses des recruteurs", T.inbox_tick, {35}, set(range(7, 22, 2))),
         Job("relances", T.relances_tick, every(30), set(range(8, 20))),
         Job("suivi des VIE", T.vie_tick, {10}, {9}, catch_up=True),
