@@ -16,6 +16,7 @@ Firecrawl refuse LinkedIn, et le navigateur reçoit parfois la page de connexion
 from __future__ import annotations
 
 import logging
+import re
 from datetime import timedelta
 from typing import Optional
 
@@ -34,12 +35,37 @@ RETRY_DAYS = 3          # l'employeur publie parfois l'offre sur son site quelqu
 MAX_AGE_DAYS = 30
 MIN_SIMILARITY = 0.75
 
+_NUM = r"\d+(?:[\s\u00a0]\d{3})*(?:[.,]\d+)?"
+_UNIT = r"(?:k(?:\s*€|\b)|€)"
+_SALARY_RE = re.compile(rf"(?<!\w)(?:{_NUM}(?:\s*{_UNIT})?\s*(?:[-–—]|à)\s*)?{_NUM}\s*{_UNIT}", re.IGNORECASE)
+
+
+def title_variants(title: Optional[str]) -> list[str]:
+    if not title:
+        return []
+    cleaned = re.sub(r"\s+", " ", _SALARY_RE.sub(" ", title)).strip(" \t\r\n|")
+    if not cleaned:
+        return []
+    variants = [cleaned]
+    if "|" in cleaned:
+        first = cleaned.split("|", 1)[0].strip()
+        if first and first not in variants:
+            variants.append(first)
+    return variants
+
+
+def _title_sim(offer_title, job_title, noise=frozenset()) -> float:
+    variants = title_variants(offer_title)
+    if not variants:
+        return 0.0
+    return max(title_similarity(v, job_title, noise) for v in variants)
+
 
 def best_match(offer: Offer, board: ats_boards.Board) -> Optional[dict]:
     noise = location_tokens(offer.location) | user_place_tokens()
     scored = []
     for job in board.jobs:
-        sim = title_similarity(offer.title, job.get("title"), noise | location_tokens(job.get("location")))
+        sim = _title_sim(offer.title, job.get("title"), noise | location_tokens(job.get("location")))
         if sim >= MIN_SIMILARITY and location_compatible(offer.location, job.get("location")):
             scored.append((sim, job))
     if not scored:
@@ -84,7 +110,7 @@ def _employer_job(offer: Offer, cache: Optional[ats_boards.Cache] = None) -> Opt
     title = offer.title
     try:
         board = ats_boards.fetch_board(found["ats"], found["slug"],
-                                       want=lambda t: title_similarity(title, t) >= MIN_SIMILARITY - 0.25)
+                                       want=lambda t: _title_sim(title, t) >= MIN_SIMILARITY - 0.25)
     except (ats_boards.BoardNotFound, httpx.HTTPError, ValueError) as e:
         log.info("Page carrières %s:%s illisible : %s", found["ats"], found["slug"], e)
         return None
@@ -104,6 +130,59 @@ def direct_apply(offer: Offer, cache: Optional[ats_boards.Cache] = None) -> Opti
     board, job = hit
     url = job.get("apply_url") or job.get("url")
     return {"apply_url": url, "ats_type": board.ats} if url else None
+
+
+AGGREGATOR_HOSTS = ("jooble.", "himalayas.app")
+EMPLOYER_FOUND_NOTE = "formulaire de l'employeur trouvé"
+
+
+def on_aggregator(offer: Offer) -> bool:
+    link = (offer.apply_url or offer.url or "").lower()
+    return any(h in link for h in AGGREGATOR_HOSTS)
+
+
+def link_employer_drafts(db: Session, limit: int = 20, now=None) -> dict:
+    """Cherche le formulaire direct de l'employeur pour les brouillons issus d'un agrégateur (Jooble…)."""
+    now = _aware(now) if now is not None else utcnow()
+    cutoff = now - timedelta(days=RETRY_DAYS)
+
+    def due(at) -> bool:
+        return at is None or _aware(at) < cutoff
+
+    rows = db.scalars(
+        select(Offer)
+        .join(Offer.application)
+        .where(Offer.status.in_([OfferStatus.DRAFT_READY, OfferStatus.APPROVED]))
+        .order_by(Offer.id.desc())
+    ).all()
+    todo = [
+        o for o in rows
+        if on_aggregator(o) and (o.company or "").strip() and due(o.enrich_tried_at)
+    ][:limit]
+
+    cache = ats_boards.Cache() if todo else None
+    trouvees = 0
+    for offer in todo:
+        offer.enrich_tried_at = now
+        try:
+            found = direct_apply(offer, cache)
+        except Exception as e:  # noqa: BLE001
+            log.info("Formulaire employeur introuvable pour l'offre %s (%s) : %s", offer.id, offer.company, e)
+            found = None
+        if isinstance(found, dict) and found.get("apply_url"):
+            offer.apply_url = found["apply_url"]
+            offer.ats_type = found["ats_type"]
+            offer.set_status(
+                offer.status,
+                f"{EMPLOYER_FOUND_NOTE} ({found['ats_type']}) : {found['apply_url']}",
+                force=True,
+            )
+            log.info("Offre %s (%s) : %s (%s) : %s",
+                     offer.id, offer.company, EMPLOYER_FOUND_NOTE, found["ats_type"], found["apply_url"])
+            trouvees += 1
+
+    db.flush()
+    return {"examinees": len(todo), "trouvees": trouvees}
 
 
 def _from_employer(db: Session, offer: Offer, cache: Optional[ats_boards.Cache] = None) -> str:
