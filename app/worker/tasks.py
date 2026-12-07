@@ -58,10 +58,16 @@ def source_all() -> int:
     de rapporter leurs offres, ni leur notation."""
     from app import progress
     from app.agents.alerts import run_alert_sourcing
+    from app.config import load_criteres, postes_cibles_non_choisis
     if not progress.start():
         log.info("Recherche déjà en cours : pas de seconde recherche en parallèle")
         return 0
     try:
+        if postes_cibles_non_choisis(load_criteres() or {}):
+            log.info("Collecte ignorée : postes_cibles encore ceux de l'exemple (rien de validé).")
+            progress.set_summary("Aucun poste choisi", "Valide tes postes dans l'assistant de démarrage pour lancer la recherche.")
+            progress.finish()
+            return 0
         ids: list[int] = []
         if features.enabled("pages_carrieres"):
             try:
@@ -156,6 +162,10 @@ def _write_draft(offer_id: int, force: bool) -> Optional[int]:
 @task
 def source_alerts() -> int:
     from app.agents.alerts import run_alert_sourcing
+    from app.config import load_criteres, postes_cibles_non_choisis
+    if postes_cibles_non_choisis(load_criteres() or {}):
+        log.info("Alertes email ignorées : postes_cibles encore ceux de l'exemple (rien de validé).")
+        return 0
     with session_scope() as db:
         rep = run_alert_sourcing(db)
     ids = list(dict.fromkeys(rep.created + _complete_partial_offers()))

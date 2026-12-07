@@ -441,10 +441,18 @@ def dashboard(request: Request, status: Optional[str] = None, relance: bool = Fa
     relance_ids = set(s.scalars(select(Offer.id).join(Application).where(
         Offer.status == OfferStatus.APPLIED, Application.followup_at.is_(None),
         Application.applied_at < datetime.now(timezone.utc) - timedelta(days=rj))).all())
+    try:
+        from app.config import criteres_exemple, exemple_en_attente, load_criteres
+        c = load_criteres() or {}
+        en_attente = exemple_en_attente(c)
+        postes_ex = list(criteres_exemple().get("postes_cibles") or [])
+    except Exception:   # le bandeau ne doit jamais casser le dashboard
+        en_attente, postes_ex = False, []
     return templates.TemplateResponse(request, "dashboard.html", {
         "offers": offers, "counts": counts, "statuses": ORDER, "current": status,
         "relance": relance, "relance_ids": relance_ids, "kpi": _kpis(s),
         "a_completer_ids": {o.id for o in a_completer}, "a_completer_n": len(a_completer),
+        "exemple_en_attente": en_attente, "postes_exemple": postes_ex,
     })
 
 

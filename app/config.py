@@ -127,8 +127,61 @@ get_settings.cache_clear = _clear_settings  # type: ignore[attr-defined]  (compa
 
 def load_criteres() -> dict[str, Any]:
     path = get_settings().config_dir / "criteres.yaml"
+    if not path.exists():
+        from app import reglages
+        reglages.creer_criteres_propre()      # premier lancement : fichier propre, rien de pré-rempli
     with path.open(encoding="utf-8") as f:
         return yaml.safe_load(f)
+
+
+def criteres_exemple() -> dict[str, Any]:
+    """Le fichier d'exemple (config/criteres.example.yaml) : ses listes = pas encore choisies par l'utilisateur."""
+    path = get_settings().config_dir / "criteres.example.yaml"
+    try:
+        with path.open(encoding="utf-8") as f:
+            return yaml.safe_load(f) or {}
+    except (OSError, yaml.YAMLError):
+        return {}
+
+
+def _choix_exemple_path() -> Path:
+    return get_settings().data_dir / "choix_exemple.json"
+
+
+def choix_exemple() -> dict[str, str]:
+    """Choix déjà tranchés sur les valeurs du fichier d'exemple : {"postes_cibles": "garde"|"supprime", …}."""
+    try:
+        data = json.loads(_choix_exemple_path().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def enregistrer_choix_exemple(cle: str, valeur: str) -> None:
+    p = _choix_exemple_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    choix = choix_exemple()
+    choix[cle] = valeur
+    p.write_text(json.dumps(choix, ensure_ascii=False), encoding="utf-8")
+
+
+def postes_cibles_non_choisis(c: dict[str, Any]) -> bool:
+    """True tant que l'utilisateur n'a validé aucun poste : liste vide, ou encore identique à celle de
+    criteres.example.yaml sans choix explicite de la conserver. Aucune recherche ne part avec (sinon
+    les annonces de l'exemple — ex. marketing — apparaîtraient dès la création du compte)."""
+    vals = list(c.get("postes_cibles") or [])
+    if not vals:
+        return True
+    ex = list(criteres_exemple().get("postes_cibles") or [])
+    return vals == ex and choix_exemple().get("postes_cibles") != "garde"
+
+
+def exemple_en_attente(c: dict[str, Any]) -> bool:
+    """postes_cibles encore identique à l'exemple et jamais tranché : proposer à l'utilisateur de
+    garder ces valeurs ou de supprimer (repartir d'un fichier propre)."""
+    vals = list(c.get("postes_cibles") or [])
+    ex = list(criteres_exemple().get("postes_cibles") or [])
+    return bool(vals) and vals == ex and "postes_cibles" not in choix_exemple()
 
 
 def load_profil_raw() -> dict[str, Any]:

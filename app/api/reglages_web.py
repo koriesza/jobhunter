@@ -212,6 +212,30 @@ def _show(request: Request, ok: Optional[str], refiltrees: Optional[int], page: 
     return _page(request, flash=flash, active=section, page=page)
 
 
+@router.post("/reglages/exemple/garder")
+async def garder_exemple(request: Request):
+    """Choix « garder » : les valeurs du fichier d'exemple sont conservées telles quelles (elles vaudront
+    alors comme des postes choisis : la recherche peut repartir avec)."""
+    from app.config import enregistrer_choix_exemple
+    enregistrer_choix_exemple("postes_cibles", "garde")
+    enregistrer_choix_exemple("titres_proches", "garde")
+    return RedirectResponse("/reglages?ok=recherche#recherche", status_code=303)
+
+
+@router.post("/reglages/exemple/supprimer")
+async def supprimer_exemple(request: Request):
+    """Choix « supprimer » : postes_cibles et titres_proches vidés dans criteres.yaml (fichier propre) ;
+    aucune recherche ne part tant que de nouveaux postes ne sont pas enregistrés."""
+    from app.config import enregistrer_choix_exemple
+    try:
+        R.vider_valeurs_exemple()
+    except (R.ReglageError, OSError) as e:
+        return _error(request, "recherche", e)
+    enregistrer_choix_exemple("postes_cibles", "supprime")
+    enregistrer_choix_exemple("titres_proches", "supprime")
+    return RedirectResponse("/reglages?ok=recherche#recherche", status_code=303)
+
+
 @router.post("/reglages/criteres/{section}")
 async def save_criteres(request: Request, section: str):
     form = await request.form()

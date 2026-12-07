@@ -71,8 +71,10 @@ if (-not (Test-Path .env)) {
     [IO.File]::WriteAllText("$PSScriptRoot\.env", (Get-Content .env.example -Raw))   # UTF-8 sans BOM
     Write-Host ".env cree"
 } else { Write-Host ".env deja present, conserve" }
-if (-not (Test-Path config\criteres.yaml)) { Copy-Item config\criteres.example.yaml config\criteres.yaml; Write-Host "config\criteres.yaml cree" }
-if (-not (Test-Path config\profil_maitre.json)) { Copy-Item config\profil_maitre.example.json config\profil_maitre.json; Write-Host "config\profil_maitre.json cree" }
+# Pas de copie des exemples : au premier lancement, l'application cree elle-meme un config\criteres.yaml
+# propre (postes_cibles et titres_proches vides) et le profil d'exemple reste detecte comme tel.
+if (-not (Test-Path config\criteres.yaml)) { Write-Host "config\criteres.yaml sera cree propre au premier lancement" }
+if (-not (Test-Path config\profil_maitre.json)) { Write-Host "config\profil_maitre.json sera cree au premier lancement" }
 New-Item -ItemType Directory -Force -Path data\output | Out-Null
 
 # ---------------------------------------------------------------- 5. Ancienne version Docker

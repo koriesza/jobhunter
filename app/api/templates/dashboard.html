@@ -18,6 +18,17 @@
 {% endblock %}
 
 {% block content %}
+{% if exemple_en_attente %}
+<div class="callout" data-tone="gate">
+  {{ ui.icon('alert') }}
+  <p><b>Ces postes viennent encore du fichier d'exemple</b> ({{ postes_exemple | join(', ') }}) : rien n'a été validé, aucune recherche n'est partie avec.
+  Tu peux les garder tels quels, ou supprimer pour repartir d'un fichier propre.</p>
+  <p style="display:flex;gap:.5rem;flex-wrap:wrap">
+    <form method="post" action="/reglages/exemple/garder"><button class="btn" type="submit">{{ ui.icon('check') }}Garder ces valeurs</button></form>
+    <form method="post" action="/reglages/exemple/supprimer"><button class="btn btn-quiet" type="submit">{{ ui.icon('x') }}Supprimer (fichier propre)</button></form>
+  </p>
+</div>
+{% endif %}
 {# ── Résultats : ce que la recherche rapporte ── #}
 <section class="kpis" aria-label="Résultats">
   <a class="kpi" href="/?status=APPLIED" {% if kpi.response_rate is none %}data-zero{% endif %}>

@@ -342,7 +342,7 @@ def _safe_load(text: str) -> Any:
         raise ReglageError(f"YAML illisible : {e}") from None
 
 
-def validate_criteres(data: Any) -> None:
+def validate_criteres(data: Any, autoriser_postes_vides: bool = False) -> None:
     if not isinstance(data, dict):
         raise ReglageError("criteres.yaml doit contenir des rubriques (postes_cibles:, scoring:, …)")
     poids = ((data.get("scoring") or {}).get("poids")) or {}
@@ -354,7 +354,7 @@ def validate_criteres(data: Any) -> None:
         raise ReglageError("Les poids de notation doivent être des nombres entiers") from None
     if total != 100:
         raise ReglageError(f"Les poids de notation doivent totaliser 100 (actuel : {total})")
-    if not (data.get("postes_cibles") or []):
+    if not autoriser_postes_vides and not (data.get("postes_cibles") or []):
         raise ReglageError("Indique au moins un poste cible")
 
 
@@ -401,13 +401,61 @@ def update_criteres(changes: dict[tuple, Any]) -> None:
         for keys, value in changes.items():
             set_path(doc, keys, value)
         new = yaml.safe_dump(doc, allow_unicode=True, sort_keys=False)
-    validate_criteres(_safe_load(new))
+    # Un fichier propre a justement postes_cibles vide : la règle « au moins un poste » ne s'applique
+    # qu'à l'enregistrement de la rubrique Recherche (qui porte postes_cibles dans ses changements).
+    validate_criteres(_safe_load(new), autoriser_postes_vides=(("postes_cibles",) not in changes))
     _write(path, new)
 
 
 def save_criteres_raw(text: str) -> None:
-    validate_criteres(_safe_load(text))
+    validate_criteres(_safe_load(text), autoriser_postes_vides=True)
     _write(criteres_path(), text.replace("\r\n", "\n"))
+
+
+def creer_criteres_propre() -> bool:
+    """Premier lancement sans criteres.yaml (l'installation ne copie plus l'exemple) : crée un fichier
+    propre dérivé de l'exemple — commentaires conservés — mais avec postes_cibles et titres_proches
+    vides : rien n'est pré-rempli, aucune recherche ne part avec. False si le fichier existait déjà."""
+    path = criteres_path()
+    if path.exists():
+        return False
+    ex = path.parent / "criteres.example.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = ex.read_text(encoding="utf-8") if ex.exists() else ""
+    if YAML is not None and text:
+        y = _rt()
+        doc = y.load(text)
+        if isinstance(doc, dict):
+            doc["postes_cibles"] = _seq_like(doc.get("postes_cibles"), [])
+            doc["titres_proches"] = _seq_like(doc.get("titres_proches"), [])
+            buf = io.StringIO()
+            y.dump(doc, buf)
+            path.write_text(buf.getvalue(), encoding="utf-8")
+            return True
+    path.write_text("postes_cibles: []\ntitres_proches: []\n", encoding="utf-8")   # repli minimal
+    return True
+
+
+def vider_valeurs_exemple() -> None:
+    """Choix « supprimer » : postes_cibles et titres_proches remis à zéro dans criteres.yaml
+    (avec sauvegarde, comme tout enregistrement des réglages)."""
+    path = criteres_path()
+    text = path.read_text(encoding="utf-8")
+    if YAML is not None:
+        y = _rt()
+        doc = y.load(text)
+        set_path(doc, ("postes_cibles",), _seq_like(doc.get("postes_cibles"), []))
+        set_path(doc, ("titres_proches",), _seq_like(doc.get("titres_proches"), []))
+        buf = io.StringIO()
+        y.dump(doc, buf)
+        new = buf.getvalue()
+    else:  # pragma: no cover
+        doc = yaml.safe_load(text) or {}
+        doc["postes_cibles"] = []
+        doc["titres_proches"] = []
+        new = yaml.safe_dump(doc, allow_unicode=True, sort_keys=False)
+    validate_criteres(_safe_load(new), autoriser_postes_vides=True)
+    _write(path, new)
 
 
 CONTRATS = ["CDI", "CDD", "Freelance", "Intérim", "Stage", "Alternance"]
@@ -465,6 +513,8 @@ def criteres_changes(section: str, form) -> dict[tuple, Any]:
         return form_changes(f)
     if section == "recherche":
         from app.config import load_criteres
+        if not lines(form.get("postes_cibles")):
+            raise ReglageError("Indique au moins un poste cible")
         cur = (load_criteres().get("contrat") or {})
         def keep_order(state: str, before: list) -> list:      # ordre du fichier gardé, nouveaux à la fin
             chosen = [c for c in _contrats(form) if f.get(f"contrat_{c}") == state]
