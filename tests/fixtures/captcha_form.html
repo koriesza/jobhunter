@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Formulaire de candidature</title>
+</head>
+<body>
+<h1>Candidature</h1>
+<form id="candidature">
+  <p><label for="prenom">Prénom</label><br><input id="prenom" name="prenom" type="text" required></p>
+  <p><label for="nom">Nom</label><br><input id="nom" name="nom" type="text" required></p>
+  <p><label for="email">Email</label><br><input id="email" name="email" type="email" required></p>
+  <div class="g-recaptcha" data-sitekey="x">
+    <textarea name="g-recaptcha-response" required style="display:none"></textarea>
+  </div>
+  <button type="submit">Envoyer</button>
+</form>
+<script>
+document.getElementById('candidature').addEventListener('submit', function (e) {
+  e.preventDefault();
+  if (!this.checkValidity()) { return; }
+  var p = document.createElement('p');
+  p.textContent = 'Merci, candidature reçue';
+  document.body.appendChild(p);
+});
+</script>
+</body>
+</html>
