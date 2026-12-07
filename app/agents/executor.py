@@ -73,13 +73,14 @@ class FillReport:
     questions: list[dict] = field(default_factory=list)         # détail question par question
     remembered: int = 0                                         # réponses ajoutées à reponses_validees.json
     contrat_detecte: Optional[str] = None                       # ex. « Stage : durée du stage : 5 à 6 mois… »
+    captcha_only: bool = False                                  # tout est rempli, seul le CAPTCHA bloque : envoi auto dès qu'il est résolu
 
     def as_dict(self) -> dict:
         return {"filled": self.filled, "uploaded": self.uploaded, "left_for_you": self.left_for_you,
                 "submit_found": self.submit_found, "consents_checked": self.consents_checked,
                 "blocked": self.blocked, "confirmed": self.confirmed, "answered": self.answered,
                 "to_review": self.to_review, "questions": self.questions, "remembered": self.remembered,
-                "contrat_detecte": self.contrat_detecte}
+                "contrat_detecte": self.contrat_detecte, "captcha_only": self.captcha_only}
 
 
 # ───────────────────────── Reconnaissance des champs ─────────────────────────
@@ -487,6 +488,18 @@ CAPTCHA_JS = """() => !!document.querySelector(
   'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="turnstile"], iframe[src*="captcha"],'
   + ' .g-recaptcha, .h-captcha, .cf-turnstile, [data-sitekey]')"""
 
+# reCAPTCHA v2, hCaptcha et Turnstile écrivent leur jeton dans ces champs quand la case est validée
+CAPTCHA_SOLVED_JS = """() => {
+  const v = s => [...document.querySelectorAll(s)].some(el => (el.value || '').trim().length > 20);
+  return v('textarea[name="g-recaptcha-response"], textarea[name="h-captcha-response"],'
+         + ' input[name="cf-turnstile-response"], textarea[name="cf-turnstile-response"]');
+}"""
+
+
+def _hors_captcha(problems: list[str]) -> list[str]:
+    """Écarte les problèmes qui ne sont que le champ caché du CAPTCHA (textarea `required` du jeton)."""
+    return [p for p in problems if "captcha" not in p.lower()]
+
 # Cases de consentement RGPD / conditions : cochées seulement en mode auto ET si cocher_consentements = true
 CONSENTS_JS = """btn => {
   const scope = (btn && (btn.form || btn.closest('form'))) || document;
@@ -631,10 +644,19 @@ def fill_and_wait(
         if btn:
             btn.evaluate("el => { el.dataset.jobhunterSubmit = '1'; el.style.outline = '4px solid #b42318'; "
                          "el.style.outlineOffset = '3px'; el.scrollIntoView({block: 'center'}); }")
+        # Mode « captcha seulement » : tout est rempli, seul le CAPTCHA bloque -> envoi auto dès qu'il est résolu
+        captcha_only = (mode == "dashboard" and btn is not None and page.evaluate(CAPTCHA_JS)
+                        and not report.left_for_you and not report.to_review
+                        and not _hors_captcha(adapter.problems(page, btn)))
+        report.captcha_only = captcha_only
         todo = f" | À compléter : {', '.join(report.left_for_you[:4])}" if report.left_for_you else ""
         todo += f" | À relire : {', '.join(report.to_review[:3])}" if report.to_review else ""
         if mode != "auto":
-            page.evaluate(BANNER_JS, [f"JobHunter : relis tout. Rien n'est envoyé sans toi.{todo}"])
+            if captcha_only:
+                page.evaluate(BANNER_JS, ["JobHunter : tout est rempli. Résous juste le CAPTCHA, "
+                                          "l'envoi part tout seul dès qu'il est validé."])
+            else:
+                page.evaluate(BANNER_JS, [f"JobHunter : relis tout. Rien n'est envoyé sans toi.{todo}"])
         page.evaluate(WATCH_SUBMIT_JS)
         already_there = frozenset(confirm_phrases(page))   # « merci… » déjà écrit dans le formulaire : pas une confirmation
 
@@ -647,7 +669,8 @@ def fill_and_wait(
             step("Vérifications puis clic sur « Envoyer »")
             outcome = _auto_decision(page, btn, report, check_consents, adapter, submitted)
         else:
-            outcome = _wait_for_decision(page, btn, submitted, mode, poll_decision, timeout_s, on_blocked, adapter)
+            outcome = _wait_for_decision(page, btn, submitted, mode, poll_decision, timeout_s, on_blocked, adapter,
+                                         captcha_only=captcha_only)
         shot: Optional[Path] = None
         if outcome == "submitted" and answerer is not None:
             try:
@@ -731,7 +754,7 @@ def _read_values(page) -> dict:
 
 
 def _wait_for_decision(page, btn, submitted, mode, poll_decision, timeout_s, on_blocked=None,
-                       adapter: Optional[GenericAdapter] = None) -> str:
+                       adapter: Optional[GenericAdapter] = None, captcha_only: bool = False) -> str:
     adapter = adapter or GenericAdapter()
     if mode == "terminal":
         while True:
@@ -747,11 +770,24 @@ def _wait_for_decision(page, btn, submitted, mode, poll_decision, timeout_s, on_
 
     deadline = time.monotonic() + timeout_s
     print(">>> En attente : clique « Envoyer » dans la page, ou décide depuis le dashboard.")
+    blocked_notified = False
     while time.monotonic() < deadline:
         if page.is_closed():
             return "cancelled"
         if submitted:
             return "submitted"
+        if captcha_only and mode == "dashboard" and page.evaluate(CAPTCHA_SOLVED_JS):
+            problems = _hors_captcha(adapter.problems(page, btn))
+            if not problems:
+                page.evaluate(BANNER_JS, ["CAPTCHA validé : envoi en cours…"])
+                submitted.setdefault("values", _read_values(page))
+                btn.click()
+                return "submitted"
+            if not blocked_notified:   # on ne le signale qu'une fois, on continue d'attendre
+                blocked_notified = True
+                if on_blocked:
+                    on_blocked(problems)
+            page.evaluate(BANNER_JS, [f"CAPTCHA validé, mais complète d'abord : {', '.join(problems)}"])
         decision = poll_decision() if (poll_decision and mode == "dashboard") else None
         if decision == "confirm":
             problems = adapter.problems(page, btn)
@@ -911,6 +947,10 @@ def run_for_offer(offer_id: int, mode: str = "dashboard", headless: bool = False
             a = db.get(Application, app_id)
             a.filled_at = datetime.now(timezone.utc)
             a.fill_report = report.as_dict()
+        if report.captcha_only:
+            notify(f"🧩 CAPTCHA à résoudre : {title} — {company}\nTout est rempli : coche le CAPTCHA dans la fenêtre "
+                   f"Chromium, l'envoi part tout seul.\n{offer_link(offer_id)}")
+            return
         todo = f"\nÀ compléter toi-même : {', '.join(report.left_for_you)}" if report.left_for_you else ""
         if report.answered:
             todo += f"\nQuestions remplies pour toi : {len(report.answered)}"
