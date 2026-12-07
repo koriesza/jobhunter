@@ -57,6 +57,8 @@ def first_launch(monkeypatch, tmp_path):
     saved = {p: p.read_bytes() for p in (d / "criteres.yaml", d / "profil_maitre.json")}
     flag = get_settings().data_dir / "bienvenue.json"
     flag.unlink(missing_ok=True)
+    choix = get_settings().data_dir / "choix_exemple.json"     # valider « Ce que tu cherches » l'écrit
+    choix.unlink(missing_ok=True)
     env = tmp_path / ".env"
     env.write_text("LLM_PROVIDER=mistral\n", encoding="utf-8")
     monkeypatch.setattr(config, "ENV_PATH", env)
@@ -65,6 +67,7 @@ def first_launch(monkeypatch, tmp_path):
     for p, b in saved.items():
         p.write_bytes(b)
     flag.write_text("{}", encoding="utf-8")
+    choix.unlink(missing_ok=True)
     get_settings.cache_clear()
     get_profile.cache_clear()
 

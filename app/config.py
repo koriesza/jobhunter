@@ -176,6 +176,15 @@ def postes_cibles_non_choisis(c: dict[str, Any]) -> bool:
     return vals == ex and choix_exemple().get("postes_cibles") != "garde"
 
 
+def valeur_ou_exemple(valeurs: list, exemple: list, cle: str | None = None) -> tuple[list, list]:
+    """(à afficher, placeholder). Valeurs identiques à l'exemple (non vides) et pas gardées exprès
+    (choix_exemple()[cle] != "garde") -> ([], exemple). Sinon (valeurs, [])."""
+    vals, ex = list(valeurs or []), list(exemple or [])
+    if vals and ex and vals == ex and choix_exemple().get(cle) != "garde":
+        return [], ex
+    return vals, []
+
+
 def exemple_en_attente(c: dict[str, Any]) -> bool:
     """postes_cibles encore identique à l'exemple et jamais tranché : proposer à l'utilisateur de
     garder ces valeurs ou de supprimer (repartir d'un fichier propre)."""

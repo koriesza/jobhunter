@@ -608,8 +608,25 @@ document.addEventListener("submit", function (e) {
     });
     var mail = form.querySelector("input[name=mail_address]");
     if (mail) mail.placeholder = exemples[v] || "";
+
+    var lbl = form.querySelector("[data-mpwd-label]");
+    if (lbl) lbl.textContent = v === "gmail" ? "Mot de passe d’application" : "Mot de passe";
   }
   form.addEventListener("change", function (e) { if (e.target.name === "provider") maj(); });
+  maj();
+})();
+
+/* Assistant, étape « Tes sources d'offres » : les pays acceptés du VIE ne s'affichent que si l'interrupteur
+   est coché (sans JavaScript, le bloc reste visible) */
+(function () {
+  "use strict";
+  var bloc = document.querySelector("[data-vie-pays]");
+  if (!bloc) return;
+  var form = bloc.closest("form");
+  var caseVie = form && form.querySelector("input[name=vie_actif]");
+  if (!caseVie) return;
+  function maj() { bloc.hidden = !caseVie.checked; }
+  caseVie.addEventListener("change", maj);
   maj();
 })();
 

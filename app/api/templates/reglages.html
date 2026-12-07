@@ -9,10 +9,10 @@
 {% endblock %}
 
 {# ───── Petits composants de formulaire ───── #}
-{% macro list_field(name, label, items, hint='', rows=5) -%}
+{% macro list_field(name, label, items, hint='', rows=5, placeholder_items=None) -%}
 <div class="field">
   <label for="f-{{ name }}">{{ label }}</label>
-  <textarea id="f-{{ name }}" name="{{ name }}" rows="{{ [rows, [(items or []) | length + 1, 14] | min] | max }}" class="list-input" spellcheck="false">{{ (items or []) | join('\n') }}</textarea>
+  <textarea id="f-{{ name }}" name="{{ name }}" rows="{{ [rows, [(items or []) | length + 1, 14] | min] | max }}" class="list-input" spellcheck="false"{% if placeholder_items %} placeholder="{{ placeholder_items | join('\n') }}"{% endif %}>{{ (items or []) | join('\n') }}</textarea>
   <p class="hint">Un élément par ligne.{% if hint %} {{ hint }}{% endif %}</p>
 </div>
 {%- endmacro %}
@@ -123,8 +123,8 @@
       <div class="panel">
         <h2>Postes visés</h2>
         <div class="grid-2">
-          {{ list_field('postes_cibles', 'Postes cibles', c.get('postes_cibles'), 'Servent aux recherches et à la note « adéquation au poste ».', 6) }}
-          {{ list_field('titres_proches', 'Intitulés proches acceptés', c.get('titres_proches'), 'Variantes que tu acceptes aussi.', 6) }}
+          {{ list_field('postes_cibles', 'Postes cibles', postes_aff, 'Servent aux recherches et à la note « adéquation au poste ».', 6, postes_ph) }}
+          {{ list_field('titres_proches', 'Intitulés proches acceptés', titres_aff, 'Variantes que tu acceptes aussi.', 6, titres_ph) }}
         </div>
         <div class="grid-2">
           {{ list_field('exclusions_titre', 'Mots qui écartent une offre', c.get('exclusions_titre'), 'Cherchés dans le titre, sans IA (stage, alternance…).', 6) }}
@@ -136,7 +136,7 @@
         <h2>Lieu et télétravail</h2>
         <div class="grid-2">
           {% set rk = loc.get('rayons_km') or {} %}{% set vr = [] %}
-          {% for v in loc.get('villes') or [] %}{% set _ = vr.append((v, rk.get(v, loc.get('rayon_km', 40)))) %}{% endfor %}
+          {% for v in villes_aff or [] %}{% set _ = vr.append((v, rk.get(v, loc.get('rayon_km', 40)))) %}{% endfor %}
           {{ ui.villes_rayons(vr, loc.get('rayon_km', 40), 'Villes visées et rayon', 'N’importe où en France, chacune avec son rayon (ex. Rennes 40 km, Paris 10 km). Une offre plus loin, à vol d’oiseau, est écartée avant l’IA, sauf en télétravail complet.') }}
           {{ list_field('zones_acceptees', 'Lieux acceptés en plus', loc.get('zones_acceptees'), 'Facultatif : un département entier (« Morbihan », « 56 ») ou une commune précise, sans rayon. Le télétravail est déjà accepté.', 6) }}
         </div>
@@ -268,10 +268,10 @@
           {{ ui.switch('arbeitnow_etranger', 'Arbeitnow : garder le télétravail pour des entreprises à l’étranger', anw.get('teletravail_etranger', true)) }}
         </div>
         <div class="grid-3">
-          {{ list_field('jooble_mots', 'Mots-clés Jooble', joo.get('mots_cles'), 'ex. marketing digital, growth', 4) }}
-          {{ list_field('adzuna_mots', 'Mots-clés Adzuna', adz.get('mots_cles'), 'ex. marketing digital, growth', 4) }}
-          {{ list_field('himalayas_mots', 'Mots-clés Himalayas', him.get('mots_cles'), 'ex. growth marketing', 4) }}
-          {{ list_field('jobicy_mots', 'Mots-clés Jobicy', jcy.get('mots_cles'), 'ex. marketing automation', 4) }}
+          {{ list_field('jooble_mots', 'Mots-clés Jooble', mots_aff['jooble'], 'ex. marketing digital, growth', 4, mots_ph['jooble']) }}
+          {{ list_field('adzuna_mots', 'Mots-clés Adzuna', mots_aff['adzuna'], 'ex. marketing digital, growth', 4, mots_ph['adzuna']) }}
+          {{ list_field('himalayas_mots', 'Mots-clés Himalayas', mots_aff['himalayas'], 'ex. growth marketing', 4, mots_ph['himalayas']) }}
+          {{ list_field('jobicy_mots', 'Mots-clés Jobicy', mots_aff['jobicy'], 'ex. marketing automation', 4, mots_ph['jobicy']) }}
         </div>
       </div>
       <div class="panel" id="vie">
@@ -280,7 +280,7 @@
         <p class="muted">Offres du site officiel de Business France (Mon Volontariat International), lues chaque matin si la fonctionnalité est active (onglet <a href="{{ tab_href('fonctionnalites') }}">Fonctionnalités</a> : {{ 'active' if feature('vie', c) else 'coupée' }}). Elles portent l’étiquette VIE et ne passent pas par le filtre de zone : seulement par les pays acceptés ci-dessous. Le VIE est ouvert de 18 à 28 ans, aux ressortissants de l’Espace économique européen.</p>
         <div class="grid-2">
           {{ list_field('vie_pays', 'Pays acceptés', vie.get('pays'), 'En français ou en anglais (« Allemagne », « Canada »). Vide = tous les pays.', 5) }}
-          {{ list_field('vie_mots', 'Mots-clés de recherche', vie.get('mots_cles'), 'Vide = tes postes cibles. Les intitulés sont ensuite triés comme pour les autres sources.', 5) }}
+          {{ list_field('vie_mots', 'Mots-clés de recherche', mots_aff['vie'], 'Vide = tes postes cibles. Les intitulés sont ensuite triés comme pour les autres sources.', 5, mots_ph['vie']) }}
         </div>
       </div>
       <div class="panel">
@@ -308,7 +308,7 @@
         <p class="muted">Pour les structures qui n’ont rien publié. Deux conditions sans exception : une raison précise de leur écrire, prouvée par une phrase de leur site, et une adresse publiée sur leur site (recrutement@, contact@… ou celle du dirigeant si l’option ci-dessous est active). Jamais deux fois la même structure.</p>
         <div class="grid-2">
           {{ list_field('spont_entreprises', 'Structures à qui tu veux écrire', sp.get('entreprises'), 'Le nom ou l’adresse du site.', 6) }}
-          {{ list_field('spont_villes', 'Villes', sp.get('villes'), 'Vide = les villes de l’onglet Recherche.', 4) }}
+          {{ list_field('spont_villes', 'Villes', spont_villes_aff, 'Vide = les villes de l’onglet Recherche.', 4, spont_villes_ph) }}
           {{ list_field('spont_secteurs', 'Secteurs', sp.get('secteurs'), 'ex. automatisation IA, SaaS, e-commerce', 4) }}
           {{ list_field('spont_types', 'Types de structures', sp.get('types_structures', ['start-ups', 'PME tech', 'agences marketing et growth']), 'ex. start-ups, agences, PME', 4) }}
         </div>
@@ -419,7 +419,7 @@
     <h2 class="sr-only" id="h-profil">Profil</h2>
     {{ flash_for('profil') }}
     {% if profil_is_example %}
-    <div class="callout" data-tone="gate">{{ ui.icon('alert') }}<p>Tu vois le profil d’exemple. En enregistrant, il devient ton <code>profil_maitre.json</code>.</p></div>
+    <div class="callout" data-tone="gate">{{ ui.icon('alert') }}<p>Ton profil est encore vide : les textes grisés sont des exemples. Le plus simple est d’importer ton CV dans l’<a href="/bienvenue?etape=profil">assistant de démarrage</a>.</p></div>
     {% endif %}
     <div class="panel profil-photo">
       {% set m = moi() %}
@@ -451,15 +451,15 @@
         <h2>Identité</h2>
         <div class="field-row">
           {% for k, lib, typ in [('prenom','Prénom','text'),('nom','Nom','text'),('email','Email','email'),('telephone','Téléphone','tel'),('ville','Ville','text'),('linkedin','LinkedIn','url'),('portfolio','Site ou portfolio','url')] %}
-          <div class="field"><label for="id-{{ k }}">{{ lib }}</label><input type="{{ typ }}" id="id-{{ k }}" name="id_{{ k }}" value="{{ ident.get(k, '') }}" {% if k in ('prenom','nom','email') %}required{% endif %} autocomplete="off"></div>
+          <div class="field"><label for="id-{{ k }}">{{ lib }}</label><input type="{{ typ }}" id="id-{{ k }}" name="id_{{ k }}" value="{{ ident.get(k, '') }}" placeholder="{{ (p_ex.get('identite') or {}).get(k, '') }}" {% if k in ('prenom','nom','email') %}required{% endif %} autocomplete="off"></div>
           {% endfor %}
         </div>
         <div class="field-row">
           <div class="field"><label for="id-naiss">Date de naissance</label><input type="date" id="id-naiss" name="id_date_naissance" value="{{ ident.get('date_naissance', '') }}"></div>
         </div>
         <div class="switches">{{ ui.switch('id_afficher_age', 'Afficher mon âge sur le CV', ident.get('afficher_age', true), 'Facultatif en France. Calculé à partir de la date de naissance, toujours à jour.') }}</div>
-        <div class="field"><label for="f-titre">Titre du CV</label><input type="text" id="f-titre" name="titre" value="{{ p.get('titre', '') }}" required></div>
-        <div class="field"><label for="f-resume">Résumé</label><textarea id="f-resume" name="resume" rows="4">{{ p.get('resume', '') }}</textarea></div>
+        <div class="field"><label for="f-titre">Titre du CV</label><input type="text" id="f-titre" name="titre" value="{{ p.get('titre', '') }}" placeholder="{{ p_ex.get('titre', '') }}" required></div>
+        <div class="field"><label for="f-resume">Résumé</label><textarea id="f-resume" name="resume" rows="4" placeholder="{{ p_ex.get('resume', '') }}">{{ p.get('resume', '') }}</textarea></div>
       </div>
 
       <div class="panel">
@@ -503,12 +503,12 @@
       <div class="panel">
         <h2>Compétences</h2>
         <div class="grid-3">
-          {{ list_field('comp_hard', 'Compétences', comp.get('hard'), '', 10) }}
-          {{ list_field('comp_outils', 'Outils', comp.get('outils'), '', 10) }}
-          {{ list_field('comp_soft', 'Savoir-être', comp.get('soft'), '', 10) }}
+          {{ list_field('comp_hard', 'Compétences', comp.get('hard'), '', 10, (p_ex.get('competences') or {}).get('hard')) }}
+          {{ list_field('comp_outils', 'Outils', comp.get('outils'), '', 10, (p_ex.get('competences') or {}).get('outils')) }}
+          {{ list_field('comp_soft', 'Savoir-être', comp.get('soft'), '', 10, (p_ex.get('competences') or {}).get('soft')) }}
         </div>
-        {{ list_field('certifications', 'Certifications', p.get('certifications'), '', 3) }}
-        {{ list_field('centres_interet', 'Centres d’intérêt', p.get('centres_interet'), 'Facultatif : affichés en bas du CV.', 3) }}
+        {{ list_field('certifications', 'Certifications', p.get('certifications'), '', 3, p_ex.get('certifications')) }}
+        {{ list_field('centres_interet', 'Centres d’intérêt', p.get('centres_interet'), 'Facultatif : affichés en bas du CV.', 3, p_ex.get('centres_interet')) }}
       </div>
 
       <div class="panel">
@@ -529,7 +529,7 @@
         </div>
         <div class="field">
           <label for="f-lettre-ref">Lettre de référence (facultatif)</label>
-          <textarea id="f-lettre-ref" name="pref_lettre_reference" rows="8" spellcheck="true">{{ pref.get('lettre_reference', '') }}</textarea>
+          <textarea id="f-lettre-ref" name="pref_lettre_reference" rows="8" spellcheck="true" placeholder="{{ (p_ex.get('preferences_redaction') or {}).get('lettre_reference', '') }}">{{ pref.get('lettre_reference', '') }}</textarea>
           <p class="hint">Colle une lettre que tu aimes. L’IA en imite le ton et la structure, jamais le contenu : une phrase recopiée est refusée.</p>
         </div>
       </div>

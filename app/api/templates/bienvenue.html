@@ -126,7 +126,7 @@
 
     <div data-pour="gmail autre">
       <div class="field">
-        <label for="wz-mpwd">{{ 'Mot de passe' }} <span class="tag tag-ok" {% if not boite.mot_de_passe %}hidden{% endif %}>enregistré</span></label>
+        <label for="wz-mpwd"><span data-mpwd-label>{{ 'Mot de passe d’application' if boite.choix == 'gmail' else 'Mot de passe' }}</span> <span class="tag tag-ok" {% if not boite.mot_de_passe %}hidden{% endif %}>enregistré</span></label>
         <input type="password" id="wz-mpwd" name="mail_password" placeholder="{{ 'Laisse vide pour le garder' if boite.mot_de_passe else 'Gmail : les 16 lettres du mot de passe d’application' }}" autocomplete="new-password" spellcheck="false">
       </div>
     </div>
@@ -234,7 +234,7 @@
     <div class="grid-2">
       <div class="field">
         <label for="wz-postes">Postes visés</label>
-        <textarea id="wz-postes" name="postes_cibles" rows="5" class="list-input" required placeholder="Chef de projet digital&#10;Product Owner">{{ postes | join('\n') }}</textarea>
+        <textarea id="wz-postes" name="postes_cibles" rows="5" class="list-input" required placeholder="{{ postes_ph | join('\n') }}">{{ postes | join('\n') }}</textarea>
         <p class="hint">Un intitulé par ligne, 2 à 5 au total.</p>
       </div>
       {{ ui.villes_rayons(villes_rayons, rayon_defaut, 'Villes où tu acceptes de travailler', 'N’importe où en France, chacune avec son rayon (ex. Lyon 30 km, Paris 10 km). Une offre plus loin est écartée, sauf en télétravail complet.') }}
@@ -328,7 +328,20 @@
     </div>
 
     <div class="panel">
-      <h2>3. Comment être prévenu</h2>
+      <h2>3. Offres VIE <span class="meta">facultatif</span></h2>
+      <div class="switches">{{ ui.switch('vie_actif', 'Offres VIE (Volontariat International en Entreprise)', vie_actif, 'Missions de 6 à 24 mois dans une entreprise française à l’étranger, publiées par Business France. Chaque matin, JobHunter lit celles qui sont proches de tes postes.') }}</div>
+      <div data-vie-pays>
+        <div class="field">
+          <label for="wz-vie-pays">Pays acceptés</label>
+          <textarea id="wz-vie-pays" name="vie_pays" class="list-input" rows="3" placeholder="Allemagne&#10;Canada">{{ vie_pays | join('\n') }}</textarea>
+          <p class="hint">En français ou en anglais (« Allemagne », « Canada »). Vide = tous les pays.</p>
+          <p class="hint">Le VIE est ouvert de 18 à 28 ans, aux ressortissants de l’Espace économique européen.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>4. Comment être prévenu</h2>
       <p class="muted">JobHunter te prévient quand une offre est qualifiée, un CV prêt, une candidature envoyée ou un recruteur a répondu. Une bulle Windows s’affiche toujours (si les notifications de Windows sont activées).</p>
       <div class="switches">{{ ui.switch('notify_by_email', 'Aussi par email, sur ma boîte mail', notify_by_email, 'Pratique pour être prévenu sur ton téléphone. Utilisé seulement si Discord n’est pas branché.') }}</div>
       <details class="more wz-more">

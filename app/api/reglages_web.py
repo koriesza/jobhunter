@@ -113,18 +113,47 @@ def _context(**extra: Any) -> dict:
         p = R.load_profil_for_edit()
     except Exception as e:  # noqa: BLE001
         p_error = str(e)
+    profil_example = not R.profil_path().exists()
+    p_ex: dict = {}
+    if profil_example and p:
+        # Profil d'exemple : affiché en placeholder (texte grisé) dans un formulaire vide, jamais en value
+        p_ex = p
+        prefs = dict(p.get("preferences_redaction") or {})
+        prefs.pop("lettre_reference", None)
+        p = {"identite": {}, "titre": "", "resume": "", "experiences": [], "formations": [], "langues": [],
+             "competences": {"hard": [], "outils": [], "soft": []}, "certifications": [], "centres_interet": [],
+             "preferences_redaction": prefs, "reponses_types": {}}
+    from app.config import criteres_exemple, valeur_ou_exemple
+    ex = criteres_exemple()
+    ex_src = ex.get("sourcing") or {}
+    src = c.get("sourcing") or {}
+    postes_aff, postes_ph = valeur_ou_exemple(c.get("postes_cibles") or [], ex.get("postes_cibles") or [],
+                                              "postes_cibles")
+    titres_aff, titres_ph = valeur_ou_exemple(c.get("titres_proches") or [], ex.get("titres_proches") or [],
+                                              "titres_proches")
+    villes_aff, villes_ph = valeur_ou_exemple((c.get("localisation") or {}).get("villes") or [],
+                                              (ex.get("localisation") or {}).get("villes") or [])
+    mots_aff, mots_ph = {}, {}
+    for name in ("jooble", "adzuna", "himalayas", "jobicy", "vie"):
+        mots_aff[name], mots_ph[name] = valeur_ou_exemple((src.get(name) or {}).get("mots_cles") or [],
+                                                          (ex_src.get(name) or {}).get("mots_cles") or [])
+    spont_villes_aff, spont_villes_ph = valeur_ou_exemple((c.get("spontanees") or {}).get("villes") or [],
+                                                          (ex.get("spontanees") or {}).get("villes") or [])
     try:
         criteres_text = R.criteres_path().read_text(encoding="utf-8")
     except OSError:
         criteres_text = ""
     ctx = {
-        "sections": SECTIONS, "c": c, "c_error": c_error, "p": p, "p_error": p_error,
+        "sections": SECTIONS, "c": c, "c_error": c_error, "p": p, "p_error": p_error, "p_ex": p_ex,
+        "postes_aff": postes_aff, "postes_ph": postes_ph, "titres_aff": titres_aff, "titres_ph": titres_ph,
+        "villes_aff": villes_aff, "villes_ph": villes_ph, "mots_aff": mots_aff, "mots_ph": mots_ph,
+        "spont_villes_aff": spont_villes_aff, "spont_villes_ph": spont_villes_ph,
         "contrats": R.contrats_context(c), "poids_labels": R.POIDS,
         "features": _features_context(c, p),
         "env": R.env_context(), "backups": R.list_backups(),
         "criteres_text": criteres_text,
         "profil_text": json.dumps(p, ensure_ascii=False, indent=2) if p else "",
-        "profil_is_example": not R.profil_path().exists(),
+        "profil_is_example": profil_example,
         "flash": None, "active": "fonctionnalites",
         "has_firecrawl": bool(R.read_env().get("FIRECRAWL_API_KEY", "").strip()),
         "boite": _boite_context(),
@@ -247,6 +276,10 @@ async def save_criteres(request: Request, section: str):
     except (R.ReglageError, OSError) as e:
         return _error(request, section, e)
     if section == "recherche":
+        from app.config import enregistrer_choix_exemple
+        # enregistrer la rubrique vaut choix explicite, même avec exactement les postes de l'exemple
+        enregistrer_choix_exemple("postes_cibles", "garde")
+        enregistrer_choix_exemple("titres_proches", "garde")
         from app.worker.tasks import zone_tick
         zone_tick.delay()          # villes ou rayons changés : les offres sont revues en arrière-plan
     return _saved(section)

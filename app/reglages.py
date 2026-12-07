@@ -368,6 +368,16 @@ def _seq_like(old: Any, items: list) -> Any:
     return seq
 
 
+def _map_like(old: Any, items: dict) -> Any:
+    """Nouveau dict qui garde le style de l'ancien ({a: 1} sur une ligne ou une clé par ligne)."""
+    if CommentedMap is None:
+        return items
+    m = CommentedMap(items)
+    if isinstance(old, CommentedMap) and old.fa.flow_style():
+        m.fa.set_flow_style()
+    return m
+
+
 def set_path(doc: Any, path: Iterable[str], value: Any) -> bool:
     *parents, last = list(path)
     node = doc
@@ -414,8 +424,9 @@ def save_criteres_raw(text: str) -> None:
 
 def creer_criteres_propre() -> bool:
     """Premier lancement sans criteres.yaml (l'installation ne copie plus l'exemple) : crée un fichier
-    propre dérivé de l'exemple — commentaires conservés — mais avec postes_cibles et titres_proches
-    vides : rien n'est pré-rempli, aucune recherche ne part avec. False si le fichier existait déjà."""
+    propre dérivé de l'exemple — commentaires conservés — mais avec postes_cibles, titres_proches,
+    localisation.villes et localisation.rayons_km vides : rien n'est pré-rempli, aucune recherche ne
+    part avec. False si le fichier existait déjà."""
     path = criteres_path()
     if path.exists():
         return False
@@ -428,11 +439,16 @@ def creer_criteres_propre() -> bool:
         if isinstance(doc, dict):
             doc["postes_cibles"] = _seq_like(doc.get("postes_cibles"), [])
             doc["titres_proches"] = _seq_like(doc.get("titres_proches"), [])
+            loc = doc.get("localisation")
+            if isinstance(loc, dict):
+                loc["villes"] = _seq_like(loc.get("villes"), [])
+                loc["rayons_km"] = _map_like(loc.get("rayons_km"), {})
             buf = io.StringIO()
             y.dump(doc, buf)
             path.write_text(buf.getvalue(), encoding="utf-8")
             return True
-    path.write_text("postes_cibles: []\ntitres_proches: []\n", encoding="utf-8")   # repli minimal
+    path.write_text("postes_cibles: []\ntitres_proches: []\nlocalisation: {villes: [], rayons_km: {}}\n",
+                    encoding="utf-8")   # repli minimal
     return True
 
 

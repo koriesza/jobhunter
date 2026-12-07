@@ -19,7 +19,7 @@ from starlette.requests import Request
 
 from app import features as F
 from app import reglages as R
-from app.config import get_settings, load_criteres
+from app.config import enregistrer_choix_exemple, get_settings, load_criteres, valeur_ou_exemple
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -118,7 +118,8 @@ def progress() -> dict:
         c = {}
     s = get_settings()
     marks = _marks()
-    postes = _own(c.get("postes_cibles") or [], _example_criteres().get("postes_cibles") or [])
+    postes = valeur_ou_exemple(c.get("postes_cibles") or [], _example_criteres().get("postes_cibles") or [],
+                               "postes_cibles")[0]
     done = {
         "boite": mailbox.configured(s) or "sans_mail" in marks,
         "connexions": configured(s) or "sans_ia" in marks,
@@ -150,11 +151,6 @@ def _example_criteres() -> dict:
         return {}
 
 
-def _own(values: list, example_values: list) -> list:
-    """Valeurs encore identiques au fichier d'exemple = pas encore choisies : champ vide, exemple en grisé."""
-    return [] if values and example_values and list(values) == list(example_values) else list(values)
-
-
 def _context(step: str, **extra: Any) -> dict:
     from app.api.reglages_web import _features_context
     from app.profile import age, cv_manquants
@@ -172,8 +168,8 @@ def _context(step: str, **extra: Any) -> dict:
             "anthropic": s.anthropic_api_key, "ollama": "local"}
     loc = c.get("localisation") or {}
     ex = _example_criteres()
-    postes = _own(c.get("postes_cibles") or [], ex.get("postes_cibles") or [])
-    villes = _own(loc.get("villes") or [], (ex.get("localisation") or {}).get("villes") or [])
+    postes, postes_ph = valeur_ou_exemple(c.get("postes_cibles") or [], ex.get("postes_cibles") or [], "postes_cibles")
+    villes, villes_ph = valeur_ou_exemple(loc.get("villes") or [], (ex.get("localisation") or {}).get("villes") or [])
     from app import geo
     rayons = dict(geo.villes_et_rayons(loc))
     rayon_defaut = loc.get("rayon_km", geo.RAYON_DEFAUT_KM)
@@ -185,7 +181,8 @@ def _context(step: str, **extra: Any) -> dict:
         "saved_keys": {k: bool(getattr(s, v["key"].lower(), "")) for k, v in PROVIDERS.items()},
         "llm_ok": bool(keys.get(s.llm_provider)), "llm_provider": s.llm_provider,
         "mail_address": s.mail_address, "mail_ok": _mail_ok(), "boite": _boite(), "mail_results": None,
-        "c": c, "postes": postes, "villes": villes, "rayon_defaut": rayon_defaut,
+        "c": c, "postes": postes, "postes_ph": postes_ph, "villes": villes, "villes_ph": villes_ph,
+        "rayon_defaut": rayon_defaut,
         "villes_rayons": [(v, rayons.get(v, rayon_defaut)) for v in villes],
         "full_remote": loc.get("full_remote_accepte", True),
         "salaire_min": (c.get("salaire") or {}).get("brut_annuel_min", 0),
@@ -201,6 +198,7 @@ def _context(step: str, **extra: Any) -> dict:
                        if not example else "",
         "alert_sites": _alert_sites(c, postes, villes),
         "entreprises_cibles": (c.get("sourcing") or {}).get("entreprises_cibles") or [],
+        "vie_actif": F.enabled("vie", c), "vie_pays": ((c.get("sourcing") or {}).get("vie") or {}).get("pays") or [],
         "notify_by_email": bool(s.notify_by_email), "discord_ok": bool(s.discord_webhook_url),
         "verif": _load_verif(), "verif_days": ALERT_CHECK_DAYS,
         "avancement": progress(),
@@ -427,6 +425,9 @@ async def save_recherche(request: Request):
         })
     except (R.ReglageError, OSError) as e:
         return _page(request, "recherche", 400, flash={"tone": "stop", "text": f"Rien n'a été enregistré. {e}"})
+    # valider l'étape vaut choix explicite, même si l'utilisateur a retapé exactement les postes de l'exemple
+    enregistrer_choix_exemple("postes_cibles", "garde")
+    enregistrer_choix_exemple("titres_proches", "garde")
     from app.worker.tasks import zone_tick
     zone_tick.delay()          # villes ou rayons changés : les offres sont revues en arrière-plan
     return _next("recherche")
@@ -445,7 +446,11 @@ async def save_sources(request: Request):
         env["DISCORD_WEBHOOK_URL"] = discord
     try:
         R.update_env(env)
-        R.update_criteres({("sourcing", "entreprises_cibles"): R.lines(form.get("entreprises_cibles"))})
+        R.update_criteres({
+            ("sourcing", "entreprises_cibles"): R.lines(form.get("entreprises_cibles")),
+            ("sourcing", "vie", "actif"): R.checked(form, "vie_actif"),
+            ("sourcing", "vie", "pays"): R.lines(form.get("vie_pays")),
+        })
     except (R.ReglageError, OSError) as e:
         return _page(request, "sources", 400, flash={"tone": "stop", "text": f"Rien n'a été enregistré. {e}"})
     return _next("sources")

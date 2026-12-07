@@ -162,7 +162,7 @@ class FranceTravail:
         n = c["sourcing"].get("max_offres_par_source", 50)
         from app import geo
         deps = cfg.get("departements") or geo.departements_of((c.get("localisation") or {}).get("villes") or [])
-        for kw in cfg["mots_cles"]:
+        for kw in _keywords(c, cfg):
             for dep in deps:
                 r = httpx.get(self.SEARCH_URL, timeout=30, headers={"Authorization": f"Bearer {self.token()}"},
                               params={"motsCles": kw, "departement": dep, "range": f"0-{n - 1}", "publieeDepuis": 7})

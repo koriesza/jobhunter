@@ -1,4 +1,5 @@
-# Critères de recherche — EXEMPLE. Copié en criteres.yaml à l'installation : tout se règle ensuite
+# Critères de recherche — EXEMPLE. Ce fichier n'est plus copié à l'installation : au premier lancement,
+# JobHunter crée un criteres.yaml dérivé de cet exemple, sans postes ni villes. Tout se règle ensuite
 # dans le dashboard, onglet Réglages (http://localhost:8765/reglages).
 # Lus par le Sourcer (requêtes) et le Scorer (filtres + pondération)
 
@@ -180,7 +181,7 @@ sourcing:
   completer_offres_partielles: true
   france_travail:
     actif: false   # API Offres d'emploi retirée du libre-service (accès sur demande)
-    mots_cles: ["marketing digital", "growth", "partenariats", "automatisation IA"]
+    mots_cles: []              # vide = postes_cibles
     departements: []            # vide = départements de localisation.villes
   max_offres_par_source: 50
   # VIE (Volontariat International en Entreprise) : site officiel de Business France, sans API publique.
@@ -194,24 +195,24 @@ sourcing:
   # à coller dans Réglages → Connexions. 100 requêtes par jour ; extrait seulement, complété chez l'employeur.
   jooble:
     actif: true
-    mots_cles: ["marketing digital", "growth", "partenariats", "automatisation IA"]   # vide = postes_cibles
+    mots_cles: []              # vide = postes_cibles
     lieux: []                 # vide = localisation.villes, chacune avec son rayon
     rayon_km: 40              # seulement pour les lieux ci-dessus (valeurs Jooble : 0, 4, 8, 16, 26, 40, 80)
   # Adzuna : offres françaises de nombreux sites. Clé payante : essai limité à 25 appels par mois, puis à partir de 8 £/mois (developer.adzuna.com), à coller dans
   # Réglages → Connexions. L'API ne donne qu'un extrait : JobHunter cherche l'annonce complète chez l'employeur.
   adzuna:
     actif: false
-    mots_cles: ["marketing digital", "growth", "partenariats", "automatisation IA"]   # vide = postes_cibles
+    mots_cles: []              # vide = postes_cibles
     lieux: []                 # vide = localisation.villes
     distance_km: 30
     jours: 7                  # offres publiées depuis moins de 7 jours
   # Himalayas et Jobicy : offres en télétravail ouvertes depuis la France, sans clé. Mots-clés en anglais.
   himalayas:
     actif: true
-    mots_cles: ["growth marketing", "marketing automation", "AI automation", "partnerships"]
+    mots_cles: []              # vide = postes_cibles
   jobicy:
     actif: true
-    mots_cles: ["growth", "marketing automation", "automation", "partnerships"]
+    mots_cles: []              # vide = postes_cibles
     zones: [france]
   # Arbeitnow : API publique sans clé, base surtout allemande. Pas de recherche par mot-clé : JobHunter lit les
   # offres des derniers jours et ne garde que les postes en France et les postes en télétravail à l'étranger
