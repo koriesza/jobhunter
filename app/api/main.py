@@ -808,14 +808,23 @@ def spontaneous_address(offer_id: int, email: str = Form(...), s: Session = Depe
 
 
 def _missing_skills(o: Offer) -> list[dict]:
-    """Mots-clés de l'offre absents de ton profil, qu'un clic peut y ajouter (les langues : avec leur niveau)."""
-    from app.ats import is_language_term
+    """Mots-clés de l'offre absents de ton profil, qu'un clic peut y ajouter (les langues : avec leur niveau).
+    Un terme déjà prouvé par le profil (compétences composées : « B2B SaaS » avec « B2B » et « SaaS » dans le
+    profil) n'est plus affiché comme manquant."""
+    from app.ats import is_language_term, proven_composite, profile_corpus, profile_skills
     if not o.score or not o.score.ats_keywords:
         return []
+    try:
+        from app.profile import get_profile
+        p = get_profile()
+        corpus, competences = profile_corpus(p), profile_skills(p)
+    except Exception:  # noqa: BLE001 — profil illisible : comportement actuel
+        corpus, competences = None, None
     seen, out = set(), []
     for k in o.score.ats_keywords:
         t = (k.get("terme") or "").strip()
-        if t and not k.get("present_dans_profil") and not is_language_term(t) and t.lower() not in seen:
+        if t and not k.get("present_dans_profil") and not is_language_term(t) and t.lower() not in seen \
+                and not (corpus is not None and proven_composite(t, corpus, competences)):
             seen.add(t.lower())
             out.append(k)
     return sorted(out, key=lambda k: k.get("importance") != "critique")

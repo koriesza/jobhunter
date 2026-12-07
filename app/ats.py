@@ -96,6 +96,45 @@ def _translate(term_norm: str) -> str:
     return " ".join(EN_FR.get(t, t) for t in term_norm.split())
 
 
+# Groupes de termes équivalents (normalisés avec _norm), faciles à compléter :
+# « AI » = « IA », « B2B » = « business to business », « TPE/PME » = « TPE-PME »…
+EQUIVALENCES: list[set[str]] = [
+    {_norm(t) for t in ("ia", "ai", "intelligence artificielle", "artificial intelligence")},
+    {_norm(t) for t in ("crm", "gestion de la relation client", "customer relationship management")},
+    {_norm(t) for t in ("tpe/pme", "tpe-pme", "tpe et pme", "pme/tpe")},
+    {_norm(t) for t in ("b2b", "business to business")},
+    {_norm(t) for t in ("saas", "software as a service")},
+]
+
+
+def _equivalents(t: str) -> list[str]:
+    """Le terme normalisé et ceux de son groupe d'EQUIVALENCES."""
+    out = [t]
+    for groupe in EQUIVALENCES:
+        if t in groupe:
+            out += [g for g in groupe if g != t]
+    return out
+
+
+def parties(term: str) -> list[str]:
+    """« TPE/PME », « TPE-PME », « Growth & partnerships », « B2B, SaaS » -> leurs parties normalisées ;
+    [] s'il n'y a qu'une seule partie."""
+    brut = re.sub(r"[’‘ʼ`´]", "'", unicodedata.normalize("NFKD", term).encode("ascii", "ignore").decode().lower())
+    morceaux = re.split(r"[/\-&+,]|\s+et\s+|\s+and\s+|\s+ou\s+", brut)
+    ps = [p for p in (_norm(m) for m in morceaux) if p]
+    return ps if len(ps) >= 2 else []
+
+
+def profile_skills(profile: MasterProfile) -> set[str]:
+    """Les compétences du profil (all_skills), normalisées : les entrées exactes de la liste."""
+    return {s for s in (_norm(x) for x in profile.all_skills()) if s}
+
+
+def _prouve_simple(term: str, corpus_norm: str) -> bool:
+    """Le terme, sa traduction mot à mot ou un de ses équivalents est écrit dans le profil."""
+    return any(keyword_in(e, corpus_norm) or keyword_in(_translate(e), corpus_norm) for e in _equivalents(_norm(term)))
+
+
 # ───────────────────────── Langues ─────────────────────────
 # Une offre écrit « English », « fluent English », « anglais courant », « professional working proficiency »… :
 # le niveau du profil (TOEIC, CECRL, mots) est traduit en un rang, puis en tous les mots qui le décrivent.
@@ -192,10 +231,30 @@ def profile_corpus(profile: MasterProfile) -> str:
     return _norm(" ".join(parts))
 
 
-def proven_in_profile(term: str, corpus_norm: str) -> bool:
-    """Preuve mécanique : le terme (ou sa traduction mot à mot) est écrit dans le profil."""
+def proven_composite(term: str, corpus_norm: str, competences: Optional[set[str]] = None) -> bool:
+    """Prouvé seulement par les règles des termes composés ou équivalents (pas tel quel) : c'est ce cas, et lui
+    seul, qui corrige un « absent » du LLM (« B2B SaaS » avec « B2B » et « SaaS » dans les compétences)."""
     t = _norm(term)
-    return keyword_in(term, corpus_norm) or keyword_in(_translate(t), corpus_norm)
+    direct = keyword_in(term, corpus_norm) or keyword_in(_translate(t), corpus_norm)
+    return not direct and proven_in_profile(term, corpus_norm, competences)
+
+
+def proven_in_profile(term: str, corpus_norm: str, competences: Optional[set[str]] = None) -> bool:
+    """Preuve mécanique : le terme (ou sa traduction mot à mot) est écrit dans le profil.
+    Un terme composé l'est aussi si chacune de ses parties l'est (« TPE/PME » avec « TPE » et
+    « PME » dans le profil), et — avec `competences` (entrées de la liste du profil) — si ses
+    2 ou 3 mots sont chacun exactement une compétence du profil (« B2B SaaS » avec « B2B » et
+    « SaaS »). On exige une entrée de la liste, pas un mot n'importe où dans le texte."""
+    if _prouve_simple(term, corpus_norm):
+        return True
+    ps = parties(term)
+    if len(ps) >= 2 and all(_prouve_simple(p, corpus_norm) for p in ps):
+        return True
+    if competences:
+        mots = _norm(term).split()
+        if 2 <= len(mots) <= 3 and all(any(e in competences for e in _equivalents(m)) for m in mots):
+            return True
+    return False
 
 
 @dataclass

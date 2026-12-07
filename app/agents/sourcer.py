@@ -396,7 +396,7 @@ _EXIGE = re.compile(r"\b(fluent|fluency|native|mother tongue|proficien\w*|excell
                     r"fließend|fliessend|sehr gute?)\b")
 _OPTION = re.compile(r"\b(plus|nice[- ]to[- ]have|bonus|advantage\w*|asset|helpful|beneficial|preferred|ideally|"
                      r"optional|not required|not a must|is welcome|a benefit|would be great|wünschenswert|von vorteil)\b")
-_LANGUE_TITRE = re.compile(rf"\b({_LANGUES})\b|\bdach\b|\bbenelux\b|\(m/w/d\)|\bwerkstudent", re.I)
+_LANGUE_TITRE = re.compile(rf"\b({_LANGUES})\b|\bdach\b|\bbenelux\b|\(m/w/d\)|\bwerkstudent|\bworking[\s-]?students?\b", re.I)
 
 # Télétravail : pays d'où l'on peut travailler depuis la France
 _PAYS_UE = ("france|germany|deutschland|austria|österreich|belgium|netherlands|nederland|luxembourg|ireland|spain|"

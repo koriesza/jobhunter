@@ -48,6 +48,7 @@ exclusions_titre:
   - apprentice
   - apprenticeship
   - werkstudent
+  - working student
 
 # Entreprises à ignorer (anciens employeurs, concurrents, etc.)
 entreprises_exclues: []

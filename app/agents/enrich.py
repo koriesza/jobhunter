@@ -23,7 +23,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.agents import ats_boards, dedup, indeed, linkedin
+from app.agents import ats_boards, dedup, indeed, linkedin, workday
 from app.config import load_criteres
 from app.matching import (is_unknown_company, location_compatible, location_tokens, title_similarity,
                           user_place_tokens)
@@ -54,10 +54,12 @@ CLOSED_NOTE = "offre plus en ligne (clôturée)"
 
 
 def enrich_offer(db: Session, offer: Offer, cache: Optional[ats_boards.Cache] = None,
-                 reader=None, employer: bool = True, public=None) -> str:
+                 reader=None, employer: bool = True, public=None, workday=None) -> str:
     """'introuvable', 'alias', 'complete', 'renoter' (voir dedup.merge) ou 'cloturee'.
     `reader` (indeed.FirecrawlReader) : lecture de la page Indeed si l'employeur ne publie pas l'annonce.
-    `public` (linkedin.PublicReader) : page publique d'une offre LinkedIn, lue avant de chercher l'employeur."""
+    `public` (linkedin.PublicReader) : page publique d'une offre LinkedIn, lue avant de chercher l'employeur.
+    `workday` (workday.WorkdayReader) : annonce complète via l'API CXS quand le lien de candidature
+    est une URL Workday (myworkdayjobs.com)."""
     res = "introuvable"
     if employer and public is not None and public.applies(offer):
         offer.enrich_tried_at = utcnow()
@@ -68,6 +70,9 @@ def enrich_offer(db: Session, offer: Offer, cache: Optional[ats_boards.Cache] = 
             return res
     if res == "introuvable" and employer:
         res = _from_employer(db, offer, cache)
+    if res == "introuvable" and workday is not None and workday.applies(offer):
+        offer.enrich_tried_at = utcnow()
+        res = workday.complete(offer)
     if res == "introuvable" and reader is not None and reader.applies(offer):
         offer.firecrawl_tried_at = utcnow()
         res = reader.complete(offer)
@@ -140,6 +145,7 @@ def enrich_partial_offers(db: Session, limit: int = 50) -> list[int]:
     if indeed.enabled():
         reader = indeed.FirecrawlReader()
     public = linkedin.PublicReader()
+    wd = workday.WorkdayReader()
 
     def due(at) -> bool:
         return at is None or _aware(at) < now - timedelta(days=RETRY_DAYS)
@@ -162,7 +168,7 @@ def enrich_partial_offers(db: Session, limit: int = 50) -> list[int]:
             continue
         try:
             res = enrich_offer(db, o, cache, reader=reader if firecrawl_due(o) else None,
-                               employer=due(o.enrich_tried_at), public=public)
+                               employer=due(o.enrich_tried_at), public=public, workday=wd)
         except Exception as e:  # noqa: BLE001  une entreprise en panne ne bloque pas les autres
             log.warning("Complément de l'offre %s impossible : %s", o.id, e)
             res = None

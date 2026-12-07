@@ -160,10 +160,15 @@ def migrer_criteres() -> bool:
         rayons = rayons_explicites(c)
         if rayons is not None:
             changes[("localisation", "rayons_km")] = rayons
+        exclusions = [str(x) for x in c.get("exclusions_titre") or []]
+        if any(x.strip().lower() == "werkstudent" for x in exclusions) \
+                and not any(x.strip().lower() == "working student" for x in exclusions):
+            i = next(i for i, x in enumerate(exclusions) if x.strip().lower() == "werkstudent")
+            changes[("exclusions_titre",)] = exclusions[:i + 1] + ["working student"] + exclusions[i + 1:]
         if not changes:
             return False
         reglages.update_criteres(changes)
-        log.info("criteres.yaml mis à jour : zone déduite des villes, un rayon par ville")
+        log.info("criteres.yaml mis à jour : %s", ", ".join(".".join(keys) for keys in changes))
         return True
     except Exception as e:  # noqa: BLE001 — une migration ratée ne doit jamais empêcher le démarrage
         log.warning("Migration de criteres.yaml non faite : %s", e)

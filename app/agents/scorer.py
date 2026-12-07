@@ -21,7 +21,7 @@ import yaml
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import geo
+from app import geo, type_contrat
 from app.config import get_settings, load_criteres
 from app.llm import LLMClient
 from app.models import Offer, OfferStatus, Score
@@ -137,6 +137,11 @@ class ScorerAgent:
         if self.contrat_refuse(offer.contract_type):
             return f"Contrat refusé ({offer.contract_type})"
 
+        # Contrat dit seulement dans l'annonce (la source ne le donnait pas : extrait d'agrégateur, alerte…)
+        detecte = type_contrat.detecter(f"{offer.contract_type or ''}\n{offer.description or ''}")
+        if detecte and type_contrat.exclu(detecte[0], self.c):
+            return f"Contrat refusé ({detecte[0]} d'après l'annonce : « {detecte[1]} »)"
+
         min_salary = self.c.get("salaire", {}).get("brut_annuel_min")
         if min_salary and offer.salary_max and offer.salary_max < min_salary:
             return f"Salaire max affiché {offer.salary_max} € < minimum {min_salary} €"
@@ -155,10 +160,13 @@ class ScorerAgent:
         return None
 
     def contrat_refuse(self, contrat: Optional[str]) -> bool:
-        """« Alternance », « Contrat d'alternance », « Stage de fin d'études »… : un contrat refusé cité en mot entier."""
-        c = _norm(contrat)
-        return bool(c) and any(re.search(rf"(?<![a-z0-9]){re.escape(_norm(x))}(?![a-z0-9])", c)
-                               for x in self.c.get("contrat", {}).get("refuses", []) if str(x).strip())
+        """« Alternance », « Contrat d'alternance », « Stage de fin d'études »… : un contrat refusé cité en mot entier.
+        « Intern » (Lever) vaut « Stage » : la comparaison passe aussi par type_contrat.normaliser."""
+        refuges = [_norm(x) for x in self.c.get("contrat", {}).get("refuses", []) if str(x).strip()]
+        for val in (_norm(contrat), _norm(type_contrat.normaliser(contrat) or "")):
+            if val and any(re.search(rf"(?<![a-z0-9]){re.escape(r)}(?![a-z0-9])", val) for r in refuges):
+                return True
+        return False
 
     # ───────────── 2. Appel LLM ─────────────
 
@@ -279,13 +287,19 @@ class ScorerAgent:
             temperature=0.1,
         )
         # Preuve mécanique : un mot-clé n'est « présent dans le profil » que s'il y est écrit
-        # (ou sa traduction directe). Évite qu'une extrapolation du LLM (ex. Superset -> SQL) finisse sur le CV.
-        from app.ats import profile_corpus, proven_in_profile
+        # (ou sa traduction directe, ou un équivalent, ou chaque partie / chaque mot comme compétence).
+        # Évite qu'une extrapolation du LLM (ex. Superset -> SQL) finisse sur le CV.
+        from app.ats import profile_corpus, profile_skills, proven_composite, proven_in_profile
         corpus = profile_corpus(self.profile)
+        competences = profile_skills(self.profile)
         for k in res.mots_cles_ats:
-            if k.present_dans_profil and not proven_in_profile(k.terme, corpus):
+            if k.present_dans_profil and not proven_in_profile(k.terme, corpus, competences):
                 log.info("Mot-clé « %s » non prouvé par le texte du profil : retiré", k.terme)
                 k.present_dans_profil, k.preuve_profil = False, None
+            elif not k.present_dans_profil and proven_composite(k.terme, corpus, competences):
+                # Compétence composée prouvée par le profil (« B2B SaaS » avec « B2B » et « SaaS ») :
+                # le LLM l'avait marquée absente, la preuve mécanique la rétablit.
+                k.present_dans_profil, k.preuve_profil = True, "competences"
         # Nettoyage : on retire les quelques mots-clés tolérés mais absents du texte
         offer_text = _norm(f"{offer.title} {offer.description}")
         res.mots_cles_ats = [k for k in res.mots_cles_ats if _norm(k.terme) in offer_text] or res.mots_cles_ats
@@ -307,6 +321,11 @@ class ScorerAgent:
         offer.salary_max = offer.salary_max or ie.salaire_max
         offer.remote_policy = offer.remote_policy or (None if ie.teletravail == "non_precise" else ie.teletravail)
         offer.contract_type = offer.contract_type or ie.contrat
+        if reason is None:
+            # Contrat rempli après l'appel LLM (champ source ou lu par l'IA) : refusé = rejet comme un filtre dur
+            n = type_contrat.normaliser(offer.contract_type)
+            if self.contrat_refuse(offer.contract_type) or (n is not None and type_contrat.exclu(n, self.c)):
+                reason = f"Contrat refusé ({offer.contract_type})"
         if not offer.deadline and ie.date_limite:
             from app.suivi import parse_deadline
             offer.deadline = parse_deadline(ie.date_limite)
