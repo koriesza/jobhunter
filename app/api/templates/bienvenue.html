@@ -343,11 +343,27 @@
     <div class="panel">
       <h2>4. Comment être prévenu</h2>
       <p class="muted">JobHunter te prévient quand une offre est qualifiée, un CV prêt, une candidature envoyée ou un recruteur a répondu. Une bulle Windows s’affiche toujours (si les notifications de Windows sont activées).</p>
-      <div class="switches">{{ ui.switch('notify_by_email', 'Aussi par email, sur ma boîte mail', notify_by_email, 'Pratique pour être prévenu sur ton téléphone. Utilisé seulement si Discord n’est pas branché.') }}</div>
+      <div class="switches">{{ ui.switch('notify_by_email', 'Aussi par email, sur ma boîte mail', notify_by_email, 'Pratique pour être prévenu sur ton téléphone. S’ajoute à Discord et Telegram s’ils sont branchés.') }}</div>
+      <p><button class="btn btn-sm" type="submit" formaction="/bienvenue/tester/email" formnovalidate>{{ ui.icon('send') }}Envoyer un test</button></p>
       <details class="more wz-more">
         <summary>Sur Discord {% if discord_ok %}<span class="tag tag-ok">branché</span>{% endif %}</summary>
         <p class="muted">Dans ton serveur Discord : clic droit sur un salon → Modifier le salon → Intégrations → Webhooks → Nouveau webhook → « Copier l’URL du webhook ».</p>
         <div class="field"><label for="wz-discord">URL du webhook</label><input type="password" id="wz-discord" name="discord_webhook_url" placeholder="{{ 'Laisse vide pour le garder' if discord_ok else 'https://discord.com/api/webhooks/…' }}" autocomplete="off" spellcheck="false"></div>
+        <p><button class="btn btn-sm" type="submit" formaction="/bienvenue/tester/discord" formnovalidate>{{ ui.icon('send') }}Envoyer un test</button></p>
+      </details>
+      <details class="more wz-more">
+        <summary>Sur Telegram {% if telegram_ok %}<span class="tag tag-ok">branché</span>{% endif %}</summary>
+        <ol class="wz-next">
+          <li>Dans Telegram, ouvre <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather {{ ui.icon('external') }}</a>, envoie <code>/newbot</code>, choisis un nom puis un identifiant qui finit par « bot ».</li>
+          <li>BotFather te donne un jeton (123456789:AA…) : colle-le ci-dessous.</li>
+          <li>Ouvre ton bot (le lien t.me/… donné par BotFather) et envoie-lui <code>/start</code>.</li>
+          <li>Clique « Détecter » : JobHunter retrouve la conversation tout seul.</li>
+        </ol>
+        <div class="field"><label for="wz-telegram">Jeton du bot</label><input type="password" id="wz-telegram" name="telegram_bot_token" placeholder="{{ 'Laisse vide pour garder le jeton enregistré' if telegram_token else '123456789:AA…' }}" autocomplete="off" spellcheck="false"></div>
+        <p>
+          <button class="btn" type="submit" formaction="/bienvenue/telegram/detecter" formnovalidate>{{ ui.icon('search') }}Détecter</button>
+          <button class="btn btn-sm" type="submit" formaction="/bienvenue/tester/telegram" formnovalidate>{{ ui.icon('send') }}Envoyer un test</button>
+        </p>
       </details>
     </div>
 

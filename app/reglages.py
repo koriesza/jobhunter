@@ -179,7 +179,7 @@ ENV_FIELDS: list[tuple[str, str, str, str]] = [
     ("MS_CLIENT_ID", "Identifiant de l'application Microsoft", "text",
      "Outlook seulement. Vide = celui de JobHunter. Pour ta propre application Microsoft Entra : son "
      "« ID d'application (client) »."),
-    ("NOTIFY_BY_EMAIL", "Notifications par email si ni Discord ni Telegram", "bool", ""),
+    ("NOTIFY_BY_EMAIL", "Notifications aussi par email (sur ta boîte mail)", "bool", ""),
     ("DISCORD_WEBHOOK_URL", "Webhook Discord", "secret", "Salon Discord > Modifier > Intégrations > Webhooks."),
     ("TELEGRAM_BOT_TOKEN", "Jeton du bot Telegram", "secret", ""),
     ("TELEGRAM_CHAT_ID", "Identifiant de conversation Telegram", "text", ""),

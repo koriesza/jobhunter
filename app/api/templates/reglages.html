@@ -611,8 +611,39 @@
       <div class="test-btns">
         <form method="post" action="/reglages/tester/llm"><button class="btn" type="submit">{{ ui.icon('play') }}Tester l’IA</button></form>
         <form method="post" action="/reglages/tester/mail"><button class="btn" type="submit" title="Lecture, puis envoi d’un email à toi-même et relecture (jusqu’à 30 s)">{{ ui.icon('play') }}Tester la boîte mail</button></form>
-        <form method="post" action="/reglages/tester/notif"><button class="btn" type="submit">{{ ui.icon('send') }}Envoyer une notification de test</button></form>
       </div>
+    </div>
+    <div class="panel panel-after" id="notifications">
+      <h2>Notifications</h2>
+      <p class="muted">Chaque canal branché reçoit chaque notification, même si un autre échoue. Les champs Discord, Telegram et email sont dans le groupe « Notifications » ci-dessus.</p>
+      <ul class="notif-canaux">
+        {% for canal in canaux %}
+        <li>
+          <b>{{ canal.nom }}</b>
+          {% if canal.branche %}<span class="tag tag-ok">branché</span>{% else %}<span class="tag">pas branché</span>{% endif %}
+          <form method="post" action="/reglages/tester/{{ canal.id }}" style="display:inline-block;margin-inline-start:var(--s-2)">
+            <button class="btn btn-sm" type="submit" {% if not canal.branche %}disabled{% endif %}>{{ ui.icon('send') }}Envoyer un test</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+      <h3>Telegram</h3>
+      <ol class="wz-next">
+        <li>Dans Telegram, ouvre <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather {{ ui.icon('external') }}</a>, envoie <code>/newbot</code>, choisis un nom puis un identifiant qui finit par « bot ».</li>
+        <li>BotFather te donne un jeton (123456789:AA…) : colle-le ci-dessous.</li>
+        <li>Ouvre ton bot (le lien t.me/… donné par BotFather) et envoie-lui <code>/start</code>.</li>
+        <li>Clique « Détecter » : JobHunter retrouve la conversation tout seul.</li>
+      </ol>
+      {% if telegram_ok %}
+      <p><span class="tag tag-ok">Conversation détectée</span>{% if telegram_bot %} avec {{ telegram_bot }}{% endif %}</p>
+      {% endif %}
+      <form method="post" action="/reglages/notifications/telegram" class="test-btns" autocomplete="off">
+        <div class="field">
+          <label for="wz-telegram-token">Jeton du bot</label>
+          <input type="password" id="wz-telegram-token" name="telegram_bot_token" value="" placeholder="{{ 'Laisse vide pour garder le jeton enregistré' if telegram_token else '123456789:AA…' }}" autocomplete="new-password" spellcheck="false">
+        </div>
+        <button class="btn" type="submit">{{ ui.icon('search') }}Détecter</button>
+      </form>
     </div>
     <div class="panel panel-after" id="outlook">
       <h2>Outlook / Hotmail : connexion Microsoft</h2>

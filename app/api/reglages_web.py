@@ -143,6 +143,9 @@ def _context(**extra: Any) -> dict:
         criteres_text = R.criteres_path().read_text(encoding="utf-8")
     except OSError:
         criteres_text = ""
+    from app.notify import NOMS, canaux_branches, nom_du_bot
+    s = get_settings()
+    branches = set(canaux_branches(s))
     ctx = {
         "sections": SECTIONS, "c": c, "c_error": c_error, "p": p, "p_error": p_error, "p_ex": p_ex,
         "postes_aff": postes_aff, "postes_ph": postes_ph, "titres_aff": titres_aff, "titres_ph": titres_ph,
@@ -157,6 +160,10 @@ def _context(**extra: Any) -> dict:
         "flash": None, "active": "fonctionnalites",
         "has_firecrawl": bool(R.read_env().get("FIRECRAWL_API_KEY", "").strip()),
         "boite": _boite_context(),
+        "canaux": [{"id": c, "nom": NOMS[c], "branche": c in branches} for c in ("discord", "telegram", "email")],
+        "telegram_token": bool(s.telegram_bot_token),
+        "telegram_ok": bool(s.telegram_bot_token and s.telegram_chat_id),
+        "telegram_bot": nom_du_bot(s.telegram_bot_token) if s.telegram_bot_token else None,
         "themes": T.THEMES,
         "theme_actuel": T.actuel(),
         "demarrage_actif": demarrage.est_actif(),
@@ -440,30 +447,59 @@ _test_gmail = _test_mail      # ancien nom
 
 
 def _test_notif() -> str:
+    """Bouton historique « Envoyer une notification de test » : tous les canaux branchés, chacun à part."""
+    from app import bureau
+    from app.mailbox import MailError
+    from app.notify import CanalError, NOMS, canaux_branches, envoyer, sans_secrets
     s = get_settings()
     text = "Test JobHunter : si tu lis ceci, les notifications fonctionnent."
-    sent = []
-    from app import bureau, mailbox
+    sent, erreurs = [], []
     if bureau.active():
         bureau.toast(text)
         sent.append("bulle Windows")
-    if s.discord_webhook_url:
-        httpx.post(s.discord_webhook_url, json={"content": text}, timeout=10).raise_for_status()
-        sent.append("Discord")
-    if s.telegram_bot_token and s.telegram_chat_id:
-        httpx.post(f"https://api.telegram.org/bot{s.telegram_bot_token}/sendMessage",
-                   json={"chat_id": s.telegram_chat_id, "text": text}, timeout=10).raise_for_status()
-        sent.append("Telegram")
-    if not [x for x in sent if x != "bulle Windows"] and s.notify_by_email and mailbox.configured(s):
-        from app.mailer import build_message, send
-        send(build_message(s.mail_address, "[JobHunter] Test des notifications", text, sender_name="JobHunter"))
-        sent.append(f"email ({s.mail_address})")
-    if not sent:
+    for canal in canaux_branches(s):
+        try:
+            envoyer(canal, text, s)
+            sent.append(NOMS[canal])
+        except (httpx.HTTPError, CanalError, MailError) as e:
+            erreurs.append(f"{NOMS[canal]} : {sans_secrets(str(e), s.discord_webhook_url, s.telegram_bot_token)}")
+    if not sent and not erreurs:
         raise RuntimeError("Aucun canal configuré : remplis Discord, Telegram, ou ta boîte mail avec les notifications par email")
-    return "Notification de test envoyée : " + ", ".join(sent) + "."
+    if erreurs and not sent:
+        raise RuntimeError(" ; ".join(erreurs))
+    out = "Notification de test envoyée : " + ", ".join(sent) + "."
+    if erreurs:
+        out += " Échec sur " + " ; ".join(erreurs) + "."
+    return out
 
 
-TESTS = {"llm": _test_llm, "mail": _test_mail, "gmail": _test_mail, "notif": _test_notif}
+def _test_canal(canal: str):
+    """« Envoyer un test » sur un seul canal (boutons Discord / Telegram / email du panneau Notifications)."""
+    def fn() -> str:
+        from app.mailbox import MailError
+        from app.notify import CanalError, NOMS, envoyer, sans_secrets
+        s = get_settings()
+        text = f"Test JobHunter : si tu lis ceci, les notifications {canal} fonctionnent."
+        try:
+            envoyer(canal, text, s)
+        except (httpx.HTTPError, CanalError, MailError) as e:
+            raise RuntimeError(sans_secrets(str(e), s.discord_webhook_url, s.telegram_bot_token)) from None
+        return f"Notification de test envoyée sur {NOMS[canal]}."
+    return fn
+
+
+TESTS = {"llm": _test_llm, "mail": _test_mail, "gmail": _test_mail, "notif": _test_notif,
+         "discord": _test_canal("discord"), "telegram": _test_canal("telegram"), "email": _test_canal("email")}
+
+
+def masquer_secrets(msg: str) -> str:
+    """Aucun secret du .env (clé API, webhook Discord, jeton Telegram…) ne fuite dans un message affiché."""
+    st = get_settings()
+    for key, _, kind, _ in R.ENV_FIELDS:
+        secret = str(getattr(st, key.lower(), "") or "")
+        if kind == "secret" and len(secret) >= 6:
+            msg = msg.replace(secret, "•••")
+    return msg
 
 
 @router.post("/reglages/tester/{quoi}")
@@ -474,11 +510,33 @@ def tester(request: Request, quoi: str):
     try:
         flash = {"tone": "done", "section": "connexions", "text": fn()}
     except Exception as e:  # noqa: BLE001 — le message d'erreur est le résultat du test
-        msg = str(e)
-        st = get_settings()
-        for key, _, kind, _ in R.ENV_FIELDS:
-            secret = str(getattr(st, key.lower(), "") or "")
-            if kind == "secret" and len(secret) >= 6:
-                msg = msg.replace(secret, "•••")
-        flash = {"tone": "stop", "section": "connexions", "text": f"Échec du test : {msg[:400]}"}
+        flash = {"tone": "stop", "section": "connexions", "text": f"Échec du test : {masquer_secrets(str(e))[:400]}"}
     return _page(request, active="connexions", flash=flash)
+
+
+@router.post("/reglages/notifications/telegram")
+async def detecter_telegram(request: Request):
+    """« Détecter » (Telegram) : le jeton est enregistré même si la détection échoue — il ne reste alors
+    plus qu'à envoyer /start au bot dans Telegram, puis à recliquer sur Détecter."""
+    from app.notify import CanalError, detecter_chat_id
+    form = await request.form()
+    jeton = str(form.get("telegram_bot_token", "")).strip() or get_settings().telegram_bot_token
+    if not jeton:
+        return _page(request, 400, active="connexions",
+                     flash={"tone": "stop", "section": "connexions", "text": "Colle d'abord le jeton de ton bot"})
+    try:
+        R.update_env({"TELEGRAM_BOT_TOKEN": jeton})
+    except (R.ReglageError, OSError) as e:
+        return _error(request, "connexions", e)
+    try:
+        chat_id, nom = detecter_chat_id(jeton)
+    except CanalError as e:
+        return _page(request, 400, active="connexions",
+                     flash={"tone": "stop", "section": "connexions", "text": str(e)})
+    try:
+        R.update_env({"TELEGRAM_CHAT_ID": chat_id})
+    except (R.ReglageError, OSError) as e:
+        return _error(request, "connexions", e)
+    return _page(request, active="connexions",
+                 flash={"tone": "done", "section": "connexions",
+                        "text": f"Telegram branché : conversation avec {nom}. Clique « Envoyer un test » pour vérifier."})

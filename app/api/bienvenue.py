@@ -13,6 +13,7 @@ import logging
 from datetime import datetime
 from typing import Any, Optional
 
+import httpx
 from fastapi import APIRouter, File, Form, UploadFile
 from fastapi.responses import RedirectResponse
 from starlette.requests import Request
@@ -200,6 +201,8 @@ def _context(step: str, **extra: Any) -> dict:
         "entreprises_cibles": (c.get("sourcing") or {}).get("entreprises_cibles") or [],
         "vie_actif": F.enabled("vie", c), "vie_pays": ((c.get("sourcing") or {}).get("vie") or {}).get("pays") or [],
         "notify_by_email": bool(s.notify_by_email), "discord_ok": bool(s.discord_webhook_url),
+        "telegram_token": bool(s.telegram_bot_token),
+        "telegram_ok": bool(s.telegram_bot_token and s.telegram_chat_id),
         "verif": _load_verif(), "verif_days": ALERT_CHECK_DAYS,
         "avancement": progress(),
     }
@@ -433,14 +436,12 @@ async def save_recherche(request: Request):
     return _next("recherche")
 
 
-@router.post("/bienvenue/sources")
-async def save_sources(request: Request):
-    """Entreprises visées et notifications (la boîte mail se choisit à l'étape « Ta boîte mail »)."""
-    form = await request.form()
+def _enregistrer_sources(form) -> Optional[str]:
+    """Partie « sources » du formulaire de l'assistant : notifications (email, Discord), entreprises visées, VIE.
+    Renvoie le message d'erreur, ou None si tout est enregistré."""
     discord = str(form.get("discord_webhook_url", "")).strip()
     if discord and not discord.startswith(("https://discord.com/api/webhooks/", "https://discordapp.com/api/webhooks/")):
-        return _page(request, "sources", 400, flash={"tone": "stop",
-                     "text": "Adresse de webhook Discord invalide : elle commence par https://discord.com/api/webhooks/"})
+        return "Adresse de webhook Discord invalide : elle commence par https://discord.com/api/webhooks/"
     env = {"NOTIFY_BY_EMAIL": "true" if R.checked(form, "notify_by_email") else "false"}
     if discord:
         env["DISCORD_WEBHOOK_URL"] = discord
@@ -452,8 +453,80 @@ async def save_sources(request: Request):
             ("sourcing", "vie", "pays"): R.lines(form.get("vie_pays")),
         })
     except (R.ReglageError, OSError) as e:
-        return _page(request, "sources", 400, flash={"tone": "stop", "text": f"Rien n'a été enregistré. {e}"})
+        return f"Rien n'a été enregistré. {e}"
+    return None
+
+
+@router.post("/bienvenue/sources")
+async def save_sources(request: Request):
+    """Entreprises visées et notifications (la boîte mail se choisit à l'étape « Ta boîte mail »)."""
+    form = await request.form()
+    erreur = _enregistrer_sources(form)
+    if erreur:
+        return _page(request, "sources", 400, flash={"tone": "stop", "text": erreur})
+    # Un jeton Telegram est collé mais aucune conversation n'est encore détectée : on enregistre le jeton
+    # et on tente la détection ; si elle échoue, on continue quand même (la détection reste possible dans Réglages).
+    jeton = str(form.get("telegram_bot_token", "")).strip()
+    if jeton and not get_settings().telegram_chat_id:
+        from app.notify import CanalError, detecter_chat_id
+        try:
+            R.update_env({"TELEGRAM_BOT_TOKEN": jeton})
+            chat_id, _nom = detecter_chat_id(jeton)
+            R.update_env({"TELEGRAM_CHAT_ID": chat_id})
+        except CanalError as e:
+            log.info("Détection Telegram non faite maintenant : %s", e)
+        except (R.ReglageError, OSError) as e:
+            return _page(request, "sources", 400, flash={"tone": "stop", "text": f"Rien n'a été enregistré. {e}"})
     return _next("sources")
+
+
+@router.post("/bienvenue/telegram/detecter")
+async def detecter_telegram(request: Request):
+    """« Détecter » (étape sources) : enregistre d'abord le formulaire, puis retrouve la conversation Telegram.
+    Ré-affiche l'étape sources (ne passe pas à l'étape suivante)."""
+    from app.notify import CanalError, detecter_chat_id
+    form = await request.form()
+    erreur = _enregistrer_sources(form)
+    if erreur:
+        return _page(request, "sources", 400, flash={"tone": "stop", "text": erreur})
+    jeton = str(form.get("telegram_bot_token", "")).strip() or get_settings().telegram_bot_token
+    if not jeton:
+        return _page(request, "sources", 400, flash={"tone": "stop", "text": "Colle d'abord le jeton de ton bot"})
+    try:
+        R.update_env({"TELEGRAM_BOT_TOKEN": jeton})
+    except (R.ReglageError, OSError) as e:
+        return _page(request, "sources", 400, flash={"tone": "stop", "text": f"Rien n'a été enregistré. {e}"})
+    try:
+        chat_id, nom = detecter_chat_id(jeton)
+    except CanalError as e:
+        return _page(request, "sources", 400, flash={"tone": "stop", "text": str(e)})
+    try:
+        R.update_env({"TELEGRAM_CHAT_ID": chat_id})
+    except (R.ReglageError, OSError) as e:
+        return _page(request, "sources", 400, flash={"tone": "stop", "text": f"Rien n'a été enregistré. {e}"})
+    return _page(request, "sources", flash={"tone": "done",
+                 "text": f"Telegram branché : conversation avec {nom}. Clique « Envoyer un test » pour vérifier."})
+
+
+@router.post("/bienvenue/tester/{canal}")
+async def tester_canal(request: Request, canal: str):
+    """« Envoyer un test » sur un canal (étape sources) : enregistre le formulaire, envoie, ré-affiche l'étape."""
+    from app.api.reglages_web import masquer_secrets
+    from app.mailbox import MailError
+    from app.notify import CanalError, NOMS, envoyer
+    if canal not in ("discord", "telegram", "email"):
+        return _page(request, "sources", 404)
+    form = await request.form()
+    erreur = _enregistrer_sources(form)
+    if erreur:
+        return _page(request, "sources", 400, flash={"tone": "stop", "text": erreur})
+    text = f"Test JobHunter : si tu lis ceci, les notifications {canal} fonctionnent."
+    try:
+        envoyer(canal, text)
+    except (httpx.HTTPError, CanalError, MailError) as e:
+        return _page(request, "sources", 400,
+                     flash={"tone": "stop", "text": f"Échec du test : {masquer_secrets(str(e))[:400]}"})
+    return _page(request, "sources", flash={"tone": "done", "text": f"Notification de test envoyée sur {NOMS[canal]}."})
 
 
 @router.post("/bienvenue/alertes/verifier")
