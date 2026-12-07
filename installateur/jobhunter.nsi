@@ -66,10 +66,6 @@ LangString DESC_SecStartup 1036 "Icône près de l'horloge dès l'ouverture de s
 
 !insertmacro MUI_LANGUAGE "French"
 
-!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecStartup} $(DESC_SecStartup)
-!insertmacro MUI_FUNCTION_DESCRIPTION_END
-
 !macro StopJobHunter
   nsExec::Exec '"$SYSDIR\cmd.exe" /c cd /d "$INSTDIR" && arreter.bat --silencieux'
   Pop $0
@@ -153,6 +149,11 @@ Section "-MiseEnRoute" SecSetup
     !insertmacro EtapeSetup 6 "Raccourcis"
   ${EndIf}
 SectionEnd
+
+; descriptions de la page des composants (après la déclaration des sections)
+!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecStartup} $(DESC_SecStartup)
+!insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 ; Mise à jour intégrée (Setup lancé en silencieux par JobHunter) : nouvelles bibliothèques puis réouverture
 Function .onInstSuccess
