@@ -11,6 +11,7 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 from starlette.requests import Request
 
+from app import demarrage
 from app import features as F
 from app import reglages as R
 from app import theme as T
@@ -129,6 +130,8 @@ def _context(**extra: Any) -> dict:
         "boite": _boite_context(),
         "themes": T.THEMES,
         "theme_actuel": T.actuel(),
+        "demarrage_actif": demarrage.est_actif(),
+        "demarrage_disponible": demarrage.disponible(),
     }
     ctx.update(extra)
     page = ctx.pop("page", None) or PAGE_OF.get(ctx["active"], "reglages")
@@ -318,6 +321,23 @@ async def save_theme(request: Request):
     except ValueError as e:
         return _error(request, "theme", e)
     return _saved("theme")
+
+
+@router.post("/reglages/demarrage")
+async def save_demarrage(request: Request):
+    """Case « Lancer JobHunter au démarrage de Windows » (onglet Avancé) : crée ou retire le
+    raccourci Startup et écrit la préférence dans data/demarrage.json."""
+    form = await request.form()
+    v = form.get("demarrage_windows")
+    on = v is not None and str(v).lower() not in ("false", "0")
+    try:
+        if on:
+            demarrage.activer()
+        else:
+            demarrage.desactiver()
+    except (RuntimeError, OSError) as e:
+        return _error(request, "avance", e)
+    return _saved("avance")
 
 
 @router.post("/reglages/avance/criteres")

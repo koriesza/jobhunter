@@ -666,6 +666,17 @@
   <section class="tab-panel" id="avance" aria-labelledby="h-avance">
     <h2 class="sr-only" id="h-avance">Avancé</h2>
     {{ flash_for('avance') }}{{ flash_for('criteres_brut') }}{{ flash_for('profil_brut') }}{{ flash_for('restaure') }}{{ flash_for('maj') }}
+    <div class="panel">
+      <h2>Démarrage de Windows</h2>
+      {% if demarrage_disponible %}
+      <form method="post" action="/reglages/demarrage">
+        {{ ui.switch('demarrage_windows', 'Lancer JobHunter au démarrage de Windows', demarrage_actif, 'Icône près de l’horloge dès l’ouverture de session, sans fenêtre. Les alertes, relances et comptes rendus tournent alors tout seuls.') }}
+        {{ save_bar('Enregistrer') }}
+      </form>
+      {% else %}
+      <p class="muted">Disponible seulement sous Windows.</p>
+      {% endif %}
+    </div>
     {% set m = maj_info() %}
     {% if m %}
     <div class="panel">

@@ -1,6 +1,6 @@
 ; JobHunter — installateur Windows (NSIS)
 ; Installe les fichiers dans le dossier de l'utilisateur (sans droits administrateur),
-; crée les raccourcis, puis lance installer.bat (Python, Chromium, transfert depuis la version Docker, vérification).
+; crée les raccourcis, puis fait la mise en route (Python, Chromium, vérifications) sans ouvrir de console.
 ; Réinstaller par-dessus met le programme à jour sans toucher à .env, config\ ni data\.
 ;
 ; Construit par installateur\construire_setup.ps1 (appelé par publier_version.bat) :
@@ -10,6 +10,8 @@
 
 Unicode true
 !include "MUI2.nsh"
+!include "LogicLib.nsh"
+!include "Sections.nsh"
 
 !define APP "JobHunter"
 !ifndef VERSION
@@ -30,6 +32,7 @@ InstallDirRegKey HKCU "Software\${APP}" "InstallDir"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 BrandingText "${APP} ${VERSION}"
+ShowInstDetails show
 
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey /LANG=1036 "ProductName" "${APP}"
@@ -42,17 +45,20 @@ VIAddVersionKey /LANG=1036 "LegalCopyright" "${APP}"
 !define MUI_UNICON "${SOURCE}\app\api\static\jobhunter.ico"
 !define MUI_ABORTWARNING
 
+!define MUI_COMPONENTSPAGE_SMALLDESC
+LangString DESC_SecStartup 1036 "Icône près de l'horloge dès l'ouverture de session, sans ouvrir de fenêtre. Modifiable ensuite dans Réglages > Avancé."
+
 !define MUI_WELCOMEPAGE_TITLE "Installation de ${APP}"
-!define MUI_WELCOMEPAGE_TEXT "${APP} cherche des offres d'emploi, les note avec une IA et peut préparer tes candidatures.$\r$\n$\r$\nCe qu'il te faut :$\r$\n  • Windows 10 ou 11, environ 1 Go libre et une connexion Internet pendant l'installation ;$\r$\n  • une clé d'IA gratuite ou payante (Mistral, Gemini ou ChatGPT), à coller ensuite dans l'assistant.$\r$\n$\r$\nJobHunter a sa propre fenêtre et une icône près de l'horloge, démarre avec Windows, continue de travailler fenêtre fermée et se met à jour en un clic.$\r$\n$\r$\nTes réglages et tes candidatures restent sur ton PC."
+!define MUI_WELCOMEPAGE_TEXT "${APP} cherche des offres d'emploi, les note avec une IA et peut préparer tes candidatures.$\r$\n$\r$\nCe qu'il te faut :$\r$\n  • Windows 10 ou 11, environ 1 Go libre et une connexion Internet pendant l'installation ;$\r$\n  • une clé d'IA gratuite ou payante (Mistral, Gemini ou ChatGPT), à coller ensuite dans l'assistant.$\r$\n$\r$\nJobHunter a sa propre fenêtre et une icône près de l'horloge, peut démarrer avec Windows, continue de travailler fenêtre fermée et se met à jour en un clic.$\r$\n$\r$\nTes réglages et tes candidatures restent sur ton PC."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES
 
-!define MUI_FINISHPAGE_TITLE "Fichiers installés"
-!define MUI_FINISHPAGE_TEXT "Dernière étape : la mise en route (Python, Chromium et vérifications, 3 à 5 min la première fois). Si une ancienne version avec Docker est installée, tes offres sont transférées. Une fenêtre noire va s'ouvrir, laisse-la travailler jusqu'au bout.$\r$\n$\r$\nEnsuite, ouvre ${APP} avec l'icône du bureau : un assistant te présente les fonctionnalités, branche ton IA et remplit ton profil à partir de ton CV."
-!define MUI_FINISHPAGE_RUN
-!define MUI_FINISHPAGE_RUN_TEXT "Lancer la mise en route maintenant"
-!define MUI_FINISHPAGE_RUN_FUNCTION RunSetup
+!define MUI_FINISHPAGE_TITLE "JobHunter est prêt"
+!define MUI_FINISHPAGE_TEXT "Ouvre ${APP} avec l'icône du bureau : un assistant te présente les fonctionnalités, branche ton IA et remplit ton profil à partir de ton CV."
+!define MUI_FINISHPAGE_RUN "$INSTDIR\JobHunter.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "Ouvrir JobHunter maintenant"
 !insertmacro MUI_PAGE_FINISH
 
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -60,9 +66,25 @@ VIAddVersionKey /LANG=1036 "LegalCopyright" "${APP}"
 
 !insertmacro MUI_LANGUAGE "French"
 
+!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecStartup} $(DESC_SecStartup)
+!insertmacro MUI_FUNCTION_DESCRIPTION_END
+
 !macro StopJobHunter
   nsExec::Exec '"$SYSDIR\cmd.exe" /c cd /d "$INSTDIR" && arreter.bat --silencieux'
   Pop $0
+!macroend
+
+; Une étape de setup.ps1 par appel nsExec : la barre de progression avance étape par étape
+!macro EtapeSetup N LIBELLE
+  DetailPrint "Étape ${N}/6 : ${LIBELLE}…"
+  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\setup.ps1" -Etape ${N} -Installateur'
+  Pop $0
+  ${If} $0 != "0"
+    MessageBox MB_ICONSTOP "La mise en route a échoué à l'étape ${N}/6 (${LIBELLE}).$\r$\nLe détail est dans :$\r$\n$INSTDIR\setup.log$\r$\n$\r$\nTu peux réessayer plus tard avec « Installer JobHunter » dans le menu Démarrer."
+    DetailPrint "Échec à l'étape ${N}/6 (${LIBELLE}) : voir $INSTDIR\setup.log"
+    Abort
+  ${EndIf}
 !macroend
 
 Section "JobHunter" SecMain
@@ -106,9 +128,31 @@ Section "JobHunter" SecMain
   CreateShortcut "$SMPROGRAMS\${APP}\Désinstaller JobHunter.lnk" "$INSTDIR\Desinstaller.exe"
 SectionEnd
 
-Function RunSetup
-  ExecShell "open" "$INSTDIR\installer.bat" "" SW_SHOWNORMAL
-FunctionEnd
+Section "Lancer JobHunter au démarrage de Windows" SecStartup
+  SectionIn 1
+SectionEnd
+
+Section "-MiseEnRoute" SecSetup
+  ${IfNot} ${Silent}
+    ; préférence de démarrage (data\demarrage.json), relue par setup.ps1 et par Réglages > Avancé
+    CreateDirectory "$INSTDIR\data"
+    ${If} ${SectionIsSelected} ${SecStartup}
+      FileOpen $4 "$INSTDIR\data\demarrage.json" w
+      FileWrite $4 '{"demarrage_windows": true}'
+    ${Else}
+      FileOpen $4 "$INSTDIR\data\demarrage.json" w
+      FileWrite $4 '{"demarrage_windows": false}'
+    ${EndIf}
+    FileClose $4
+    Delete "$SMSTARTUP\JobHunter.lnk"
+    !insertmacro EtapeSetup 1 "Arrêt de JobHunter"
+    !insertmacro EtapeSetup 2 "Python (peut prendre quelques minutes)"
+    !insertmacro EtapeSetup 3 "Chromium"
+    !insertmacro EtapeSetup 4 "Fichiers de configuration"
+    !insertmacro EtapeSetup 5 "Base de données et vérifications"
+    !insertmacro EtapeSetup 6 "Raccourcis"
+  ${EndIf}
+SectionEnd
 
 ; Mise à jour intégrée (Setup lancé en silencieux par JobHunter) : nouvelles bibliothèques puis réouverture
 Function .onInstSuccess
