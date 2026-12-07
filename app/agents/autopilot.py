@@ -237,11 +237,12 @@ def send_by_form(offer: Offer, c: dict, headless: bool = True) -> tuple[str, dic
     d = _applicant(offer)
     answerer = make_answerer(offer, get_profile(), "auto")
     out_dir = d.cv_path.parent if d.cv_path else get_settings().output_dir
+    c_criteres = load_criteres()   # contrat refusé lu sur la page de l'offre avant tout remplissage
     with tempfile.TemporaryDirectory(prefix="jh_auto_") as profile_dir:
         outcome, report, shot = fill_and_wait(
             offer.apply_url or offer.url, d, ats_type=offer.ats_type, mode="auto", headless=headless,
             check_consents=bool(c["cocher_consentements"]), screenshot_dir=out_dir, user_data_dir=Path(profile_dir),
-            answerer=answerer, on_step=lambda texte: envoi.etape(offer.id, texte),
+            answerer=answerer, on_step=lambda texte: envoi.etape(offer.id, texte), criteres=c_criteres,
         )
     return outcome, report.as_dict(), shot
 
@@ -283,7 +284,16 @@ def send_one(db: Session, offer: Offer, c: dict, notify=None) -> str:
         envoi.fin(offer.id)
         return "error"
 
-    if outcome == "submitted":
+    if outcome == "contrat_refuse":
+        # La page de l'offre indique un contrat refusé (stage, alternance…) : rien n'a été rempli, l'offre part en Rejetées
+        a.auto_send_at = None
+        reasons = report.get("blocked") or [outcome]
+        a.send_log = "Non envoyée : " + " ; ".join(reasons)
+        offer.set_status(OfferStatus.REJECTED,
+                         f"Contrat refusé d'après la page de candidature ({report.get('contrat_detecte')})", force=True)
+        notify(f"⛔ Candidature arrêtée : {label}\nLa page de l'offre indique un contrat que tu refuses "
+               f"({report.get('contrat_detecte')}). L'offre est passée en Rejetées.\n{offer_link(offer.id)}")
+    elif outcome == "submitted":
         a.applied_at = utcnow()
         a.auto_send_at = None
         if shot:

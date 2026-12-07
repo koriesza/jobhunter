@@ -171,3 +171,56 @@ Corrections à faire dans `app/type_contrat.py` (indices trop larges : ils rejet
    « Vous avez réalisé un stage de fin d'études de 6 mois. CDI. » → None, et
    « Vous encadrerez deux personnes en alternance. » → None).
 5. Lance `.venv\Scripts\python.exe -m pytest -q tests/test_tri_offres.py`, corrige, puis la suite complète.
+
+## Complément (essai 3, nouvelle demande validée) — garde-fou au remplissage, lecteur Workday retiré
+
+Constat : Workday répond HTTP 429 au User-Agent de JobHunter ; le lecteur `app/agents/workday.py` ne marche donc pas en
+réel. On ne contourne pas ce blocage (pas de User-Agent de navigateur). À la place : la page de candidature, déjà ouverte
+dans Chromium par l'exécuteur, est lue avant tout remplissage.
+
+Fichiers de ce complément, et seulement eux :
+`app/agents/executor.py`, `app/agents/autopilot.py`, `app/agents/enrich.py`, `app/agents/workday.py` (supprimé),
+`tests/test_tri_offres.py`, `tests/test_executor.py` (ajout de tests seulement).
+
+1. Retirer le lecteur Workday :
+   - supprime `app/agents/workday.py` ;
+   - `app/agents/enrich.py` : retire l'import `workday`, le paramètre `workday=None` d'`enrich_offer`, le bloc qui l'utilise,
+     le `wd = workday.WorkdayReader()` et `workday=wd` dans `enrich_partial_offers` (retour exact au code d'avant pour ce fichier) ;
+   - `tests/test_tri_offres.py` : retire `test_cxs_url`, `test_lire_avec_fixture`, l'import `workday`, `URL_CXS`
+     (garde la fixture JSON : elle sert aux tests de `detecter`).
+
+2. `app/agents/executor.py` :
+   - `FillReport` : nouveau champ `contrat_detecte: Optional[str] = None` (ex. « Stage : durée du stage : 5 à 6 mois… »),
+     ajouté à `as_dict()`.
+   - nouvelle fonction `contrat_refuse_sur_page(page, criteres: dict) -> Optional[str]` :
+     attend `page.wait_for_load_state("networkidle", timeout=8000)` dans un try/except (les pages Workday se remplissent en
+     JavaScript), lit `page.inner_text("body", timeout=5000)` (try/except : texte vide si échec), puis
+     `d = type_contrat.detecter(texte)` ; renvoie `f"{d[0]} : {d[1]}"` si `d` et `type_contrat.exclu(d[0], criteres)`, sinon None.
+   - `fill_and_wait` : nouveau paramètre `criteres: Optional[dict] = None`. S'il est fourni, appelle
+     `contrat_refuse_sur_page` (a) juste après `page.goto(url, ...)`, AVANT `adapter.open_form(page)` (la description est sur la
+     page de l'offre, pas forcément sur celle du formulaire), et (b) dans la branche Jooble, après être arrivé chez l'employeur
+     (après `adapter = pick_adapter(page.url)`), avant le second `open_form`. Si l'un renvoie un texte :
+     `report = FillReport(contrat_detecte=texte, blocked=[f"contrat refusé d'après la page de l'offre ({texte})"])`,
+     `ctx.close()`, et `return "contrat_refuse", report, None`. Rien n'est rempli, aucune capture.
+     Ajoute « contrat_refuse » à la liste des issues dans la docstring.
+3. `executor.run_for_offer` : passe `criteres=load_criteres()` à `fill_and_wait`. Si `outcome == "contrat_refuse"` :
+   `offer.application.filled_at = None`, `offer.application.send_log = "Non envoyée : " + report.blocked[0]`,
+   `offer.set_status(OfferStatus.REJECTED, f"Contrat refusé d'après la page de candidature ({report.contrat_detecte})", force=True)`,
+   et `notify(f"⛔ Candidature arrêtée : {title} — {company}\nLa page de l'offre indique un contrat que tu refuses ({report.contrat_detecte}). "
+   f"L'offre est passée en Rejetées.\n{offer_link(offer_id)}")`.
+4. `autopilot.send_by_form` : passe `criteres=c_criteres` (= `load_criteres()`) à `fill_and_wait`. `send_one` : si
+   `outcome == "contrat_refuse"` → `a.auto_send_at = None`, `a.send_log = "Non envoyée : " + raisons`,
+   `offer.set_status(OfferStatus.REJECTED, "Contrat refusé d'après la page de candidature (...)", force=True)`,
+   notification « ⛔ Candidature arrêtée … passée en Rejetées » (pas le message « Pour finir : clique Remplir le formulaire »).
+   `send_by_form` renvoie `report.as_dict()` : lis `report.get("contrat_detecte")`.
+5. Tests :
+   - `tests/test_executor.py` (ou `test_tri_offres.py`) : `contrat_refuse_sur_page` avec un faux objet page (méthodes
+     `wait_for_load_state` et `inner_text`) servant le texte de la fixture → texte commençant par « Stage » ; avec un texte de CDI → None ;
+     avec des critères sans « stage » dans exclusions_titre ni contrat.refuses → None.
+   - `fill_and_wait` avec Playwright headless sur une page locale (`file://` d'un HTML temporaire contenant « Type de recrutement : Stage »
+     et un formulaire), `criteres` = critères de test, `mode="auto"` → issue "contrat_refuse" et `report.filled` vide. Inspire-toi de
+     `tests/test_answerer.py` (qui lance déjà `fill_and_wait` en headless) ; si Chromium manque, `pytest.skip` comme lui.
+   - `autopilot.send_one` avec `send_by_form` monkeypatché pour renvoyer `("contrat_refuse", {"blocked": [...], "contrat_detecte": "Stage : ..."}, None)`
+     → offre REJECTED, `auto_send_at` None, notification contenant « Candidature arrêtée ».
+
+Lance `.venv\Scripts\python.exe -m pytest -q` en entier à la fin (604 tests avant ce complément, moins les 2 tests Workday retirés).

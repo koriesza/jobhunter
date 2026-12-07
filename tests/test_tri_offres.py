@@ -1,14 +1,13 @@
-"""Lot 3 — tri-offres : stage/alternance détectés dans l'annonce (hors titre), lecture Workday (CXS),
-compétences composées prouvées par le profil (« B2B SaaS »), « working student » exclu du titre,
-migration de criteres.yaml (working student ajouté après werkstudent)."""
+"""Lot 3 — tri-offres : stage/alternance détectés dans l'annonce (hors titre), compétences composées
+prouvées par le profil (« B2B SaaS »), « working student » exclu du titre, migration de criteres.yaml
+(working student ajouté après werkstudent). La fixture workday_stage_bdf.json sert de texte d'annonce
+pour les tests de détection (le lecteur CXS a été retiré : Workday répond 429 au User-Agent de JobHunter)."""
 import json
 from pathlib import Path
 
-import httpx
 import yaml
 
 from app import ats, type_contrat
-from app.agents import workday
 from app.agents.scorer import ScorerAgent
 from app.agents.sourcer import html_to_text, title_excluded
 from app.config import load_criteres
@@ -18,8 +17,6 @@ from tests.conftest import FakeLLM
 
 FIXTURE = Path(__file__).parent / "fixtures" / "workday_stage_bdf.json"
 URL_304 = ("https://bdf.wd103.myworkdayjobs.com/recrutement-banque-de-france/job/PARIS/"
-           "Automatisation-IA-de-process-en-Cyberscurit-H-F_JR101806")
-URL_CXS = ("https://bdf.wd103.myworkdayjobs.com/wday/cxs/bdf/recrutement-banque-de-france/job/PARIS/"
            "Automatisation-IA-de-process-en-Cyberscurit-H-F_JR101806")
 TITRE_304 = "Automatisation IA de process en Cybersécurité H/F"
 
@@ -74,28 +71,7 @@ def test_filtre_dur_contrat_detecte_dans_l_annonce():
     assert r is None or not r.startswith("Contrat refusé")
 
 
-# ───────────────────────── 3. Workday (API CXS) ─────────────────────────
-
-def test_cxs_url():
-    assert workday.cxs_url(URL_304) == URL_CXS
-    assert workday.cxs_url(
-        "https://bdf.wd103.myworkdayjobs.com/fr-FR/recrutement-banque-de-france/job/PARIS/"
-        "Automatisation-IA-de-process-en-Cyberscurit-H-F_JR101806?foo=1#bar") == URL_CXS
-    assert workday.cxs_url("https://example.org/offre") is None
-
-
-def test_lire_avec_fixture():
-    fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
-    client = httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, json=fixture)))
-    champs = workday.lire(URL_304, client=client)
-    assert champs is not None
-    assert "Durée du stage" in champs["description"] and len(champs["description"]) > 300
-    assert champs["title"] == TITRE_304 and champs["location"] == "PARIS"
-    assert champs["contract_type"] is None                      # timeType vide
-    assert champs["apply_url"] == URL_304
-
-
-# ───────────────────────── 4. Compétences composées ─────────────────────────
+# ───────────────────────── 3. Compétences composées ─────────────────────────
 
 def _profil_competences() -> MasterProfile:
     return MasterProfile.model_validate({
@@ -119,7 +95,7 @@ def test_proven_in_profile_competences_composees():
     assert not ats.proven_in_profile("B2C SaaS", corpus, competences)
 
 
-# ───────────────────────── 5. « Working student » exclu du titre ─────────────────────────
+# ───────────────────────── 4. « Working student » exclu du titre ─────────────────────────
 
 def test_working_student_exclu_du_titre():
     c = load_criteres()
@@ -133,7 +109,7 @@ def test_working_student_exclu_du_titre():
     assert raison is not None and raison.startswith("Titre exclu")
 
 
-# ───────────────────────── 6. Migration criteres.yaml ─────────────────────────
+# ───────────────────────── 5. Migration criteres.yaml ─────────────────────────
 
 def test_migration_ajoute_working_student_apres_werkstudent():
     from app import migration

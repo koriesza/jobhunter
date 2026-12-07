@@ -32,7 +32,8 @@ from typing import Callable, Optional
 
 from playwright.sync_api import Locator, Page, sync_playwright
 
-from app.config import get_settings
+from app import type_contrat
+from app.config import get_settings, load_criteres
 
 log = logging.getLogger("executor")
 
@@ -71,12 +72,14 @@ class FillReport:
     to_review: list[str] = field(default_factory=list)          # réponses rédigées ou incertaines : à relire
     questions: list[dict] = field(default_factory=list)         # détail question par question
     remembered: int = 0                                         # réponses ajoutées à reponses_validees.json
+    contrat_detecte: Optional[str] = None                       # ex. « Stage : durée du stage : 5 à 6 mois… »
 
     def as_dict(self) -> dict:
         return {"filled": self.filled, "uploaded": self.uploaded, "left_for_you": self.left_for_you,
                 "submit_found": self.submit_found, "consents_checked": self.consents_checked,
                 "blocked": self.blocked, "confirmed": self.confirmed, "answered": self.answered,
-                "to_review": self.to_review, "questions": self.questions, "remembered": self.remembered}
+                "to_review": self.to_review, "questions": self.questions, "remembered": self.remembered,
+                "contrat_detecte": self.contrat_detecte}
 
 
 # ───────────────────────── Reconnaissance des champs ─────────────────────────
@@ -513,6 +516,25 @@ FORM_PROBLEMS_JS = """btn => {
 }"""
 
 
+def contrat_refuse_sur_page(page: Page, criteres: dict) -> Optional[str]:
+    """Lit la page de l'offre déjà ouverte et y détecte un contrat refusé (« Type de recrutement : Stage »).
+    Renvoie « Stage : extrait… » si le type détecté est refusé par criteres.yaml, sinon None.
+    Ne lève jamais d'exception (page encore en chargement, JavaScript…)."""
+    try:
+        page.wait_for_load_state("networkidle", timeout=8000)   # les pages Workday se remplissent en JS
+    except Exception as e:  # noqa: BLE001
+        log.info("contrat_refuse_sur_page : networkidle non atteint (%s)", e)
+    try:
+        texte = page.inner_text("body", timeout=5000)
+    except Exception as e:  # noqa: BLE001 — texte vide si la page reste illisible
+        log.info("contrat_refuse_sur_page : texte illisible (%s)", e)
+        texte = ""
+    d = type_contrat.detecter(texte)
+    if d and type_contrat.exclu(d[0], criteres):
+        return f"{d[0]} : {d[1]}"
+    return None
+
+
 def fill_and_wait(
     url: str,
     data: ApplicantData,
@@ -529,11 +551,16 @@ def fill_and_wait(
     check_consents: bool = False,
     answerer=None,                               # app.agents.answerer.Answerer : questions personnalisées
     on_step: Optional[Callable[[str], None]] = None,   # étape en cours, affichée en direct sur la fiche
+    criteres: Optional[dict] = None,            # criteres.yaml : contrat refusé lu sur la page de l'offre
 ) -> tuple[str, FillReport, Optional[Path]]:
-    """Retourne (issue, rapport, capture) ; issue ∈ {"submitted", "cancelled", "timeout", "blocked"}.
+    """Retourne (issue, rapport, capture) ; issue ∈ {"submitted", "cancelled", "timeout", "blocked",
+    "contrat_refuse"}.
 
     mode="auto" (pilote automatique) : aucune attente humaine. Envoi seulement si le formulaire est
-    complet et sans CAPTCHA ; sinon issue "blocked" avec les raisons dans report.blocked."""
+    complet et sans CAPTCHA ; sinon issue "blocked" avec les raisons dans report.blocked.
+
+    Si `criteres` est fourni, la page de l'offre est lue avant tout remplissage : un contrat qui y est
+    détecté et refusé (stage, alternance…) arrête tout — issue "contrat_refuse", rien n'est rempli."""
     screenshot_dir = screenshot_dir or get_settings().output_dir
     user_data_dir = user_data_dir or get_settings().data_dir / "browser_profile"
     adapter = pick_adapter(url, ats_type)
@@ -553,8 +580,25 @@ def fill_and_wait(
         )
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         page.expose_function("__jhSubmitted", on_submit)
+
+        def _contrat_refuse() -> Optional[tuple[str, FillReport, None]]:
+            """Vérifie la page de l'offre AVANT tout remplissage : un contrat qui y est détecté et refusé
+            (stage, alternance…) arrête tout — rien n'est rempli, aucune capture."""
+            if criteres is None:
+                return None
+            refuse = contrat_refuse_sur_page(page, criteres)
+            if not refuse:
+                return None
+            report = FillReport(contrat_detecte=refuse,
+                                blocked=[f"contrat refusé d'après la page de l'offre ({refuse})"])
+            return "contrat_refuse", report, None
+
         step("Ouverture de la page de candidature")
         page.goto(url, wait_until="domcontentloaded")
+        early = _contrat_refuse()   # la description est sur la page de l'offre, pas forcément sur celle du formulaire
+        if early:
+            ctx.close()
+            return early
         adapter.open_form(page)
         page.wait_for_load_state("domcontentloaded")
         if adapter.name == "jooble":
@@ -562,6 +606,10 @@ def fill_and_wait(
             adapter = pick_adapter(page.url)
             adapter.defer_questions = answerer is not None
             if adapter.name != "jooble":
+                early = _contrat_refuse()   # arrivé chez l'employeur : même vérification sur sa page
+                if early:
+                    ctx.close()
+                    return early
                 adapter.open_form(page)
                 page.wait_for_load_state("domcontentloaded")
 
@@ -883,12 +931,19 @@ def run_for_offer(offer_id: int, mode: str = "dashboard", headless: bool = False
 
     outcome, report, shot = fill_and_wait(
         url, data, ats_type=ats, mode=mode, poll_decision=poll, on_ready=on_ready, on_blocked=on_blocked,
-        screenshot_dir=cv.parent if cv else None, headless=headless, answerer=answerer,
+        screenshot_dir=cv.parent if cv else None, headless=headless, answerer=answerer, criteres=load_criteres(),
     )
 
     with session_scope() as db:
         offer = db.get(Offer, offer_id)
-        if outcome == "submitted":
+        if outcome == "contrat_refuse":
+            offer.application.filled_at = None
+            offer.application.send_log = "Non envoyée : " + report.blocked[0]
+            offer.set_status(OfferStatus.REJECTED,
+                             f"Contrat refusé d'après la page de candidature ({report.contrat_detecte})", force=True)
+            notify(f"⛔ Candidature arrêtée : {title} — {company}\nLa page de l'offre indique un contrat que tu "
+                   f"refuses ({report.contrat_detecte}). L'offre est passée en Rejetées.\n{offer_link(offer_id)}")
+        elif outcome == "submitted":
             a = offer.application
             a.applied_at = datetime.now(timezone.utc)
             a.submission_screenshot = shot.relative_to(s.data_dir).as_posix() if shot else None
@@ -900,7 +955,8 @@ def run_for_offer(offer_id: int, mode: str = "dashboard", headless: bool = False
             notify(f"✅ Candidature envoyée : {title} — {company}{doubt}\n{offer_link(offer_id)}")
         else:
             offer.application.filled_at = None
-            print(f"Rien n'a été envoyé ({outcome}). L'offre reste APPROVED.")
+            if outcome != "contrat_refuse":   # déjà passée en Rejetées avec sa notification
+                print(f"Rien n'a été envoyé ({outcome}). L'offre reste APPROVED.")
     return outcome
 
 
