@@ -22,7 +22,7 @@ def fichier(tmp_path, monkeypatch):
 
 def test_classique_par_defaut(fichier, client):
     assert theme.actuel() == "classique"
-    assert '<html lang="fr" data-theme="classique">' in client.get("/wiki").text
+    assert '<html lang="fr" data-theme="classique" data-mode="systeme">' in client.get("/wiki").text
 
 
 def test_onglet_theme_dans_les_reglages(fichier, client):

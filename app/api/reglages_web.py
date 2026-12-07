@@ -166,6 +166,8 @@ def _context(**extra: Any) -> dict:
         "telegram_bot": nom_du_bot(s.telegram_bot_token) if s.telegram_bot_token else None,
         "themes": T.THEMES,
         "theme_actuel": T.actuel(),
+        "modes": T.MODES,
+        "mode_actuel": T.mode_actuel(),
         "demarrage_actif": demarrage.est_actif(),
         "demarrage_disponible": demarrage.disponible(),
     }
@@ -357,7 +359,10 @@ async def save_connexions(request: Request):
 async def save_theme(request: Request):
     form = await request.form()
     try:
-        T.choisir(str(form.get("theme", "")))
+        if "theme" in form:
+            T.choisir(str(form.get("theme", "")))
+        if "mode" in form:
+            T.choisir_mode(str(form.get("mode", "")))
     except ValueError as e:
         return _error(request, "theme", e)
     return _saved("theme")

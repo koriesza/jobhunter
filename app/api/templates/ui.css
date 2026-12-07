@@ -32,46 +32,80 @@
   --green-50: #dff8e6;  --green-500: #0fa05c;  --green-800: #036639;
   --red-50: #ffedeb;    --red-500: #db423c;    --red-700: #b02b27;
   --teal-50: #d7f8f5;   --teal-300: #a0dbd6;   --teal-500: #18a7a1;   --teal-800: #006262;
+
+  /* Primitives sombres : 2e valeur des light-dark() des tokens de rôle (section 2) */
+  --d-bg: #0f141b;
+  --d-surface: #161c25;
+  --d-sunken: #0b0f15;
+  --d-hover: #1e2631;
+  --d-selected: #1f2a44;
+  --d-track: #263040;
+  --d-border: #2a3340;
+  --d-border-strong: #3a4554;
+  --d-border-input: #5f6a79;
+  --d-text: #e8ecf2;
+  --d-text-2: #cdd4de;
+  --d-text-muted: #9aa4b2;
+  --d-icon: #8a94a3;
+  --d-accent: #4a62d0;
+  --d-accent-hover: #5b72dc;
+  --d-accent-soft: #1c2540;
+  --d-link: #9db0ff;
+  --d-focus: #7f95f0;
+  --d-score-lo: #4a5462;
+  --d-neutral-bg: #232b36;  --d-neutral-fg: #d5dbe3;  --d-neutral-dot: #7d8794;
+  --d-gate-bg: #3a2a0c;     --d-gate-fg: #ffcf7a;     --d-gate-line: #7a5a1c;
+  --d-flight-bg: #0f2a40;   --d-flight-fg: #8fd0ff;
+  --d-done-bg: #0d2e1d;     --d-done-fg: #7fe0a8;
+  --d-stop-bg: #3a1515;     --d-stop-fg: #ff9d97;
+  --d-win-bg: #0b2e2d;      --d-win-fg: #7fe3dc;      --d-win-line: #1d5f5b;
 }
 
 /* ───────────── 2. Tokens de rôle ───────────── */
+/* Chaque token de couleur vaut light-dark(clair, sombre) : la branche choisie dépend du color-scheme
+   de <html>, réglé par data-mode juste après ce bloc. */
 :root {
-  color-scheme: light;
+  --c-bg: light-dark(var(--n-25), var(--d-bg));
+  --c-surface: light-dark(var(--n-0), var(--d-surface));
+  --c-sunken: light-dark(var(--n-50), var(--d-sunken));
+  --c-hover: light-dark(var(--n-50), var(--d-hover));
+  --c-selected: light-dark(var(--ink-100), var(--d-selected));
+  --c-track: light-dark(var(--n-100), var(--d-track));
 
-  --c-bg: var(--n-25);
-  --c-surface: var(--n-0);
-  --c-sunken: var(--n-50);
-  --c-hover: var(--n-50);
-  --c-selected: var(--ink-100);
-  --c-track: var(--n-100);
+  --c-border: light-dark(var(--n-200), var(--d-border));
+  --c-border-strong: light-dark(var(--n-300), var(--d-border-strong));
+  --c-border-input: light-dark(var(--n-400), var(--d-border-input));          /* 3,4:1 sur blanc */
 
-  --c-border: var(--n-200);
-  --c-border-strong: var(--n-300);
-  --c-border-input: var(--n-400);          /* 3,4:1 sur blanc */
+  --c-text: light-dark(var(--n-900), var(--d-text));                  /* 17,3:1 */
+  --c-text-2: light-dark(var(--n-800), var(--d-text-2));
+  --c-text-muted: light-dark(var(--n-600), var(--d-text-muted));            /* 6,3:1 sur blanc, 5,2:1 sur ligne sélectionnée */
+  --c-icon: light-dark(var(--n-500), var(--d-icon));
 
-  --c-text: var(--n-900);                  /* 17,3:1 */
-  --c-text-2: var(--n-800);
-  --c-text-muted: var(--n-600);            /* 6,3:1 sur blanc, 5,2:1 sur ligne sélectionnée */
-  --c-icon: var(--n-500);
+  --c-accent: light-dark(var(--ink-600), var(--d-accent));              /* blanc dessus : 6,3:1 */
+  --c-accent-hover: light-dark(var(--ink-700), var(--d-accent-hover));
+  --c-accent-soft: light-dark(var(--ink-50), var(--d-accent-soft));
+  --c-link: light-dark(var(--ink-650), var(--d-link));
+  --c-focus: light-dark(var(--ink-400), var(--d-focus));
 
-  --c-accent: var(--ink-600);              /* blanc dessus : 6,3:1 */
-  --c-accent-hover: var(--ink-700);
-  --c-accent-soft: var(--ink-50);
-  --c-link: var(--ink-650);
-  --c-focus: var(--ink-400);
+  /* Texte « sur » une couleur pleine, voile de la barre d'action, hover de la porte humaine */
+  --c-on-accent: #fff;                                       /* identique clair et sombre : 5,3:1 sur --d-accent */
+  --c-on-danger: light-dark(#fff, var(--n-900));
+  --c-on-text: light-dark(#fff, var(--n-900));
+  --st-gate-hover: light-dark(#ffe6b3, #4a3510);
+  --c-veil: light-dark(rgb(255 255 255 / 0.94), rgb(22 28 37 / 0.94));
 
   /* Score : échelle de gris volontaire, pour ne jamais concurrencer les statuts */
-  --c-score-hi: var(--n-900);
-  --c-score-mid: var(--n-500);
-  --c-score-lo: var(--n-300);
+  --c-score-hi: light-dark(var(--n-900), var(--d-text));
+  --c-score-mid: light-dark(var(--n-500), var(--d-icon));
+  --c-score-lo: light-dark(var(--n-300), var(--d-score-lo));
 
-  /* Statuts du pipeline : fond / texte / pastille */
-  --st-neutral-bg: var(--n-50);    --st-neutral-fg: var(--n-800);   --st-neutral-dot: var(--n-400);
-  --st-gate-bg: var(--amber-50);   --st-gate-fg: var(--amber-800);  --st-gate-dot: var(--amber-500);  --st-gate-line: var(--amber-300);
-  --st-flight-bg: var(--blue-50);  --st-flight-fg: var(--blue-800); --st-flight-dot: var(--blue-500);
-  --st-done-bg: var(--green-50);   --st-done-fg: var(--green-800);  --st-done-dot: var(--green-500);
-  --st-stop-bg: var(--red-50);     --st-stop-fg: var(--red-700);    --st-stop-dot: var(--red-500);
-  --st-win-bg: var(--teal-50);     --st-win-fg: var(--teal-800);    --st-win-dot: var(--teal-500);   --st-win-line: var(--teal-300);
+  /* Statuts du pipeline : fond / texte / pastille (pastille identique en clair et en sombre) */
+  --st-neutral-bg: light-dark(var(--n-50), var(--d-neutral-bg));    --st-neutral-fg: light-dark(var(--n-800), var(--d-neutral-fg));   --st-neutral-dot: light-dark(var(--n-400), var(--d-neutral-dot));
+  --st-gate-bg: light-dark(var(--amber-50), var(--d-gate-bg));   --st-gate-fg: light-dark(var(--amber-800), var(--d-gate-fg));  --st-gate-dot: var(--amber-500);  --st-gate-line: light-dark(var(--amber-300), var(--d-gate-line));
+  --st-flight-bg: light-dark(var(--blue-50), var(--d-flight-bg));  --st-flight-fg: light-dark(var(--blue-800), var(--d-flight-fg)); --st-flight-dot: var(--blue-500);
+  --st-done-bg: light-dark(var(--green-50), var(--d-done-bg));   --st-done-fg: light-dark(var(--green-800), var(--d-done-fg));  --st-done-dot: var(--green-500);
+  --st-stop-bg: light-dark(var(--red-50), var(--d-stop-bg));     --st-stop-fg: light-dark(var(--red-700), var(--d-stop-fg));    --st-stop-dot: var(--red-500);
+  --st-win-bg: light-dark(var(--teal-50), var(--d-win-bg));     --st-win-fg: light-dark(var(--teal-800), var(--d-win-fg));    --st-win-dot: var(--teal-500);   --st-win-line: light-dark(var(--teal-300), var(--d-win-line));
 
   /* Typographie */
   --font-ui: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
@@ -99,6 +133,13 @@
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
   --topbar-h: 56px;
 }
+
+/* Mode clair / sombre : c'est le color-scheme de <html> qui choisit la branche des light-dark() ci-dessus.
+   « Liquid glass » reste clair (son fond est un dégradé clair) : sa règle, plus spécifique et placée après, gagne. */
+html[data-mode=clair]   { color-scheme: light; }
+html[data-mode=sombre]  { color-scheme: dark; }
+html[data-mode=systeme] { color-scheme: light dark; }   /* suit prefers-color-scheme */
+html[data-theme=verre]  { color-scheme: light; }
 
 /* ───────────── 3. Base ───────────── */
 *, *::before, *::after { box-sizing: border-box; }
@@ -171,7 +212,7 @@ kbd {
 .btn .icon { margin-inline-start: -2px; }
 .btn:not(:disabled):active { scale: 0.96; }
 .btn:disabled { opacity: 0.55; cursor: progress; }
-.btn-primary { --btn-bg: var(--c-accent); --btn-fg: #fff; --btn-bd: var(--c-accent); }
+.btn-primary { --btn-bg: var(--c-accent); --btn-fg: var(--c-on-accent); --btn-bd: var(--c-accent); }
 .btn-danger { --btn-fg: var(--st-stop-fg); }
 .btn-quiet { --btn-bd: transparent; --btn-bg: transparent; --btn-fg: var(--c-text-2); }
 .btn-sm { min-height: 28px; padding: 3px 10px; font-size: var(--fs-13); }
@@ -286,7 +327,7 @@ label, .label { display: block; font-size: var(--fs-13); font-weight: 500; color
 }
 .stage[aria-current=page] { box-shadow: inset 0 -3px 0 var(--c-accent); }
 .stage[data-in-view] { box-shadow: inset 0 -3px 0 var(--c-border-strong); }
-@media (hover: hover) { .stage:hover { background: var(--c-hover); } .stage[data-tone=gate][data-has]:hover { background: #ffe6b3; } }
+@media (hover: hover) { .stage:hover { background: var(--c-hover); } .stage[data-tone=gate][data-has]:hover { background: var(--st-gate-hover); } }
 @media (max-width: 1100px) {
   .pipeline { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .stage, .stage-out { border-block-end: 1px solid var(--c-border); }
@@ -304,7 +345,7 @@ label, .label { display: block; font-size: var(--fs-13); font-weight: 500; color
 .stage-bar-fill { position: relative; display: block; height: 100%; width: 0; border-radius: inherit;
   background: var(--c-accent); transition: width .6s ease; overflow: hidden; }
 .stage.is-working .stage-bar-fill::after { content: ""; position: absolute; inset: 0;
-  background: linear-gradient(90deg, transparent, rgb(255 255 255 / .55), transparent);
+  background: linear-gradient(90deg, transparent, light-dark(rgb(255 255 255 / .55), rgb(255 255 255 / .08)), transparent);
   animation: jh-reflet 1.4s linear infinite; }
 .stage.is-working .stage-bar::before { content: ""; position: absolute; inset-block: 0; width: 30%;
   background: linear-gradient(90deg, transparent, color-mix(in srgb, currentColor 25%, transparent), transparent);
@@ -352,7 +393,7 @@ label, .label { display: block; font-size: var(--fs-13); font-weight: 500; color
   background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 999px;
   cursor: pointer; text-decoration: none;
 }
-.chip[aria-pressed=true] { background: var(--c-text); color: #fff; border-color: var(--c-text); }
+.chip[aria-pressed=true] { background: var(--c-text); color: var(--c-on-text); border-color: var(--c-text); }
 .chip[aria-pressed=true] .num { color: inherit; }
 .chip .num { color: var(--c-text); font-weight: 600; }
 .chip.is-error .icon { color: var(--st-stop-dot); }
@@ -542,7 +583,7 @@ details.inline[open] > summary { margin-block-end: var(--s-3); }
   display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap;
   margin: var(--s-4) calc(var(--s-5) * -1) calc(var(--s-5) * -1);
   padding: var(--s-3) var(--s-5);
-  background: rgb(255 255 255 / 0.94); backdrop-filter: blur(6px);
+  background: var(--c-veil); backdrop-filter: blur(6px);
   border-block-start: 1px solid var(--c-border);
   border-end-start-radius: var(--r-lg); border-end-end-radius: var(--r-lg);
 }
@@ -838,7 +879,7 @@ form[data-dirty] .save-state { color: var(--st-gate-fg); font-weight: 500; }
 .wz-steps [data-state=done] a { color: var(--st-done-fg); }
 .wz-steps [data-state=done] .wz-num { background: var(--st-done-bg); color: var(--st-done-fg); }
 .wz-steps [data-state=current] a { color: var(--c-text); border-color: var(--c-accent); font-weight: 600; }
-.wz-steps [data-state=current] .wz-num { background: var(--c-accent); color: #fff; }
+.wz-steps [data-state=current] .wz-num { background: var(--c-accent); color: var(--c-on-accent); }
 .wz-head { margin-block-end: var(--s-5); }
 .wz-head h1 { font-size: var(--fs-28); letter-spacing: -0.01em; margin-block-end: var(--s-2); }
 .wz-lead { font-size: var(--fs-16); color: var(--c-text-2); max-width: 62ch; text-wrap: pretty; margin: 0; }
@@ -907,7 +948,7 @@ form[data-dirty] .save-state { color: var(--st-gate-fg); font-weight: 500; }
 .profile-menu[open] .profile-chevron { rotate: 180deg; }
 .avatar {
   display: inline-grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 50%; overflow: hidden;
-  background: var(--c-accent); color: #fff; font-size: var(--fs-12); font-weight: 600; letter-spacing: 0.02em;
+  background: var(--c-accent); color: var(--c-on-accent); font-size: var(--fs-12); font-weight: 600; letter-spacing: 0.02em;
 }
 .avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .avatar .icon { width: 16px; height: 16px; }
@@ -992,7 +1033,7 @@ form[data-dirty] .save-state { color: var(--st-gate-fg); font-weight: 500; }
   min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
   display: inline-grid; place-items: center;
   font-size: var(--fs-12); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums;
-  color: #fff; background: var(--st-stop-fg);     /* rouge foncé : texte blanc lisible */
+  color: var(--c-on-danger); background: var(--st-stop-fg);     /* « sur » le rouge du statut stop, clair ou sombre */
 }
 .nav-badge[hidden] { display: none; }
 .notifs { max-width: 880px; margin: 0 auto; }
@@ -1106,6 +1147,11 @@ form[data-dirty] .save-state { color: var(--st-gate-fg); font-weight: 500; }
 .tag-vie { color: var(--st-flight-fg, var(--c-accent)); background: var(--st-flight-bg, var(--c-sunken)); font-weight: 600; letter-spacing: 0.02em; }
 
 /* ───────────── Réglages → Thème : choix et aperçus ───────────── */
+.mode-choices { border: 0; padding: 0; margin: var(--s-3) 0 var(--s-4); display: grid; gap: var(--s-2); }
+.mode-choices legend { padding: 0; margin-block-end: var(--s-1); font-size: var(--fs-13); font-weight: 500; color: var(--c-text-2); }
+.mode-choice { display: flex; gap: var(--s-2); align-items: flex-start; margin: 0; cursor: pointer; font-size: var(--fs-14); color: var(--c-text); }
+.mode-choice input { margin-block-start: 3px; }
+.mode-choice .hint { display: block; }
 .theme-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--s-4); border: 0; padding: 0; margin: var(--s-4) 0 0; }
 .theme-choice { display: grid; gap: var(--s-3); padding: var(--s-3); border: 1px solid var(--c-border); border-radius: var(--r-lg); cursor: pointer; background: var(--c-surface); }
 .theme-choice:has(input:checked) { border-color: var(--c-accent); box-shadow: inset 0 0 0 1px var(--c-accent); }

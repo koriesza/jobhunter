@@ -669,6 +669,15 @@
       <div class="panel">
         <h2>Apparence de JobHunter</h2>
         <p class="muted">Change seulement l’affichage : le tri des offres, les CV et les envois ne bougent pas. Le thème s’applique à toutes les pages.</p>
+        <fieldset class="mode-choices">
+          <legend>Clair ou sombre</legend>
+          {% for key, label, desc in modes %}
+          <label class="mode-choice">
+            <input type="radio" name="mode" value="{{ key }}" {% if key == mode_actuel %}checked{% endif %}>
+            <span><b>{{ label }}</b>{% if key == mode_actuel %} <span class="st" data-tone="done">utilisé</span>{% endif %}<span class="hint">{{ desc }}</span></span>
+          </label>
+          {% endfor %}
+        </fieldset>
         <fieldset class="theme-choices">
           <legend class="sr-only">Thème d’affichage</legend>
           {% for key, label, desc in themes %}
