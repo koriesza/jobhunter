@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Offre avec boutons tiers Indeed / LinkedIn</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 560px; margin: 40px auto; }
+  label { display: block; font-weight: 600; margin-top: 12px; }
+  input { width: 100%; padding: 6px; box-sizing: border-box; }
+  #f { display: none; }
+</style>
+</head>
+<body>
+<h1>Développeur Python (H/F) — CDI</h1>
+<p>Nous recrutons…</p>
+
+<!-- Boutons tiers : placés avant le formulaire, hors <form>, jamais cliqués par JobHunter -->
+<button id="indeed" type="button" class="indeed-apply-button"
+        onclick="document.body.dataset.indeed='1'">Postuler via Indeed</button>
+<a id="linkedin" href="https://www.linkedin.com/jobs/apply"
+   onclick="document.body.dataset.linkedin='1'; return false;">Apply with LinkedIn</a>
+
+<button id="ouvrir" type="button">Postuler</button>
+
+<form id="f" onsubmit="document.body.dataset.sent='1'; return false;">
+  <label for="prenom">Prénom</label>
+  <input id="prenom" name="prenom" type="text" required>
+  <label for="nom">Nom</label>
+  <input id="nom" name="nom" type="text" required>
+  <label for="email">Email</label>
+  <input id="email" name="email" type="email" required>
+  <label for="tel">Téléphone</label>
+  <input id="tel" name="tel" type="tel">
+  <label for="cv">CV</label>
+  <input id="cv" name="cv" type="file" accept=".pdf">
+  <!-- bouton tiers DANS le formulaire, avant le vrai bouton d'envoi -->
+  <button id="indeed2" type="submit" class="indeed-apply-widget">Postuler avec mon profil Indeed</button>
+  <button id="envoyer" type="submit">Envoyer ma candidature</button>
+</form>
+
+<script>
+  document.getElementById('ouvrir').addEventListener('click', () => {
+    document.getElementById('f').style.display = 'block';
+    document.getElementById('ouvrir').style.display = 'none';   // le bouton d'ouverture disparaît
+  });
+</script>
+</body>
+</html>

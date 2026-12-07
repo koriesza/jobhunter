@@ -170,6 +170,30 @@ COOKIE_REFUSE_RE = re.compile(r"^\s*(tout refuser|refuser|continuer sans accepte
 APPLY_NO_ACCOUNT_RE = re.compile(r"(postuler|candidater|continuer|apply)\s+(sans|without)\s+(compte|inscription|account)", re.I)
 APPLY_RE = re.compile(r"^\s*(je\s+)?(postuler|candidater|postule)\b|^\s*apply\b|postuler (en un clic|maintenant|à cette offre)", re.I)
 NEVER_CLICK_RE = re.compile(r"connecter|connexion|log ?in|sign ?in|cr[ée]er (un|mon) compte|inscri|sign ?up|envoyer|submit", re.I)
+# « Postuler via Indeed », « Apply with LinkedIn »… : candidature par un site tiers, jamais notre formulaire
+THIRD_PARTY_APPLY_RE = re.compile(
+    r"\b(indeed|linkedin|google|facebook|apple|hellowork|monster|glassdoor|xing|seek|jobteaser|"
+    r"welcome ?to ?the ?jungle|wttj)\b", re.I)
+# Même test côté page : l'élément lui-même (innerText, value, aria-label, title, id, className, href) ou l'un de
+# ses 4 ancêtres (id, className, href seulement — pas le innerText d'un <form> qui contiendrait toute la page)
+THIRD_PARTY_JS = r"""el => {
+  const re = /\b(indeed|linkedin|google|facebook|apple|hellowork|monster|glassdoor|xing|seek|jobteaser|welcome ?to ?the ?jungle|wttj)\b/i;
+  const self = [el.innerText, el.value, el.getAttribute('aria-label'), el.title, el.id, String(el.className), el.href];
+  if (self.some(s => s && re.test(s))) return true;
+  for (let p = el.parentElement, n = 0; p && n < 4; n++, p = p.parentElement) {
+    if (re.test(p.id || '') || re.test(String(p.className || '')) || re.test(p.href || '')) return true;
+  }
+  return false;
+}"""
+
+
+def _is_third_party(el: Locator) -> bool:
+    """Vrai pour un bouton « Postuler via Indeed / LinkedIn… ». En cas d'erreur : False."""
+    try:
+        return bool(el.evaluate(THIRD_PARTY_JS))
+    except Exception as e:  # noqa: BLE001 — élément illisible : on ne le traite pas comme tiers
+        log.info("_is_third_party : %s", e)
+        return False
 
 
 def _form_visible(page: Page) -> bool:
@@ -192,8 +216,8 @@ def _form_visible(page: Page) -> bool:
 
 def _click_text(page: Page, regex: re.Pattern) -> bool:
     """Clique le premier élément cliquable visible (button, a, [role=button], input[type=button]) dont le
-    texte — ou value / aria-label — correspond à `regex` sans correspondre à NEVER_CLICK_RE.
-    Renvoie True si un clic a eu lieu. Ne lève jamais d'exception."""
+    texte — ou value / aria-label — correspond à `regex` sans correspondre à NEVER_CLICK_RE ni être un
+    bouton tiers (« Postuler via Indeed »…). Renvoie True si un clic a eu lieu. Ne lève jamais d'exception."""
     try:
         candidates = page.evaluate("""() => [...document.querySelectorAll(
             'button, a, [role=button], input[type=button]')].map((el, i) => {
@@ -203,11 +227,12 @@ def _click_text(page: Page, regex: re.Pattern) -> bool:
             const f = el.form || el.closest('form');
             const sends = !!f && (el.type === 'submit' || [...f.querySelectorAll('input, textarea')].some(x =>
               ['', 'text', 'email', 'tel'].includes((x.type || '').toLowerCase()) && x.getBoundingClientRect().width > 0));
-            return {i, txt, sends, visible: r.width > 0 && r.height > 0
+            const third = (""" + THIRD_PARTY_JS + """)(el);   // « Postuler via Indeed » & co : jamais cliqué
+            return {i, txt, sends, third, visible: r.width > 0 && r.height > 0
                      && getComputedStyle(el).visibility !== 'hidden'};
         })""")
         for c in candidates:
-            if c["visible"] and not c["sends"] and c["txt"] and regex.search(c["txt"]) \
+            if c["visible"] and not c["sends"] and not c["third"] and c["txt"] and regex.search(c["txt"]) \
                     and not NEVER_CLICK_RE.search(c["txt"]):
                 page.locator("button, a, [role=button], input[type=button]").nth(c["i"]).click(timeout=3000)
                 page.wait_for_timeout(1200)
@@ -302,8 +327,10 @@ class GenericAdapter:
     def submit_button(self, page: Page) -> Optional[Locator]:
         for sel in SUBMIT_SELECTORS:
             loc = page.locator(sel)
-            if loc.count() and loc.first.is_visible():
-                return loc.first
+            for i in range(loc.count()):
+                el = loc.nth(i)
+                if el.is_visible() and not _is_third_party(el):   # jamais « Postuler via Indeed » comme envoi
+                    return el
         return None
 
     def problems(self, page: Page, btn: Optional[Locator]) -> list[str]:
@@ -335,8 +362,12 @@ class GreenhouseAdapter(GenericAdapter):
     def open_form(self, page: Page) -> None:
         btn = page.locator("button:has-text('Apply'), a:has-text('Apply'), button:has-text('Postuler')")
         if btn.count() and not page.locator("#first_name").count():
-            btn.first.click()
-            page.wait_for_timeout(800)
+            for i in range(btn.count()):
+                el = btn.nth(i)
+                if el.is_visible() and not _is_third_party(el):   # jamais « Apply with LinkedIn » & co
+                    el.click()
+                    page.wait_for_timeout(800)
+                    break
 
 
 ASHBY_PROBLEMS_JS = """() => [...document.querySelectorAll(
