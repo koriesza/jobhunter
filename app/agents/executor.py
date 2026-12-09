@@ -115,6 +115,11 @@ SUBMIT_SELECTORS = [
     "button:has-text('Envoyer')", "button:has-text('Postuler')", "button:has-text('Soumettre')",
     "button:has-text('Submit')", "button:has-text('Apply')", "button:has-text('Send application')",
 ]
+# Formulaires hors candidature (connexion, newsletter, recherche…) : jamais choisis comme bouton d'envoi
+OTHER_FORM_RE = re.compile(
+    r"login|log_in|signin|sign_in|sign-in|connexion|auto_join|newsletter|subscribe|abonn|search|recherche|alert",
+    re.I,
+)
 
 DESCRIBE_JS = """el => {
   const txt = n => (n && n.innerText || '').trim();
@@ -325,13 +330,57 @@ class GenericAdapter:
         return True
 
     def submit_button(self, page: Page) -> Optional[Locator]:
-        for sel in SUBMIT_SELECTORS:
-            loc = page.locator(sel)
-            for i in range(loc.count()):
-                el = loc.nth(i)
-                if el.is_visible() and not _is_third_party(el):   # jamais « Postuler via Indeed » comme envoi
-                    return el
-        return None
+        tag = f"{time.monotonic_ns()}"
+        filled_cand: Optional[Locator] = None
+        other_cand: Optional[Locator] = None
+        try:
+            for sel in SUBMIT_SELECTORS:
+                try:
+                    loc = page.locator(sel)
+                    count = loc.count()
+                except Exception as e:  # noqa: BLE001 — sélecteur ou page illisible : on passe au suivant
+                    log.info("submit_button (%s) : %s", sel, e)
+                    continue
+                for i in range(count):
+                    el = loc.nth(i)
+                    try:
+                        if not el.is_visible() or _is_third_party(el):   # jamais « Postuler via Indeed » comme envoi
+                            continue
+                        info = el.evaluate(
+                            """(el, tag) => {
+                              if (el.dataset.jhCand === tag) return null;
+                              el.dataset.jhCand = tag;
+                              const f = el.form || el.closest('form');
+                              return {
+                                filled: !!(f && f.querySelector('[data-jh="1"]')),
+                                action: (f && f.getAttribute('action')) || '',
+                                form_id: (f && f.id) || '',
+                              };
+                            }""",
+                            tag,
+                        )
+                    except Exception as e:  # noqa: BLE001 — candidat illisible : ignoré
+                        log.info("submit_button candidat (%s #%d) : %s", sel, i, e)
+                        continue
+                    if not info:
+                        continue
+                    if OTHER_FORM_RE.search(info["action"]) or OTHER_FORM_RE.search(info["form_id"]):
+                        continue
+                    if info["filled"] and filled_cand is None:
+                        filled_cand = el
+                        break
+                    if other_cand is None:
+                        other_cand = el
+                if filled_cand is not None:
+                    break
+        except Exception as e:  # noqa: BLE001 — submit_button ne lève jamais d'exception
+            log.info("submit_button : %s", e)
+        finally:
+            try:
+                page.evaluate("() => document.querySelectorAll('[data-jh-cand]').forEach(e => delete e.dataset.jhCand)")
+            except Exception:  # noqa: BLE001 — nettoyage optionnel
+                pass
+        return filled_cand if filled_cand is not None else other_cand
 
     def problems(self, page: Page, btn: Optional[Locator]) -> list[str]:
         """Champs obligatoires encore vides (liste vide = prêt à partir)."""
@@ -421,6 +470,33 @@ class AshbyAdapter(GenericAdapter):
         return page.evaluate(ASHBY_PROBLEMS_JS) if btn else ["bouton d'envoi introuvable"]
 
 
+class TeamtailorAdapter(GenericAdapter):
+    """*.teamtailor.com : formulaire de candidature caché derrière « Postuler », précédé d'un
+    formulaire de connexion (/auto_join) qu'il ne faut pas prendre pour l'envoi."""
+    name = "teamtailor"
+    explicit = {
+        "#candidate_first_name": "first_name",
+        "#candidate_last_name": "last_name",
+        "#candidate_email": "email",
+        "#candidate_phone": "phone",
+        "input[type=file]#candidate_resume_remote_url": "cv_path",
+    }
+
+    def submit_button(self, page: Page) -> Optional[Locator]:
+        try:
+            loc = page.locator("#job-application-form input[type=submit], #job-application-form button[type=submit]")
+            for i in range(loc.count()):
+                el = loc.nth(i)
+                try:
+                    if el.is_visible() and not _is_third_party(el):
+                        return el
+                except Exception as e:  # noqa: BLE001 — candidat illisible : ignoré
+                    log.info("TeamtailorAdapter.submit_button candidat #%d : %s", i, e)
+        except Exception as e:  # noqa: BLE001 — formulaire absent ou illisible : repli sur GenericAdapter
+            log.info("TeamtailorAdapter.submit_button : %s", e)
+        return super().submit_button(page)
+
+
 JOOBLE_SKIP_RE = re.compile(r"passer pour (l['’]instant|le moment)|continuer sans abonnement", re.I)
 
 
@@ -479,6 +555,8 @@ def pick_adapter(url: str, ats_type: Optional[str] = None) -> GenericAdapter:
         return GreenhouseAdapter()
     if ats_type == "ashby" or "ashbyhq.com" in u:
         return AshbyAdapter()
+    if ats_type == "teamtailor" or "teamtailor.com" in u:
+        return TeamtailorAdapter()
     if "jooble." in u:
         return JoobleAdapter()
     # Workday / WTTJ : comptes candidats et étapes multiples -> heuristique + finition manuelle

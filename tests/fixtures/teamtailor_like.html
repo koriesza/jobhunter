@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Offre Teamtailor — Formulaire de connexion avant la candidature</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 560px; margin: 40px auto; }
+  label { display: block; font-weight: 600; margin-top: 12px; }
+  input, textarea { width: 100%; padding: 6px; box-sizing: border-box; }
+  button, input[type=submit] { margin-top: 12px; width: auto; padding: 8px 16px; }
+</style>
+</head>
+<body>
+<form action="/fr/auto_join">
+  <label for="full_email">Espace candidat</label>
+  <input id="full_email" type="email" name="full_email">
+  <button type="submit" id="connexion">Connexion</button>
+</form>
+
+<h1>Développeur Python (H/F) — CDI</h1>
+<p>Rejoignez notre équipe technique…</p>
+
+<button id="postuler" type="button">Postuler</button>
+
+<form id="job-application-form" action="/applications" hidden>
+  <label for="candidate_first_name">Prénom *</label>
+  <input id="candidate_first_name" name="candidate[first_name]" type="text" required>
+
+  <label for="candidate_last_name">Nom *</label>
+  <input id="candidate_last_name" name="candidate[last_name]" type="text" required>
+
+  <label for="candidate_email">Email *</label>
+  <input id="candidate_email" name="candidate[email]" type="email" required>
+
+  <label for="candidate_phone">Téléphone</label>
+  <input id="candidate_phone" name="candidate[phone]" type="tel">
+
+  <label for="candidate_resume_remote_url">CV</label>
+  <input id="candidate_resume_remote_url" name="candidate[resume_remote_url]" type="file" accept=".pdf">
+
+  <label for="candidate_cover_letter">Lettre de motivation</label>
+  <textarea id="candidate_cover_letter" name="candidate[job_applications_attributes][0][cover_letter]"></textarea>
+
+  <button type="button">Postuler via LinkedIn</button>
+  <input type="submit" name="commit" id="envoyer" value="Envoyer ma candidature">
+</form>
+
+<script>
+  document.getElementById('postuler').addEventListener('click', () => {
+    document.getElementById('job-application-form').hidden = false;
+  });
+  document.querySelectorAll('form').forEach(form => {
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      document.body.dataset.sent = form.id || form.getAttribute('action') || 'form';
+    });
+  });
+</script>
+</body>
+</html>
