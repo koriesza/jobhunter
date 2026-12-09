@@ -471,3 +471,16 @@ def test_429_keenable_fetch_continue_search_et_skip_suivante(session, no_employe
         ("keenable", "/promo/v1/search"),
         ("keenable", "/promo/v1/search"),
     ]
+
+
+# 17. Offre Jooble -> pas de Keenable fetch (Jooble le refuse en 403), on passe directement à Keenable search.
+def test_jooble_saute_keenable_fetch(session, no_employer):
+    fake = FakeMonid()
+    reader = fake.reader()
+    o = _indeed(session, source="jooble", external_id="jb1",
+                url="https://fr.jooble.org/desc/-5614547467896838246?ckey=growth",
+                apply_url="https://fr.jooble.org/desc/-5614547467896838246?ckey=growth")
+    assert reader.complete(o) == "introuvable"
+    endpoints = [b["endpoint"] for _, _, b in fake.calls]
+    assert "/promo/v1/fetch" not in endpoints
+    assert endpoints[0] == "/promo/v1/search"

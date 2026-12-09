@@ -4,7 +4,7 @@ Les alertes Indeed et Jooble ne donnent qu'un extrait. Quand l'annonce n'a pas �
 (app/agents/enrich.py), ce module tente de retrouver le texte complet via Monid (api.monid.ai), qui donne
 accès avec une seule clé aux offres gratuites de deux services :
 
-  1. Keenable fetch (/promo/v1/fetch) : lit directement la page Indeed ou Jooble à partir de son URL
+  1. Keenable fetch (/promo/v1/fetch) : lit directement la page Indeed à partir de son URL (Jooble la refuse)
      (30 lectures gratuites par jour pendant la promotion).
   2. Keenable search (/promo/v1/search) : si fetch ne donne rien, cherche l'URL dans l'index Keenable
      (quota séparé de 30 lectures gratuites par jour pendant la promotion).
@@ -254,8 +254,8 @@ class MonidReader:
 
     def _from_keenable_fetch(self, offer: Offer) -> Optional[tuple[str, Optional[int], Optional[int], str]]:
         page = indeed.page_url(offer.url)
-        if not page:
-            return None
+        if not page or indeed.JOOBLE_ID.search(offer.url or ""):
+            return None                  # Jooble refuse la lecture Keenable (403) : quota gardé pour Indeed
         out = self.monid.run(
             "keenable",
             "/promo/v1/fetch",
