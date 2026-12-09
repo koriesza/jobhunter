@@ -193,6 +193,9 @@ ENV_FIELDS: list[tuple[str, str, str, str]] = [
     ("FIRECRAWL_API_KEY", "Firecrawl : clé d'API (annonces Indeed et Jooble)", "secret",
      "Compte sur firecrawl.dev, puis « API Keys » ; la clé commence par fc-. Gratuit : 1 000 annonces lues par mois. "
      "Active ensuite « Indeed et Jooble : lire l'annonce complète » dans Réglages > Sources."),
+    ("MONID_API_KEY", "Monid : clé d'API (annonces Indeed et Jooble)", "secret",
+     "Compte sur app.monid.ai, puis « API keys » ; la clé commence par monid_. Seules les offres gratuites sont "
+     "utilisées. Active ensuite « … avec Monid » dans Réglages > Sources."),
 ]
 ENV_KEYS = {k for k, *_ in ENV_FIELDS}
 SELECTS = {"LLM_PROVIDER": LLM_PROVIDERS, "MAIL_PROVIDER": ["gmail", "outlook", "autre"],
@@ -592,7 +595,7 @@ def criteres_changes(section: str, form) -> dict[tuple, Any]:
             ("sourcing", "suivre_entreprises_detectees"): checked(f, "suivre_detectees"),
             ("sourcing", "completer_offres_partielles"): checked(f, "completer_partielles"),
             ("sourcing", "max_offres_par_source"): to_int(f.get("max_par_source", 50), "Offres max par source", 1, 1000),
-        } | _agregateurs_changes(f) | _spontanees_changes(f) | _firecrawl_changes(f) | _contacts_changes(f)
+        } | _agregateurs_changes(f) | _spontanees_changes(f) | _firecrawl_changes(f) | _monid_changes(f) | _contacts_changes(f)
     if section == "envoi":
         debut = to_int(f.get("heure_debut", 9), "Heure de début", 0, 23)
         fin = to_int(f.get("heure_fin", 18), "Heure de fin", 1, 24)
@@ -658,6 +661,16 @@ def _firecrawl_changes(f) -> dict[tuple, Any]:
     from app.config import load_criteres
     out: dict[tuple, Any] = {}
     _opt(out, load_criteres() or {}, ("alertes_email", "firecrawl"), checked(f, "alertes_firecrawl"), False)
+    return out
+
+
+def _monid_changes(f) -> dict[tuple, Any]:
+    """Lecture des annonces Indeed et Jooble avec Monid (champ présent seulement dans les versions récentes du formulaire)."""
+    if "monid_form" not in f:
+        return {}
+    from app.config import load_criteres
+    out: dict[tuple, Any] = {}
+    _opt(out, load_criteres() or {}, ("alertes_email", "monid"), checked(f, "alertes_monid"), False)
     return out
 
 

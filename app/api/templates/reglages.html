@@ -237,7 +237,9 @@
         <h2>Alertes email</h2>
         <div class="switches">{{ ui.switch('alertes_actif', 'Lire les alertes emploi dans ta boîte mail', al.get('actif', true), 'Toutes les 2 h, de 7 h à 21 h. Lecture seule : rien n’est supprimé ni marqué comme lu.') }}
           <input type="hidden" name="firecrawl_form" value="1">
-          {{ ui.switch('alertes_firecrawl', 'Indeed et Jooble : lire l’annonce complète avec Firecrawl', al.get('firecrawl', false), 'Les alertes Indeed et Jooble ne donnent qu’un extrait. Si l’annonce n’est pas chez l’employeur, sa page Indeed ou Jooble est lue par Firecrawl (firecrawl.dev), depuis ses serveurs : ta box n’est pas exposée. Clé à coller dans l’onglet Connexions ; gratuit jusqu’à 1 000 annonces par mois, et seulement pour les offres qui passent tes filtres. Les conditions d’utilisation d’Indeed interdisent la lecture automatique de ses pages : à activer en connaissance de cause.' ~ ('' if has_firecrawl else ' Clé Firecrawl absente : rien ne sera lu.')) }}</div>
+          {{ ui.switch('alertes_firecrawl', 'Indeed et Jooble : lire l’annonce complète avec Firecrawl', al.get('firecrawl', false), 'Les alertes Indeed et Jooble ne donnent qu’un extrait. Si l’annonce n’est pas chez l’employeur, sa page Indeed ou Jooble est lue par Firecrawl (firecrawl.dev), depuis ses serveurs : ta box n’est pas exposée. Clé à coller dans l’onglet Connexions ; gratuit jusqu’à 1 000 annonces par mois, et seulement pour les offres qui passent tes filtres. Les conditions d’utilisation d’Indeed interdisent la lecture automatique de ses pages : à activer en connaissance de cause.' ~ ('' if has_firecrawl else ' Clé Firecrawl absente : rien ne sera lu.')) }}
+          <input type="hidden" name="monid_form" value="1">
+          {{ ui.switch('alertes_monid', 'Indeed et Jooble : chercher l’annonce complète avec Monid (Keenable, TinyFish)', al.get('monid', false), 'Si l’annonce n’est pas chez l’employeur, sa page est lue par Keenable, sinon l’annonce est cherchée sur d’autres sites (HelloWork, Glassdoor…) par TinyFish. Passe avant Firecrawl. Seulement les offres gratuites de Monid (Keenable : 30 lectures par jour pendant sa promotion), et seulement pour les offres qui passent tes filtres. Clé Monid (app.monid.ai) à coller dans l’onglet Connexions.' ~ ('' if has_monid else ' Clé Monid absente : rien ne sera lu.')) }}</div>
         <div class="grid-2">
           {{ list_field('expediteurs', 'Sites dont les alertes sont lues', al.get('expediteurs'), 'Le domaine suffit : linkedin.com, indeed.com…', 6) }}
           <div>
@@ -568,7 +570,7 @@
           ('Intelligence artificielle', ['LLM_PROVIDER','LLM_MODEL_SCORER','LLM_MODEL_WRITER','LLM_FALLBACK_MODEL','MISTRAL_API_KEY','GEMINI_API_KEY','OPENAI_API_KEY','ANTHROPIC_API_KEY','OLLAMA_BASE_URL','LLM_TIMEOUT_S','LLM_MAX_RETRIES']),
           ('Boîte mail', ['MAIL_PROVIDER','MAIL_ADDRESS','MAIL_PASSWORD','IMAP_HOST','IMAP_PORT','SMTP_HOST','SMTP_PORT','SMTP_SECURITY','MS_CLIENT_ID']),
           ('Notifications', ['NOTIFY_BY_EMAIL','DISCORD_WEBHOOK_URL','TELEGRAM_BOT_TOKEN','TELEGRAM_CHAT_ID','DASHBOARD_URL']),
-          ('Sources d’offres', ['JOOBLE_API_KEY','ADZUNA_APP_ID','ADZUNA_APP_KEY'])] %}
+          ('Sources d’offres', ['JOOBLE_API_KEY','ADZUNA_APP_ID','ADZUNA_APP_KEY','MONID_API_KEY'])] %}
       <div class="panel">
         <h2>{{ group }}</h2>
         <div class="env-grid">
