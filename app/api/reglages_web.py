@@ -159,6 +159,7 @@ def _context(**extra: Any) -> dict:
         "profil_is_example": profil_example,
         "flash": None, "active": "fonctionnalites",
         "has_firecrawl": bool(R.read_env().get("FIRECRAWL_API_KEY", "").strip()),
+        "has_monid": bool(R.read_env().get("MONID_API_KEY", "").strip()),
         "boite": _boite_context(),
         "canaux": [{"id": c, "nom": NOMS[c], "branche": c in branches} for c in ("discord", "telegram", "email")],
         "telegram_token": bool(s.telegram_bot_token),

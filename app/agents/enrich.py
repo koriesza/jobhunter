@@ -8,8 +8,8 @@ un extrait, et la candidature passerait par Indeed. Ici, pour chaque offre parti
   3. si on la trouve : annonce complète, salaire, lieu, et lien de candidature directe chez
      l'employeur (le pilote automatique peut alors remplir le formulaire) ; une offre déjà notée
      avec l'extrait est renotée.
-  4. sinon, en option (Réglages → Sources), la page Indeed de l'offre est lue avec Firecrawl
-     (app/agents/indeed.py).
+  4. sinon, en option (Réglages → Sources), l'annonce complète est cherchée via Monid (app/agents/monid.py :
+     Keenable puis TinyFish), puis à défaut la page Indeed/Jooble est lue avec Firecrawl (app/agents/indeed.py).
 Une offre LinkedIn (alerte ou ajoutée à la main) est d'abord relue sur sa page publique (app/agents/linkedin.py) :
 Firecrawl refuse LinkedIn, et le navigateur reçoit parfois la page de connexion au lieu de l'annonce.
 """
@@ -24,7 +24,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.agents import ats_boards, dedup, indeed, linkedin
+from app.agents import ats_boards, dedup, indeed, linkedin, monid
 from app.config import load_criteres
 from app.matching import (is_unknown_company, location_compatible, location_tokens, title_similarity,
                           user_place_tokens)
@@ -80,9 +80,10 @@ CLOSED_NOTE = "offre plus en ligne (clôturée)"
 
 
 def enrich_offer(db: Session, offer: Offer, cache: Optional[ats_boards.Cache] = None,
-                 reader=None, employer: bool = True, public=None) -> str:
+                 reader=None, employer: bool = True, public=None, web=None) -> str:
     """'introuvable', 'alias', 'complete', 'renoter' (voir dedup.merge) ou 'cloturee'.
-    `reader` (indeed.FirecrawlReader) : lecture de la page Indeed si l'employeur ne publie pas l'annonce.
+    `web` (monid.MonidReader) : annonce complète via Monid (Keenable puis TinyFish), avant Firecrawl.
+    `reader` (indeed.FirecrawlReader) : lecture de la page Indeed si l'employeur et Monid ne donnent rien.
     `public` (linkedin.PublicReader) : page publique d'une offre LinkedIn, lue avant de chercher l'employeur."""
     res = "introuvable"
     if employer and public is not None and public.applies(offer):
@@ -94,6 +95,8 @@ def enrich_offer(db: Session, offer: Offer, cache: Optional[ats_boards.Cache] = 
             return res
     if res == "introuvable" and employer:
         res = _from_employer(db, offer, cache)
+    if res == "introuvable" and web is not None and web.applies(offer):
+        res = web.complete(offer)
     if res == "introuvable" and reader is not None and reader.applies(offer):
         offer.firecrawl_tried_at = utcnow()
         res = reader.complete(offer)
@@ -218,6 +221,7 @@ def enrich_partial_offers(db: Session, limit: int = 50) -> list[int]:
     reader = None
     if indeed.enabled():
         reader = indeed.FirecrawlReader()
+    web = monid.MonidReader() if monid.enabled() else None
     public = linkedin.PublicReader()
 
     def due(at) -> bool:
@@ -241,7 +245,8 @@ def enrich_partial_offers(db: Session, limit: int = 50) -> list[int]:
             continue
         try:
             res = enrich_offer(db, o, cache, reader=reader if firecrawl_due(o) else None,
-                               employer=due(o.enrich_tried_at), public=public)
+                               employer=due(o.enrich_tried_at), public=public,
+                               web=web if due(o.enrich_tried_at) else None)
         except Exception as e:  # noqa: BLE001  une entreprise en panne ne bloque pas les autres
             log.warning("Complément de l'offre %s impossible : %s", o.id, e)
             res = None
@@ -256,8 +261,9 @@ def enrich_partial_offers(db: Session, limit: int = 50) -> list[int]:
     db.commit()
     if todo:
         log.info("Offres partielles : %d examinées, %d complétées, %d renotées, %d clôturées, %d sans annonce "
-                 "complète (Firecrawl : %d crédits, LinkedIn : %d pages)", len(todo), stats["complete"],
-                 stats["renoter"], stats["cloturee"], stats["introuvable"], reader.used if reader else 0, public.used)
+                 "complète (Monid : %d appels, Firecrawl : %d crédits, LinkedIn : %d pages)", len(todo),
+                 stats["complete"], stats["renoter"], stats["cloturee"], stats["introuvable"],
+                 web.used if web else 0, reader.used if reader else 0, public.used)
     return out
 
 
