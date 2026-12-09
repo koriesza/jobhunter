@@ -115,9 +115,9 @@ SUBMIT_SELECTORS = [
     "button:has-text('Envoyer')", "button:has-text('Postuler')", "button:has-text('Soumettre')",
     "button:has-text('Submit')", "button:has-text('Apply')", "button:has-text('Send application')",
 ]
-# Formulaires hors candidature (connexion, newsletter, recherche…) : jamais choisis comme bouton d'envoi
+# Formulaires hors candidature (connexion, newsletter, recherche…) : écartés en repli si aucun formulaire rempli
 OTHER_FORM_RE = re.compile(
-    r"login|log_in|signin|sign_in|sign-in|connexion|auto_join|newsletter|subscribe|abonn|search|recherche|alert",
+    r"login|log_in|signin|sign_in|sign-in|connexion|auto_join|newsletter|subscribe|abonn|(?<!re)search|recherche|alert",
     re.I,
 )
 
@@ -332,6 +332,7 @@ class GenericAdapter:
     def submit_button(self, page: Page) -> Optional[Locator]:
         tag = f"{time.monotonic_ns()}"
         filled_cand: Optional[Locator] = None
+        filled_count = 0
         other_cand: Optional[Locator] = None
         try:
             for sel in SUBMIT_SELECTORS:
@@ -352,7 +353,7 @@ class GenericAdapter:
                               el.dataset.jhCand = tag;
                               const f = el.form || el.closest('form');
                               return {
-                                filled: !!(f && f.querySelector('[data-jh="1"]')),
+                                filled: f ? f.querySelectorAll('[data-jh="1"]').length : 0,
                                 action: (f && f.getAttribute('action')) || '',
                                 form_id: (f && f.id) || '',
                               };
@@ -364,15 +365,16 @@ class GenericAdapter:
                         continue
                     if not info:
                         continue
+                    if info["filled"]:
+                        # Règle 1 (sans OTHER_FORM_RE) : si plusieurs formulaires ont reçu un champ, le plus rempli gagne
+                        if info["filled"] > filled_count:
+                            filled_cand = el
+                            filled_count = info["filled"]
+                        continue
                     if OTHER_FORM_RE.search(info["action"]) or OTHER_FORM_RE.search(info["form_id"]):
                         continue
-                    if info["filled"] and filled_cand is None:
-                        filled_cand = el
-                        break
                     if other_cand is None:
                         other_cand = el
-                if filled_cand is not None:
-                    break
         except Exception as e:  # noqa: BLE001 — submit_button ne lève jamais d'exception
             log.info("submit_button : %s", e)
         finally:

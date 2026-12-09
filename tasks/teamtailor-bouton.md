@@ -78,3 +78,16 @@ Chaque soumission de formulaire est interceptée par un script (`preventDefault`
 7. Aucun test ne clique sur un bouton d'envoi : `document.body.dataset.sent` reste absent.
 8. `pytest` complet doit passer, en particulier `tests/test_bouton_tiers.py`, `tests/test_formulaire_generique.py`,
    `tests/test_executor.py`, `tests/test_captcha_seulement.py`.
+
+## Correction après relecture (essai 2)
+Dans `GenericAdapter.submit_button`, le test `OTHER_FORM_RE` est fait AVANT la règle 1 : un formulaire rempli par
+JobHunter (`data-jh="1"`) est écarté si son `action` ou son `id` correspond au motif. Or `search` correspond aussi
+à « research » : une candidature dont l'action vaut `/jobs/42-research-engineer/applications` serait ignorée.
+- Ordre à respecter : si `info["filled"]` -> ce candidat est choisi (règle 1), sans regarder `OTHER_FORM_RE` ;
+  sinon seulement, écarter le candidat si `OTHER_FORM_RE` correspond, et garder le premier restant (règle 2).
+- `OTHER_FORM_RE` : remplacer `search` par `(?<!re)search` (et garder `recherche`).
+- Tests à ajouter dans `tests/test_teamtailor.py` (même fixture, via `page.evaluate` pour changer l'attribut) :
+  a) formulaire de candidature avec `action="/jobs/42-research-engineer/applications"`, après `fill` :
+     `GenericAdapter().submit_button` renvoie `#envoyer` ;
+  b) même action, sans `fill` : renvoie aussi `#envoyer` (le motif ne doit plus correspondre à « research ») ;
+  c) `OTHER_FORM_RE` correspond à `/fr/auto_join`, `/search`, `/recherche` et pas à `/research-engineer/applications`.

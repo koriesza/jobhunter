@@ -158,3 +158,46 @@ def test_other_form_re():
         assert OTHER_FORM_RE.search(val), val
     for val in ("/applications", "job-application-form", "/apply", "candidature"):
         assert not OTHER_FORM_RE.search(val), val
+
+
+def test_generic_submit_button_research_action_apres_fill(browser, tmp_path):
+    page = browser.new_page()
+    try:
+        page.goto(FIXTURE)
+        page.evaluate(
+            "() => document.getElementById('job-application-form')"
+            ".setAttribute('action', '/jobs/42-research-engineer/applications')"
+        )
+        adapter = GenericAdapter()
+        adapter.open_form(page)
+        adapter.fill(page, _data(tmp_path))
+        btn = adapter.submit_button(page)
+        assert btn is not None
+        assert btn.evaluate("el => el.id") == "envoyer"                  # règle 1 : formulaire rempli prioritaire
+        assert page.evaluate("() => document.body.dataset.sent ?? null") is None
+    finally:
+        page.close()
+
+
+def test_generic_submit_button_research_action_sans_fill(browser):
+    page = browser.new_page()
+    try:
+        page.goto(FIXTURE)
+        page.evaluate(
+            "() => document.getElementById('job-application-form')"
+            ".setAttribute('action', '/jobs/42-research-engineer/applications')"
+        )
+        adapter = GenericAdapter()
+        adapter.open_form(page)
+        btn = adapter.submit_button(page)
+        assert btn is not None
+        assert btn.evaluate("el => el.id") == "envoyer"                  # règle 2 : « research » non écarté
+        assert page.evaluate("() => document.body.dataset.sent ?? null") is None
+    finally:
+        page.close()
+
+
+def test_other_form_re_search_vs_research():
+    for val in ("/fr/auto_join", "/search", "/recherche"):
+        assert OTHER_FORM_RE.search(val), val
+    assert not OTHER_FORM_RE.search("/research-engineer/applications")
