@@ -9,10 +9,11 @@ Deux conditions, sans exception (sinon, pas d'envoi) :
      (garanties CNIL détaillées dans app/agents/decideurs.py).
 
 Chaque matin (8 h 20), dans la limite de `max_par_jour` :
-  * cibles : ta liste `spontanees.entreprises` (noms ou sites), puis, si `decouverte_registre` est actif, des
-    structures RÉELLES de l'annuaire officiel des entreprises (secteur, département, taille : registre.py),
-    puis, si `decouverte_ia` est actif et qu'il en manque, des structures proposées par l'IA ;
-    chaque site est OUVERT et vérifié
+  * cibles : ta liste `spontanees.entreprises` (noms ou sites), puis La Bonne Boîte si `decouverte_lbb` est actif
+    — les entreprises qui devraient recruter dans les 6 mois, France Travail (labonneboite.py) —, puis, si
+    `decouverte_registre` est actif, des structures RÉELLES de l'annuaire officiel des entreprises (secteur,
+    département, taille : registre.py), puis, si `decouverte_ia` est actif et qu'il en manque, des structures
+    proposées par l'IA ; chaque site est OUVERT et vérifié
     (une structure dont le site ne répond pas ou ne la nomme pas est écartée : l'IA ne peut rien inventer) ;
   * l'IA lit le site, dit ce que fait la structure, note l'adéquation de 1 à 5 et cite le fait précis
     qui justifie le contact ; la citation doit figurer mot pour mot sur la page, sinon elle est refusée ;
@@ -52,6 +53,7 @@ DEFAULTS: dict[str, Any] = {
     "types_structures": ["start-ups", "PME tech", "agences marketing et growth"],
     "secteurs": [], "villes": [], "poste_vise": "", "max_par_jour": 3, "note_min": 4,
     "envoi_automatique": False, "longueur_max_mots": 250,
+    "decouverte_lbb": False, "codes_rome": [],
     "decouverte_registre": False, "codes_naf": [], "tranches_effectif": [], "departements": [],
 }
 SOURCE = "spontanee"
@@ -372,12 +374,13 @@ def _names_company(html: str, e) -> bool:
 
 
 def registry_targets(c: dict, villes: list[str], want: int, get: Callable, names: set[str], domains: set[str],
-                     registry_get: Optional[Callable] = None) -> tuple[list[Cible], dict[str, Any], list[str]]:
-    """Structures de l'annuaire officiel : (cibles dont le site est trouvé, annuaire par domaine, noms sans site)."""
+                     registry_get: Optional[Callable] = None,
+                     source: Optional[Callable] = None) -> tuple[list[Cible], dict[str, Any], list[str]]:
+    """Structures de l'annuaire officiel (ou d'une autre source) : (cibles dont le site est trouvé, infos par domaine, noms sans site)."""
     from app.agents import registre
     kwargs = {"get": registry_get, "remember": False} if registry_get else {}
     found, by_domain, unresolved = [], {}, []
-    for i, e in enumerate(registre.search(c, villes, want * 3, **kwargs)):
+    for i, e in enumerate((source or registre.search)(c, villes, want * 3, **kwargs)):
         if i >= want * 4:
             break                                  # chaque essai de site coûte des requêtes : on s'arrête là
         if company_key(e.nom) in names:
@@ -407,7 +410,7 @@ def registry_targets(c: dict, villes: list[str], want: int, get: Callable, names
 
 def run_spontaneous(db: Session, llm=None, get: Optional[Callable] = None, now: Optional[datetime] = None,
                     pause: tuple[float, float] = (0.8, 2.0), registry_get: Optional[Callable] = None,
-                    mx: Optional[Callable] = None) -> list[int]:
+                    mx: Optional[Callable] = None, lbb_get: Optional[Callable] = None) -> list[int]:
     """Une passe : nouvelles cibles évaluées. Retourne les ids prêts pour la rédaction (statut SCORED)."""
     from app import features
     from app.llm import LLMClient
@@ -427,7 +430,7 @@ def run_spontaneous(db: Session, llm=None, get: Optional[Callable] = None, now: 
     excluded = {company_key(x) for x in crit.get("entreprises_exclues") or []}
     names, domains = _known(db)
 
-    # 1. Cibles : ta liste d'abord, puis la découverte par l'IA
+    # 1. Cibles : ta liste d'abord, puis La Bonne Boîte, puis l'annuaire, puis la découverte par l'IA
     targets: list[Cible] = []
     explicit = [str(x).strip() for x in c.get("entreprises") or [] if str(x).strip()]
     sites = [x for x in explicit if re.match(r"^(https?://|www\.)|\.[a-z]{2,}(/|$)", x, re.I)]
@@ -436,11 +439,42 @@ def run_spontaneous(db: Session, llm=None, get: Optional[Callable] = None, now: 
                       site=u if "//" in u else "https://" + u) for u in sites]
     registry: dict[str, Any] = {}
     unresolved: list[str] = []
+    lbb_names: set[str] = set()
+    lbb_domains: set[str] = set()
+    if c.get("decouverte_lbb"):
+        def lbb_search(cfg, vs, want, **_kw):
+            from app.agents import labonneboite
+            kw: dict[str, Any] = {}
+            if lbb_get is not None:
+                kw["get"] = lbb_get
+                kw["remember"] = False
+            if registry_get is not None:
+                kw["registry_get"] = registry_get
+            return labonneboite.search(cfg, vs, want, **kw)
+        try:
+            found, by_dom, unres = registry_targets(c, villes, budget * 2, get or _http_get, names, domains,
+                                                    registry_get, source=lbb_search)
+            targets += found
+            lbb_names = {company_key(t.nom) for t in found}
+            lbb_domains = {root_domain(t.site) for t in found}
+            registry.update(by_dom)
+            unresolved += unres
+        except Exception as e:  # noqa: BLE001 — La Bonne Boîte indisponible : les autres sources continuent
+            log.warning("La Bonne Boîte indisponible : %s", e)
     if c.get("decouverte_registre"):
         try:
-            found, registry, unresolved = registry_targets(c, villes, budget * 2, get or _http_get, names, domains,
-                                                           registry_get)
-            targets += found
+            found, by_dom, unres = registry_targets(c, villes, budget * 2, get or _http_get, names, domains,
+                                                    registry_get)
+            for t in found:
+                if company_key(t.nom) not in lbb_names and root_domain(t.site) not in lbb_domains:
+                    targets.append(t)
+            for k, v in by_dom.items():
+                registry.setdefault(k, v)
+            known_unres = {company_key(x) for x in unresolved} | lbb_names
+            for n in unres:
+                if company_key(n) not in known_unres:
+                    unresolved.append(n)
+                    known_unres.add(company_key(n))
         except Exception as e:  # noqa: BLE001 — annuaire indisponible : les autres sources continuent
             log.warning("Annuaire des entreprises indisponible : %s", e)
     try:
