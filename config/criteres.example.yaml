@@ -140,6 +140,11 @@ spontanees:
   max_par_jour: 3
   note_min: 4                 # sur 5
   envoi_automatique: false    # true = le pilote peut les envoyer seul (sinon tu relis et approuves)
+  # La Bonne Boîte (France Travail, gratuite) : les entreprises qui devraient recruter dans les 6 mois, classées
+  # par potentiel d'embauche. Mêmes identifiants que l'API Offres d'emploi (.env) ; abonne ton application à
+  # « La Bonne Boîte v2 » sur francetravail.io. Passe avant l'annuaire.
+  decouverte_lbb: false
+  codes_rome: []              # métiers visés, ex. [M1705] (marketing) ; vide = recherche par codes_naf
   # Annuaire officiel des entreprises (API Recherche d'entreprises de l'État, gratuite) : des structures RÉELLES
   # de ton secteur et de ta zone, au lieu de noms proposés par l'IA. Chaque matin, la page suivante de l'annuaire.
   decouverte_registre: true
