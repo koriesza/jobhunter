@@ -175,3 +175,189 @@ def test_site_devine_quand_l_ia_ne_sait_pas(session):
     assert contacts.site_candidates(o, NoSite()) == ["kerlab.fr", "kerlab.com"]
     contacts.run_contacts(session, llm=NoSite(), get=SITE)
     assert o.contact_info["pistes"]["emails"][0]["email"] == "recrutement@kerlab.fr"
+
+
+# ───────────────────────── LinkedinFinder (Monid + Firecrawl) ─────────────────────────
+
+def _monid_ok(output: dict, run_id: str = "r1") -> tuple[int, dict]:
+    return 200, {"runId": run_id, "status": "COMPLETED", "output": output}
+
+
+class FakeMonid:
+    """Simule Monid (/v1/run) et Firecrawl (/v2/search) via httpx.MockTransport, sans réseau."""
+
+    def __init__(self, handlers=None, firecrawl_rows=None, monid_key="monid-test", firecrawl_key="fc-test"):
+        self.handlers = dict(handlers or {})
+        self.firecrawl_rows = list(firecrawl_rows or [])
+        self.monid_key = monid_key
+        self.firecrawl_key = firecrawl_key
+        self.monid_calls: list[dict] = []
+        self.firecrawl_calls: list[dict] = []
+
+    def client(self) -> httpx.Client:
+        def handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content)
+            if request.url.path == "/v1/run":
+                assert request.headers.get("authorization") == f"Bearer {self.monid_key}"
+                assert request.headers.get("x-monid-client") == "jobhunter"
+                self.monid_calls.append(body)
+                spec = self.handlers.get((body["provider"], body["endpoint"]))
+                if callable(spec):
+                    status, data = spec(body)
+                elif isinstance(spec, list):
+                    status, data = spec.pop(0) if len(spec) > 1 else spec[0]
+                elif spec is not None:
+                    status, data = spec
+                else:
+                    status, data = _monid_ok({"results": []})
+                return httpx.Response(status, json=data)
+            if request.url.path == "/v2/search":
+                assert request.headers.get("authorization") == f"Bearer {self.firecrawl_key}"
+                self.firecrawl_calls.append(body)
+                return httpx.Response(200, json={"success": True, "data": {"web": self.firecrawl_rows}})
+            raise AssertionError(f"URL inattendue : {request.url}")
+        return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def test_monid_sft_filtre_trie_et_arrete():
+    fake = FakeMonid(
+        handlers={
+            ("sft", "/free/linkedin/search"): _monid_ok({"people": [
+                {"name": "Paul Martin", "headline": "Head of Marketing", "title": "Head of Marketing",
+                 "company": "Kerlab", "location": "Rennes", "linkedinUrl": "https://www.linkedin.com/in/paul-martin?trk=x"},
+                {"name": "Marie Durand", "headline": "Talent Acquisition", "title": "Recruteuse",
+                 "company": "Kerlab", "location": "Rennes", "linkedinUrl": "https://fr.linkedin.com/in/marie-durand"},
+                {"name": "Jean Autre", "headline": "Recruteur", "title": "Recruteur",
+                 "company": "Breizh Auto", "location": "Rennes", "linkedinUrl": "https://www.linkedin.com/in/jean-autre"},
+                {"name": "Lucie SansLien", "headline": "RH", "title": "RH",
+                 "company": "Kerlab", "location": "Rennes", "linkedinUrl": None},
+            ]}),
+        },
+        firecrawl_rows=ROWS,
+    )
+    finder = contacts.LinkedinFinder(monid_key="monid-test", firecrawl_key="fc-test", client=fake.client(), sleep=lambda _: None)
+    found = finder.profiles(Offer(title="Growth Manager (H/F)", company="Kerlab"))
+    assert [(p["nom"], p["type"]) for p in found] == [("Marie Durand", "recrutement"), ("Paul Martin", "équipe")]
+    assert found[1]["url"] == "https://www.linkedin.com/in/paul-martin"
+    assert fake.monid_calls == [{
+        "provider": "sft",
+        "endpoint": "/free/linkedin/search",
+        "input": {"body": {"company": "Kerlab"}},
+    }]
+    assert fake.firecrawl_calls == []
+
+
+def test_monid_sft_404_bascule_tinyfish():
+    fake = FakeMonid(
+        handlers={
+            ("sft", "/free/linkedin/search"): (
+                200,
+                {"runId": "r-404", "status": "COMPLETED", "output": None, "providerResponse": {"httpStatus": 404}},
+            ),
+            ("tinyfish", "/free/search"): _monid_ok({"results": [
+                {"url": "https://fr.linkedin.com/in/marie-durand-123?trk=x",
+                 "title": "Marie Durand - Talent Acquisition chez Kerlab | LinkedIn",
+                 "snippet": "...", "site_name": "LinkedIn"},
+                {"url": "https://www.linkedin.com/in/autre",
+                 "title": "Jean Autre - Recruteur chez Breizh Auto | LinkedIn",
+                 "snippet": "...", "site_name": "LinkedIn"},
+            ]}),
+        },
+        firecrawl_rows=ROWS,
+    )
+    finder = contacts.LinkedinFinder(monid_key="monid-test", firecrawl_key="fc-test", client=fake.client(), sleep=lambda _: None)
+    found = finder.profiles(Offer(title="Growth Manager (H/F)", company="Kerlab"))
+    assert [(p["nom"], p["type"], p["url"]) for p in found] == [
+        ("Marie Durand", "recrutement", "https://fr.linkedin.com/in/marie-durand-123"),
+    ]
+    assert finder.skip == set()
+    assert [(c["provider"], c["endpoint"]) for c in fake.monid_calls] == [
+        ("sft", "/free/linkedin/search"),
+        ("tinyfish", "/free/search"),
+    ]
+    qp = fake.monid_calls[1]["input"]["queryParams"]
+    assert qp["include_domains"] == "linkedin.com"
+    assert '"Kerlab"' in qp["query"]
+    assert fake.firecrawl_calls == []
+
+
+def test_monid_sft_429_coupe_pour_offre_suivante():
+    fake = FakeMonid(
+        handlers={
+            ("sft", "/free/linkedin/search"): (429, {"error": "Rate limit exceeded"}),
+            ("tinyfish", "/free/search"): [
+                _monid_ok({"results": [
+                    {"url": "https://www.linkedin.com/in/marie-kerlab",
+                     "title": "Marie Durand - Recruteuse chez Kerlab | LinkedIn"},
+                ]}),
+                _monid_ok({"results": [
+                    {"url": "https://www.linkedin.com/in/luc-breizh",
+                     "title": "Luc Morel - Talent Acquisition chez Breizh Auto | LinkedIn"},
+                ]}),
+            ],
+        },
+    )
+    finder = contacts.LinkedinFinder(monid_key="monid-test", firecrawl_key="", client=fake.client(), sleep=lambda _: None)
+    p1 = finder.profiles(Offer(title="Growth Manager", company="Kerlab"))
+    assert [p["nom"] for p in p1] == ["Marie Durand"]
+    assert "sft" in finder.skip
+
+    p2 = finder.profiles(Offer(title="Growth Manager", company="Breizh Auto"))
+    assert [p["nom"] for p in p2] == ["Luc Morel"]
+    assert [(c["provider"], c["endpoint"]) for c in fake.monid_calls] == [
+        ("sft", "/free/linkedin/search"),
+        ("tinyfish", "/free/search"),
+        ("tinyfish", "/free/search"),
+    ]
+
+
+def test_monid_vide_secours_firecrawl_ou_vide():
+    empty_handlers = {
+        ("sft", "/free/linkedin/search"): _monid_ok({"people": []}),
+        ("tinyfish", "/free/search"): _monid_ok({"results": []}),
+    }
+    fake_fc = FakeMonid(handlers=empty_handlers, firecrawl_rows=ROWS)
+    finder_fc = contacts.LinkedinFinder(monid_key="monid-test", firecrawl_key="fc-test", client=fake_fc.client(), sleep=lambda _: None)
+    found = finder_fc.profiles(Offer(title="Growth Manager", company="Kerlab"))
+    assert [(p["nom"], p["type"]) for p in found] == [("Marie Durand", "recrutement"), ("Paul Martin", "équipe")]
+    assert [(c["provider"], c["endpoint"]) for c in fake_fc.monid_calls] == [
+        ("sft", "/free/linkedin/search"),
+        ("tinyfish", "/free/search"),
+    ]
+    assert len(fake_fc.firecrawl_calls) == 1
+    assert 'site:linkedin.com/in "Kerlab"' in fake_fc.firecrawl_calls[0]["query"]
+
+    fake_no_fc = FakeMonid(handlers=empty_handlers, firecrawl_rows=ROWS)
+    finder_no_fc = contacts.LinkedinFinder(monid_key="monid-test", firecrawl_key="", client=fake_no_fc.client(), sleep=lambda _: None)
+    assert finder_no_fc.profiles(Offer(title="Growth Manager", company="Kerlab")) == []
+    assert fake_no_fc.firecrawl_calls == []
+
+
+def test_aucune_cle_linkedin_pas_de_recherche(session, monkeypatch):
+    monkeypatch.setattr(contacts, "get_settings", lambda: type("S", (), {"monid_api_key": "", "firecrawl_api_key": ""}))
+    finder = contacts.LinkedinFinder()
+    assert finder.available() is False
+    called = []
+    client = httpx.Client(transport=httpx.MockTransport(lambda req: (called.append(req), httpx.Response(500))[1]))
+    o = _offer(session)
+    pistes = contacts.search_offer(session, o, llm=FakeSite(), get=SITE, client=client,
+                                   c=contacts.DEFAULTS | {"linkedin_auto": True})
+    assert pistes["linkedin"] == []
+    assert called == []
+
+
+def test_monid_stop_coupe_monid_et_partage_dans_run_contacts(session, monkeypatch):
+    fake = FakeMonid(
+        handlers={("sft", "/free/linkedin/search"): (402, {"error": "Payment required"})},
+        firecrawl_rows=ROWS,
+    )
+    monkeypatch.setattr(contacts, "config", lambda: contacts.DEFAULTS | {"linkedin_auto": True})
+    monkeypatch.setattr(contacts, "get_settings", lambda: type("S", (), {"monid_api_key": "monid-test", "firecrawl_api_key": "fc-test"}))
+    o1 = _offer(session)
+    o2 = _offer(session)
+    n = contacts.run_contacts(session, llm=FakeSite(), get=SITE, client=fake.client())
+    assert n == 2
+    assert len(fake.monid_calls) == 1
+    assert len(fake.firecrawl_calls) == 2
+    assert [x["nom"] for x in o1.contact_info["pistes"]["linkedin"]] == ["Marie Durand", "Paul Martin"]
+    assert [x["nom"] for x in o2.contact_info["pistes"]["linkedin"]] == ["Marie Durand", "Paul Martin"]

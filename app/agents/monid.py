@@ -1,19 +1,21 @@
-"""Annonce Indeed ou Jooble complète via Monid : Keenable puis TinyFish (option, coupée par défaut).
+"""Annonce Indeed ou Jooble complète via Monid : Keenable (fetch puis search) puis TinyFish (option, coupée par défaut).
 
 Les alertes Indeed et Jooble ne donnent qu'un extrait. Quand l'annonce n'a pas été trouvée chez l'employeur
 (app/agents/enrich.py), ce module tente de retrouver le texte complet via Monid (api.monid.ai), qui donne
 accès avec une seule clé aux offres gratuites de deux services :
 
-  1. Keenable (/promo/v1/search) : lit la page Indeed ou Jooble à partir de son URL (30 lectures gratuites
-     par jour pendant la promotion).
-  2. TinyFish (/free/search puis /free/fetch) : si Keenable ne donne rien, cherche l'annonce (intitulé +
+  1. Keenable fetch (/promo/v1/fetch) : lit directement la page Indeed ou Jooble à partir de son URL
+     (30 lectures gratuites par jour pendant la promotion).
+  2. Keenable search (/promo/v1/search) : si fetch ne donne rien, cherche l'URL dans l'index Keenable
+     (quota séparé de 30 lectures gratuites par jour pendant la promotion).
+  3. TinyFish (/free/search puis /free/fetch) : si Keenable ne donne rien, cherche l'annonce (intitulé +
      entreprise) sur d'autres sites (HelloWork, Glassdoor… — hors agrégateurs bloqués) et lit les meilleurs
      résultats.
 
   - Clé MONID_API_KEY (Réglages → Connexions) + interrupteur dans Réglages → Sources.
   - Coût : seules les offres gratuites de Monid sont appelées ; en cas de refus durable (clé invalide, solde
     ou budget épuisé), le lecteur s'arrête pour le reste du passage. En cas de limite de requêtes (429 ou
-    quota épuisé) sur un service, seule cette étape est désactivée pour le reste du passage.
+    quota épuisé) sur une étape, seule cette étape est désactivée pour le reste du passage.
   - Utilisé seulement si l'offre passe déjà les filtres sans IA (titre, lieu, contrat…) et avant Firecrawl.
 """
 from __future__ import annotations
@@ -41,7 +43,7 @@ POLL_S, MAX_WAIT_S = 3.0, 120.0
 EXPIRED = ("cette offre est expirée", "n'est plus disponible", "this job has expired", "offre expirée",
            "n'est plus en ligne", "no longer available")
 
-_STEPS = frozenset({"keenable", "tinyfish"})
+_STEPS = frozenset({"keenable_fetch", "keenable_search", "tinyfish"})
 _TERMINAL = {"COMPLETED", "FAILED", "BLOCKED", "STOPPED", "TIMED_OUT", "RATE_LIMITED"}
 _STOP_HTTP = {
     401: "clé Monid refusée",
@@ -142,6 +144,20 @@ def _merge(offer: Offer, desc: str, smin: Optional[int], smax: Optional[int]) ->
     return dedup.merge(offer, fields)
 
 
+def _keenable_text(offer: Offer, text: str) -> Optional[tuple[str, Optional[int], Optional[int]]]:
+    if not _valid(offer, text):
+        return None
+    if indeed.JOOBLE_ID.search(offer.url or ""):
+        desc = indeed.parse_jooble_page(text)["description"]
+    else:
+        i = text.find("Description du poste")
+        desc = (text[i:] if i >= 0 else text).strip()
+    if not desc or dedup.is_partial(desc):
+        return None
+    smin, smax = indeed.parse_salary(text[:3000])
+    return desc, smin, smax
+
+
 class MonidClient:
     """Client minimal de l'API Monid (POST /v1/run puis sondage GET /v1/runs/{id})."""
 
@@ -214,7 +230,7 @@ class MonidClient:
 
 class MonidReader:
     """Un lecteur par passage : même interface que indeed.FirecrawlReader.
-    Essaie Keenable sur la page de l'offre, puis TinyFish (recherche + lecture) sur d'autres sites."""
+    Essaie Keenable (fetch puis search) sur la page de l'offre, puis TinyFish (recherche + lecture) sur d'autres sites."""
 
     def __init__(self, api_key: Optional[str] = None, client: Optional[httpx.Client] = None, sleep=time.sleep):
         self.key = (api_key if api_key is not None else get_settings().monid_api_key).strip()
@@ -236,6 +252,18 @@ class MonidReader:
             return False
         return self._filters(offer) is None
 
+    def _from_keenable_fetch(self, offer: Offer) -> Optional[tuple[str, Optional[int], Optional[int], str]]:
+        page = indeed.page_url(offer.url)
+        if not page:
+            return None
+        out = self.monid.run(
+            "keenable",
+            "/promo/v1/fetch",
+            query={"url": page, "max_chars": 15000},
+        )
+        parsed = _keenable_text(offer, out.get("content") or "")
+        return (*parsed, "keenable fetch") if parsed else None
+
     def _from_keenable(self, offer: Offer) -> Optional[tuple[str, Optional[int], Optional[int], str]]:
         page = indeed.page_url(offer.url)
         if not page:
@@ -248,18 +276,8 @@ class MonidReader:
         results = out.get("results") or []
         if not results or not isinstance(results[0], dict):
             return None
-        text = results[0].get("snippet") or ""
-        if not _valid(offer, text):
-            return None
-        if indeed.JOOBLE_ID.search(offer.url or ""):
-            desc = indeed.parse_jooble_page(text)["description"]
-        else:
-            i = text.find("Description du poste")
-            desc = (text[i:] if i >= 0 else text).strip()
-        if not desc or dedup.is_partial(desc):
-            return None
-        smin, smax = indeed.parse_salary(text[:3000])
-        return desc, smin, smax, "keenable"
+        parsed = _keenable_text(offer, results[0].get("snippet") or "")
+        return (*parsed, "keenable search") if parsed else None
 
     def _from_tinyfish(self, offer: Offer) -> Optional[tuple[str, Optional[int], Optional[int], str]]:
         if is_unknown_company(offer.company):
@@ -315,7 +333,11 @@ class MonidReader:
         """Résultat de dedup.merge ('complete', 'renoter', 'alias'), ou 'introuvable'."""
         if self.stopped:
             return "introuvable"
-        for label, step in (("keenable", self._from_keenable), ("tinyfish", self._from_tinyfish)):
+        for label, step in (
+            ("keenable_fetch", self._from_keenable_fetch),
+            ("keenable_search", self._from_keenable),
+            ("tinyfish", self._from_tinyfish),
+        ):
             if label in self.skip:
                 continue
             try:
