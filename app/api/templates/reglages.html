@@ -253,7 +253,7 @@
         {% set ct = c.get('contacts') or {} %}<input type="hidden" name="contacts_form" value="1">
         <div class="switches">
           {{ ui.switch('contacts_actif', 'Chercher l’email de l’entreprise pour chaque offre qualifiée', ct.get('actif', true), 'Sur le site de l’entreprise : l’adresse publiée (recrutement@, jobs@, contact@…). Affichée sur la fiche avec deux recherches LinkedIn prêtes à ouvrir ; rien ne part vers cette adresse sans ton clic « Utiliser cette adresse ».') }}
-          {{ ui.switch('contacts_linkedin', 'Proposer aussi des profils LinkedIn (recrutement, équipe du poste)', ct.get('linkedin_auto', false), 'Recherche web de profils publics qui nomment l’entreprise : 2 crédits Firecrawl par offre, clé dans l’onglet Connexions. Profils effacés 30 jours après l’abandon de l’offre.' ~ ('' if has_firecrawl else ' Clé Firecrawl absente : seuls les liens de recherche seront proposés.')) }}
+          {{ ui.switch('contacts_linkedin', 'Proposer aussi des profils LinkedIn (recrutement, équipe du poste)', ct.get('linkedin_auto', false), 'Recherche gratuite via Monid (clé Monid), Firecrawl en secours (2 crédits par offre). Profils effacés 30 jours après l’abandon de l’offre.' ~ ('' if (has_monid or has_firecrawl) else ' Clé Monid ou Firecrawl absente : seuls les liens de recherche seront proposés.')) }}
         </div>
       </div>
       <div class="panel">

@@ -1,4 +1,4 @@
-"""Annonces Indeed et Jooble complétées via Monid : Keenable puis TinyFish (option)."""
+"""Annonces Indeed et Jooble complétées via Monid : Keenable (fetch puis search) puis TinyFish (option)."""
 from __future__ import annotations
 
 import json
@@ -79,7 +79,7 @@ def _indeed(session, **kw):
     return sourcer.upsert_offer(session, **d)
 
 
-# 1. Keenable renvoie la page Indeed -> offre complétée, salaire lu, 1 seul run.
+# 1. Keenable fetch vide puis search renvoie la page Indeed -> offre complétée, salaire lu.
 def test_keenable_complete_offre_indeed(session, no_employer, monkeypatch):
     fake = FakeMonid({("keenable", "/promo/v1/search"): _ok({"results": [{"snippet": INDEED_MD}]})})
     monkeypatch.setattr(monid, "enabled", lambda c=None: True)
@@ -89,9 +89,12 @@ def test_keenable_complete_offre_indeed(session, no_employer, monkeypatch):
     assert o.description.startswith("Description du poste") and "HubSpot" in o.description
     assert (o.salary_min, o.salary_max) == (32000, 38000)
     assert o.status == OfferStatus.SCRAPED and o.apply_url == "https://fr.indeed.com/viewjob?jk=1"
-    assert len(fake.calls) == 1
+    assert len(fake.calls) == 2
     assert fake.calls[0][2]["provider"] == "keenable"
-    assert fake.calls[0][2]["input"]["body"]["query"] == "https://fr.indeed.com/viewjob?jk=1"
+    assert fake.calls[0][2]["endpoint"] == "/promo/v1/fetch"
+    assert fake.calls[1][2]["provider"] == "keenable"
+    assert fake.calls[1][2]["endpoint"] == "/promo/v1/search"
+    assert fake.calls[1][2]["input"]["body"]["query"] == "https://fr.indeed.com/viewjob?jk=1"
 
 
 # 2. Keenable vide -> TinyFish search (bon résultat + autre entreprise) -> fetch sur la seule bonne URL -> complétée.
@@ -114,7 +117,7 @@ def test_tinyfish_search_puis_fetch(session, no_employer):
     reader = fake.reader()
     assert reader.complete(o) == "complete"
     assert "HubSpot" in o.description and (o.salary_min, o.salary_max) == (34000, 40000)
-    assert reader.used == 3
+    assert reader.used == 4
     fetch_call = next(body for _, _, body in fake.calls if body and body["endpoint"] == "/free/fetch")
     assert fetch_call["input"]["body"]["urls"] == [good_url]
 
@@ -150,7 +153,7 @@ def test_http_402_arrete_le_lecteur(session, no_employer, monkeypatch):
     assert reader.stopped
     assert reader.applies(o2) is False
     assert o1.description == PARTIAL and o2.description == PARTIAL
-    assert len(fake.calls) == 1
+    assert len(fake.calls) == 2
 
 
 # 5. Run RUNNING puis GET COMPLETED -> sondage (pause notée), résultat lu.
@@ -173,10 +176,11 @@ def test_sondage_running_puis_completed(session):
     assert fake.pauses == [monid.POLL_S, monid.POLL_S]
     assert [(m, p) for m, p, _ in fake.calls] == [
         ("POST", "/v1/run"),
+        ("POST", "/v1/run"),
         ("GET", "/v1/runs/run-42"),
         ("GET", "/v1/runs/run-42"),
     ]
-    assert reader.used == 1
+    assert reader.used == 2
 
 
 # 6. Offre écartée par un filtre dur -> applies False, aucun appel.
@@ -242,7 +246,7 @@ def test_enabled_et_interrupteur_formulaire(monkeypatch):
     assert R._monid_changes({"monid_form": "1"}) == {}
 
 
-# 9. HTTP 429 sur Keenable -> TinyFish appelé quand même, et l'offre suivante n'appelle plus Keenable.
+# 9. HTTP 429 sur Keenable search -> TinyFish appelé quand même, et l'offre suivante n'appelle plus Keenable search.
 def test_429_keenable_continue_tinyfish_et_skip_suivante(session, no_employer):
     u1 = "https://www.hellowork.com/fr-fr/emplois/901.html"
     u2 = "https://www.hellowork.com/fr-fr/emplois/902.html"
@@ -269,24 +273,27 @@ def test_429_keenable_continue_tinyfish_et_skip_suivante(session, no_employer):
 
     assert reader.complete(o1) == "complete"
     assert reader.stopped is None
-    assert reader.skip == {"keenable"}
+    assert reader.skip == {"keenable_search"}
     assert reader.applies(o2) is True
     assert "HubSpot" in o1.description
 
     assert reader.complete(o2) == "complete"
     assert "HubSpot" in o2.description
     assert [(b["provider"], b["endpoint"]) for _, _, b in fake.calls] == [
+        ("keenable", "/promo/v1/fetch"),
         ("keenable", "/promo/v1/search"),
         ("tinyfish", "/free/search"),
         ("tinyfish", "/free/fetch"),
+        ("keenable", "/promo/v1/fetch"),
         ("tinyfish", "/free/search"),
         ("tinyfish", "/free/fetch"),
     ]
 
 
-# 10. Run rate-limited sur Keenable + 429 sur TinyFish -> les deux dans skip, applies False, stopped reste None.
+# 10. Rate-limit sur toutes les étapes (fetch, search, TinyFish) -> toutes dans skip, applies False, stopped reste None.
 def test_rate_limit_deux_etapes_desactive_applies(session):
     fake = FakeMonid({
+        ("keenable", "/promo/v1/fetch"): (429, {"error": "Too many requests"}),
         ("keenable", "/promo/v1/search"): (
             200, {"runId": "r1", "status": "FAILED", "error": "429 Too Many Requests: daily quota exceeded"},
         ),
@@ -297,9 +304,10 @@ def test_rate_limit_deux_etapes_desactive_applies(session):
     o2 = _indeed(session, external_id="jk2", url="https://fr.indeed.com/viewjob?jk=2", company="Breizh Auto")
     assert reader.complete(o1) == "introuvable"
     assert reader.stopped is None
-    assert reader.skip == {"keenable", "tinyfish"}
+    assert reader.skip == {"keenable_fetch", "keenable_search", "tinyfish"}
     assert reader.applies(o2) is False
     assert [(b["provider"], b["endpoint"]) for _, _, b in fake.calls] == [
+        ("keenable", "/promo/v1/fetch"),
         ("keenable", "/promo/v1/search"),
         ("tinyfish", "/free/search"),
     ]
@@ -323,7 +331,7 @@ def test_auth_et_blocked_arretent_tout(session, resp):
     assert reader.stopped
     assert reader.skip == set()
     assert reader.applies(o2) is False
-    assert len(fake.calls) == 1
+    assert len(fake.calls) == 2
 
 
 # 12. HTTP 403 + run (providerResponse.httpStatus 403) sur Keenable -> TinyFish tenté, stopped None, skip vide.
@@ -356,13 +364,14 @@ def test_http_403_run_fournisseur_continue_tinyfish(session):
     assert reader.skip == set()
     assert reader.applies(o2) is True
     assert [(b["provider"], b["endpoint"]) for _, _, b in fake.calls] == [
+        ("keenable", "/promo/v1/fetch"),
         ("keenable", "/promo/v1/search"),
         ("tinyfish", "/free/search"),
         ("tinyfish", "/free/fetch"),
     ]
 
 
-# 13. HTTP 429 + run (providerResponse.httpStatus 429) sur Keenable -> "keenable" dans skip, TinyFish tenté.
+# 13. HTTP 429 + run (providerResponse.httpStatus 429) sur Keenable search -> "keenable_search" dans skip, TinyFish tenté.
 def test_http_429_run_fournisseur_skip_keenable(session):
     good_url = "https://www.hellowork.com/fr-fr/emplois/998.html"
     fake = FakeMonid({
@@ -388,10 +397,11 @@ def test_http_429_run_fournisseur_skip_keenable(session):
     o2 = _indeed(session, external_id="jk2", url="https://fr.indeed.com/viewjob?jk=2", company="Breizh Auto")
     assert reader.complete(o1) == "complete"
     assert reader.stopped is None
-    assert "keenable" in reader.skip
-    assert reader.skip == {"keenable"}
+    assert "keenable_search" in reader.skip
+    assert reader.skip == {"keenable_search"}
     assert reader.applies(o2) is True
     assert [(b["provider"], b["endpoint"]) for _, _, b in fake.calls] == [
+        ("keenable", "/promo/v1/fetch"),
         ("keenable", "/promo/v1/search"),
         ("tinyfish", "/free/search"),
         ("tinyfish", "/free/fetch"),
@@ -411,4 +421,53 @@ def test_http_403_corps_non_run_arrete_le_lecteur(session):
     assert reader.stopped
     assert reader.skip == set()
     assert reader.applies(o2) is False
+    assert len(fake.calls) == 2
+
+
+# 15. Keenable fetch renvoie la page Indeed -> offre complétée, salaire lu, 1 seul run en queryParams.
+def test_keenable_fetch_complete_offre_indeed(session, no_employer, monkeypatch):
+    fake = FakeMonid({
+        ("keenable", "/promo/v1/fetch"): _ok({
+            "url": "https://fr.indeed.com/viewjob?jk=1",
+            "title": "Chargé de marketing digital H/F",
+            "content": INDEED_MD,
+        }),
+    })
+    monkeypatch.setattr(monid, "enabled", lambda c=None: True)
+    monkeypatch.setattr(monid, "MonidReader", fake.reader)
+    o = _indeed(session)
+    assert enrich.enrich_partial_offers(session) == [o.id]
+    assert o.description.startswith("Description du poste") and "HubSpot" in o.description
+    assert (o.salary_min, o.salary_max) == (32000, 38000)
+    assert o.status == OfferStatus.SCRAPED and o.apply_url == "https://fr.indeed.com/viewjob?jk=1"
     assert len(fake.calls) == 1
+    assert fake.calls[0][2]["provider"] == "keenable"
+    assert fake.calls[0][2]["endpoint"] == "/promo/v1/fetch"
+    assert fake.calls[0][2]["input"] == {
+        "queryParams": {"url": "https://fr.indeed.com/viewjob?jk=1", "max_chars": 15000},
+    }
+
+
+# 16. HTTP 429 sur Keenable fetch -> search essayé sur la 1re offre, puis plus aucun fetch sur la 2e.
+def test_429_keenable_fetch_continue_search_et_skip_suivante(session, no_employer):
+    fake = FakeMonid({
+        ("keenable", "/promo/v1/fetch"): (429, {"error": "Rate limit exceeded"}),
+        ("keenable", "/promo/v1/search"): _ok({"results": [{"snippet": INDEED_MD}]}),
+    })
+    reader = fake.reader()
+    o1 = _indeed(session)
+    o2 = _indeed(session, external_id="jk2", url="https://fr.indeed.com/viewjob?jk=2", company="Breizh Auto")
+
+    assert reader.complete(o1) == "complete"
+    assert reader.stopped is None
+    assert reader.skip == {"keenable_fetch"}
+    assert reader.applies(o2) is True
+    assert "HubSpot" in o1.description
+
+    assert reader.complete(o2) == "complete"
+    assert "HubSpot" in o2.description
+    assert [(b["provider"], b["endpoint"]) for _, _, b in fake.calls] == [
+        ("keenable", "/promo/v1/fetch"),
+        ("keenable", "/promo/v1/search"),
+        ("keenable", "/promo/v1/search"),
+    ]

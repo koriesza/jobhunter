@@ -8,8 +8,8 @@ Pour chaque offre qui passe ton seuil (notée, brouillon prêt ou validée), une
   3. LinkedIn :
      - toujours, deux liens de recherche LinkedIn déjà filtrés (recrutement de l'entreprise, équipe du poste) :
        tu choisis toi-même la personne, rien n'est collecté ;
-     - en option (`contacts.linkedin_auto`, clé Firecrawl), 1 à 3 profils publics trouvés par une recherche web
-       (2 crédits Firecrawl par offre) : seulement des profils dont le titre nomme l'entreprise.
+     - en option (`contacts.linkedin_auto`), 1 à 3 profils publics : Monid gratuit (recherche LinkedIn puis
+       recherche web), Firecrawl en secours (2 crédits) : seulement des profils qui nomment l'entreprise.
 
 Rien n'est envoyé à une adresse trouvée ici sans ton clic « Utiliser cette adresse » (elle devient alors le
 canal de candidature, pilote automatique compris). Les profils LinkedIn d'une offre abandonnée sont effacés
@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from datetime import timedelta
 from typing import Any, Callable, Optional
 from urllib.parse import quote
@@ -28,6 +29,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import urls
+from app.agents import monid
 from app.config import get_settings, load_criteres
 from app.matching import company_key, is_unknown_company
 from app.models import Offer, OfferStatus, utcnow
@@ -88,32 +90,55 @@ def linkedin_links(offer: Offer) -> list[dict[str, str]]:
     ]
 
 
+LINKEDIN_IN_RE = re.compile(r"linkedin\.com/in/[^/?#]+")
+_LINKEDIN_CLEAN_RE = re.compile(r"(https://[a-z]{0,3}\.?linkedin\.com/in/[^/?#]+)")
+_PROFILE_ORDER = {"recrutement": 0, "équipe": 1, "entreprise": 2}
+
+
 def _names_company(text: str, company: str) -> bool:
     key = company_key(company)
     norm = company_key(text)
     return bool(key) and bool(re.search(rf"(?:^|\s){re.escape(key)}(?:\s|$)", norm))
 
 
+def _profile_dict(name: str, role: str, url: str, terms: list[str]) -> dict[str, str]:
+    kind = "recrutement" if RECRUIT_RE.search(role) else (
+        "équipe" if any(t.lower() in role.lower() for t in terms) else "entreprise")
+    clean = _LINKEDIN_CLEAN_RE.match(url)
+    return {"nom": name[:80], "poste": role[:160], "url": (clean.group(1) if clean else url)[:300], "type": kind}
+
+
+def _rank_profiles(profiles: list[Optional[dict[str, str]]], limit: int) -> list[dict[str, str]]:
+    found, seen = [], set()
+    for p in profiles:
+        if p and p["url"] not in seen:
+            seen.add(p["url"])
+            found.append(p)
+    found.sort(key=lambda p: _PROFILE_ORDER[p["type"]])
+    return found[:limit]
+
+
+def _roles_query(terms: list[str]) -> str:
+    return " OR ".join(['recruteur', 'recrutement', '"talent acquisition"', 'RH', 'recruiter',
+                        *[f'"{t}"' if " " in t else t for t in terms]])
+
+
 def parse_profile(url: str, title: str, company: str, terms: list[str]) -> Optional[dict[str, str]]:
     """« Prénom Nom - Talent Acquisition chez Kerlab | LinkedIn » -> {nom, poste, url, type}."""
-    if not re.search(r"linkedin\.com/in/[^/?#]+", url or "") or not _names_company(title, company):
+    if not LINKEDIN_IN_RE.search(url or "") or not _names_company(title, company):
         return None
     title = re.sub(r"\s*[|·]\s*LinkedIn.*$", "", title or "").strip()
     parts = re.split(r"\s+[-–—]\s+", title, maxsplit=1)
     name, role = parts[0].strip(), (parts[1].strip() if len(parts) > 1 else "")
     if not name or len(name.split()) > 5 or not role:
         return None
-    kind = "recrutement" if RECRUIT_RE.search(role) else (
-        "équipe" if any(t.lower() in role.lower() for t in terms) else "entreprise")
-    clean = re.match(r"(https://[a-z]{0,3}\.?linkedin\.com/in/[^/?#]+)", url)
-    return {"nom": name[:80], "poste": role[:160], "url": (clean.group(1) if clean else url)[:300], "type": kind}
+    return _profile_dict(name, role, url, terms)
 
 
 def linkedin_profiles(offer: Offer, api_key: str, client: Optional[httpx.Client] = None, limit: int = 3) -> list[dict]:
     """Profils publics qui nomment l'entreprise : recrutement d'abord, puis l'équipe du poste."""
     terms = family_terms(offer.title)
-    roles = " OR ".join(['recruteur', 'recrutement', '"talent acquisition"', 'RH', 'recruiter',
-                         *[f'"{t}"' if " " in t else t for t in terms]])
+    roles = _roles_query(terms)
     query = f'site:linkedin.com/in "{offer.company.strip()}" ({roles})'
     client = client or httpx.Client(timeout=60)
     r = client.post(SEARCH_API, headers={"Authorization": f"Bearer {api_key}"},
@@ -121,15 +146,94 @@ def linkedin_profiles(offer: Offer, api_key: str, client: Optional[httpx.Client]
     r.raise_for_status()
     data = (r.json() or {}).get("data") or {}
     rows = data.get("web", []) if isinstance(data, dict) else data
-    found, seen = [], set()
-    for row in rows or []:
-        p = parse_profile(row.get("url") or "", row.get("title") or "", offer.company, terms)
-        if p and p["url"] not in seen:
-            seen.add(p["url"])
-            found.append(p)
-    order = {"recrutement": 0, "équipe": 1, "entreprise": 2}
-    found.sort(key=lambda p: order[p["type"]])
-    return found[:limit]
+    parsed = [parse_profile(row.get("url") or "", row.get("title") or "", offer.company, terms)
+              for row in (rows or []) if isinstance(row, dict)]
+    return _rank_profiles(parsed, limit)
+
+
+class LinkedinFinder:
+    """Profils LinkedIn pour un passage : Monid gratuit (sft puis tinyfish), Firecrawl en secours."""
+
+    def __init__(self, monid_key: Optional[str] = None, firecrawl_key: Optional[str] = None,
+                 client: Optional[httpx.Client] = None, sleep=time.sleep):
+        s = get_settings() if (monid_key is None or firecrawl_key is None) else None
+        self.monid_key = (monid_key if monid_key is not None else getattr(s, "monid_api_key", "") or "").strip()
+        self.firecrawl_key = (firecrawl_key if firecrawl_key is not None else getattr(s, "firecrawl_api_key", "") or "").strip()
+        self.client = client
+        self.monid = monid.MonidClient(self.monid_key, client=client, sleep=sleep) if self.monid_key else None
+        self.skip: set[str] = set()
+
+    def available(self) -> bool:
+        return bool(self.monid_key or self.firecrawl_key)
+
+    def _from_sft(self, offer: Offer, terms: list[str], limit: int) -> list[dict]:
+        out = self.monid.run("sft", "/free/linkedin/search", body={"company": offer.company.strip()})
+        parsed: list[Optional[dict[str, str]]] = []
+        for person in out.get("people") or []:
+            if not isinstance(person, dict):
+                continue
+            url = (person.get("linkedinUrl") or "").strip()
+            if not LINKEDIN_IN_RE.search(url):
+                continue
+            name = (person.get("name") or "").strip()
+            if not name or len(name.split()) > 5:
+                continue
+            headline = (person.get("headline") or "").strip()
+            title = (person.get("title") or "").strip()
+            comp = (person.get("company") or "").strip()
+            poste = headline or title
+            if not _names_company(f"{poste} {comp}", offer.company):
+                continue
+            parsed.append(_profile_dict(name, poste, url, terms))
+        return _rank_profiles(parsed, limit)
+
+    def _from_tinyfish(self, offer: Offer, terms: list[str], limit: int) -> list[dict]:
+        company = offer.company.strip()
+        out = self.monid.run(
+            "tinyfish",
+            "/free/search",
+            query={
+                "query": f'"{company}" ({_roles_query(terms)})',
+                "include_domains": "linkedin.com",
+                "location": "FR",
+                "language": "fr",
+                "purpose": "Trouver les recruteurs et l'équipe d'un poste",
+            },
+        )
+        parsed = [parse_profile(row.get("url") or "", row.get("title") or "", offer.company, terms)
+                  for row in (out.get("results") or []) if isinstance(row, dict)]
+        return _rank_profiles(parsed, limit)
+
+    def profiles(self, offer: Offer, limit: int = 3) -> list[dict]:
+        if is_unknown_company(offer.company):
+            return []
+        terms = family_terms(offer.title)
+        steps: list[tuple[str, Callable[[], list[dict]]]] = []
+        if self.monid is not None:
+            steps.append(("sft", lambda: self._from_sft(offer, terms, limit)))
+            steps.append(("tinyfish", lambda: self._from_tinyfish(offer, terms, limit)))
+        if self.firecrawl_key:
+            steps.append(("firecrawl", lambda: linkedin_profiles(offer, self.firecrawl_key, self.client, limit=limit)))
+        for name, step in steps:
+            if name in self.skip:
+                continue
+            try:
+                found = step()
+            except monid.MonidStop as e:
+                self.skip.update(("sft", "tinyfish"))
+                log.warning("Profils LinkedIn (%s) : %s, Monid coupé pour ce passage", name, e)
+                continue
+            except monid.MonidRateLimit as e:
+                self.skip.add(name)
+                log.warning("Profils LinkedIn (%s) : %s, étape coupée pour ce passage", name, e)
+                continue
+            except Exception as e:  # noqa: BLE001  404 aucun profil, réseau, Firecrawl indisponible -> étape suivante
+                log.info("Profils LinkedIn de l'offre %s (%s) : %s", offer.id, name, e)
+                continue
+            if found:
+                log.info("Profils LinkedIn de l'offre %s : %d trouvé(s) via %s", offer.id, len(found), name)
+                return found
+        return []
 
 
 # ───────────────────────── Email ─────────────────────────
@@ -200,19 +304,17 @@ def find_emails(db: Session, offer: Offer, llm=None, get: Optional[Callable] = N
 # ───────────────────────── Orchestration ─────────────────────────
 
 def search_offer(db: Session, offer: Offer, llm=None, get: Optional[Callable] = None,
-                 client: Optional[httpx.Client] = None, c: Optional[dict] = None) -> dict:
+                 client: Optional[httpx.Client] = None, c: Optional[dict] = None,
+                 finder: Optional[LinkedinFinder] = None) -> dict:
     c = c or config()
     pistes: dict[str, Any] = {"cherche_le": utcnow().isoformat(timespec="seconds"), "emails": [], "linkedin": []}
     try:
         pistes["site"], pistes["emails"] = find_emails(db, offer, llm, get)
     except Exception as e:  # noqa: BLE001
         log.warning("Emails de l'offre %s : %s", offer.id, e)
-    key = get_settings().firecrawl_api_key.strip()
-    if c.get("linkedin_auto") and key and not is_unknown_company(offer.company):
-        try:
-            pistes["linkedin"] = linkedin_profiles(offer, key, client)
-        except Exception as e:  # noqa: BLE001  crédits épuisés, service indisponible : les liens de recherche restent
-            log.info("Profils LinkedIn de l'offre %s : %s", offer.id, e)
+    finder = finder or LinkedinFinder(client=client)
+    if c.get("linkedin_auto") and finder.available() and not is_unknown_company(offer.company):
+        pistes["linkedin"] = finder.profiles(offer)
     offer.contact_info = dict(offer.contact_info or {}) | {"pistes": pistes}
     log.info("Pistes de contact pour l'offre %s : %d email(s), %d profil(s) LinkedIn", offer.id,
              len(pistes["emails"]), len(pistes["linkedin"]))
@@ -245,8 +347,9 @@ def run_contacts(db: Session, llm=None, get: Optional[Callable] = None, client: 
             llm = LLMClient(model=get_settings().llm_model_scorer) if configured() else None
         except Exception:  # noqa: BLE001
             llm = None
+    finder = LinkedinFinder(client=client)
     for o in todo:
-        search_offer(db, o, llm, get, client, c)
+        search_offer(db, o, llm, get, client, c, finder=finder)
     purged = purge_old_profiles(db, int(c.get("conservation_jours", 30)))
     db.commit()
     return len(todo) + purged

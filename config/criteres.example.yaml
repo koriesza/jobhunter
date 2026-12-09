@@ -231,6 +231,6 @@ sourcing:
 # à une adresse trouvée ici sans ton clic « Utiliser cette adresse ».
 contacts:
   actif: true
-  linkedin_auto: false        # profils LinkedIn publics via Firecrawl (2 crédits par offre, clé FIRECRAWL_API_KEY)
+  linkedin_auto: false        # profils LinkedIn publics : Monid gratuit (MONID_API_KEY), Firecrawl en secours (2 crédits)
   max_par_passage: 5          # offres traitées par passage (chaque heure)
   conservation_jours: 30      # profils effacés 30 jours après l'abandon de l'offre
