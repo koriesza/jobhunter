@@ -57,6 +57,16 @@ def test_numbers_in():
     assert numbers_in("de 1,8 % à 3,1 %, 1 200 €, 15 k€, x2,40") == {"1.8", "3.1", "1200", "15", "2.4"}
 
 
+def test_numbers_in_ignore_chiffres_dans_les_mots():
+    assert numbers_in("B2B SaaS, B2C, n8n, Web3, GA4") == set()
+    assert numbers_in("Été2024") == set()
+    assert numbers_in("x3 le trafic") == {"3"}
+    assert numbers_in("trafic X2") == {"2"}
+    assert numbers_in("1 200 €, 1,8 %, 15 k€") == {"1200", "1.8", "15"}
+    assert numbers_in("10M€ levés en 2023") == {"10", "2023"}
+    assert numbers_in("box3") == set()
+
+
 def test_banned():
     assert banned_found("Je suis passionnée et dynamique — vraiment") == ["passionne", "dynamique", "—"]
     assert banned_found("Un texte sobre.") == []
