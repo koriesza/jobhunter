@@ -133,40 +133,65 @@ templates.env.globals["send_stalled"] = send_stalled
 
 # ───────────────────────── Agent 4 lancé depuis la fiche (au lieu de agent4_offres_approuvees.bat) ─────────────────────────
 
-_FILL_PROCS: dict = {}     # offre -> processus Agent 4 en cours (Chromium visible, attend ton clic « Envoyer »)
+_FILL_PROCS: dict = {}     # offre (ou CAPTCHA_KEY) -> processus Agent 4 en cours (Chromium visible)
+CAPTCHA_KEY = "captcha"
 
 
-def filling(offer_id: int) -> bool:
-    """Un Chromium de remplissage est ouvert pour cette offre (lancé depuis la fiche)."""
+def filling(offer_id) -> bool:
+    """Un Chromium de remplissage est ouvert pour cette offre (ou pour la session CAPTCHA)."""
     p = _FILL_PROCS.get(offer_id)
     return p is not None and p.poll() is None
 
 
-def filling_other(offer_id: int) -> bool:
+def filling_other(offer_id) -> bool:
     """Un remplissage est déjà ouvert pour une AUTRE offre : le profil Chromium ne s'ouvre qu'une fois à la fois."""
     return any(filling(o) for o in list(_FILL_PROCS) if o != offer_id)
 
 
-def launch_fill(offer_id: int) -> bool:
-    """Lance l'Agent 4 pour UNE offre, comme le .bat mais sans console : Chromium s'ouvre, remplit le formulaire
-    et attend que tu cliques « Envoyer » (ou « Confirmer l'envoi » sur la fiche). False s'il tourne déjà."""
+def _launch_agent4(key, args: list[str]) -> None:
+    """Lance l'Agent 4 en sous-processus sans console, journalisé dans data/agent4.log."""
     import os
     import subprocess
     import sys
-    if filling(offer_id) or filling_other(offer_id):
-        return False
     exe = Path(sys.executable)
     if exe.name.lower() == "pythonw.exe" and exe.with_name("python.exe").exists():
         exe = exe.with_name("python.exe")          # pythonw n'a pas de sortie : le journal resterait vide
     root = Path(__file__).resolve().parents[2]
     journal = open(get_settings().data_dir / "agent4.log", "ab")    # noqa: SIM115 (gardé ouvert par le processus)
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
-    _FILL_PROCS[offer_id] = subprocess.Popen(
-        [str(exe), "-m", "app.agents.executor", "--offer-id", str(offer_id)], cwd=str(root), env=env,
-        stdout=journal, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    journal.close()                                 # le processus a sa propre copie
+    try:
+        _FILL_PROCS[key] = subprocess.Popen(
+            [str(exe), "-m", "app.agents.executor", *args], cwd=str(root), env=env,
+            stdout=journal, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    finally:
+        journal.close()                                 # le processus a sa propre copie
+
+
+def launch_fill(offer_id: int) -> bool:
+    """Lance l'Agent 4 pour UNE offre, comme le .bat mais sans console : Chromium s'ouvre, remplit le formulaire
+    et attend que tu cliques « Envoyer » (ou « Confirmer l'envoi » sur la fiche). False s'il tourne déjà."""
+    if filling(offer_id) or filling_other(offer_id):
+        return False
+    _launch_agent4(offer_id, ["--offer-id", str(offer_id)])
     return True
+
+
+def launch_captcha_batch() -> bool:
+    """Lance la session CAPTCHA en rafale (toutes les candidatures bloquées par un CAPTCHA).
+    False si un Chromium de remplissage est déjà ouvert."""
+    if filling(CAPTCHA_KEY) or any(filling(k) for k in list(_FILL_PROCS)):
+        return False
+    _launch_agent4(CAPTCHA_KEY, ["--captcha-batch"])
+    return True
+
+
+def stop_captcha_batch() -> bool:
+    """Arrête la session CAPTCHA en cours si elle tourne."""
+    if filling(CAPTCHA_KEY):
+        _FILL_PROCS[CAPTCHA_KEY].terminate()
+        return True
+    return False
 
 
 templates.env.globals["filling"] = filling
@@ -494,11 +519,17 @@ def dashboard(request: Request, status: Optional[str] = None, relance: bool = Fa
         postes_ex = list(criteres_exemple().get("postes_cibles") or [])
     except Exception:   # le bandeau ne doit jamais casser le dashboard
         en_attente, postes_ex = False, []
+    try:
+        from app.agents import executor
+        captcha_n = len(executor.captcha_queue(s))
+    except Exception:   # noqa: BLE001 — le bandeau ne doit jamais casser le dashboard
+        captcha_n = 0
     return templates.TemplateResponse(request, "dashboard.html", {
         "offers": offers, "counts": counts, "statuses": ORDER, "current": status,
         "relance": relance, "relance_ids": relance_ids, "kpi": _kpis(s),
         "a_completer_ids": {o.id for o in a_completer}, "a_completer_n": len(a_completer),
         "exemple_en_attente": en_attente, "postes_exemple": postes_ex,
+        "captcha_n": captcha_n, "captcha_en_cours": filling(CAPTCHA_KEY),
     })
 
 
@@ -771,6 +802,26 @@ def fill_form(offer_id: int, s: Session = Depends(db)):
     except Exception:  # noqa: BLE001
         log.exception("Impossible de lancer le remplissage de l'offre %s", offer_id)
     return _back(offer_id)
+
+
+@app.post("/captcha/rafale")
+def captcha_rafale():
+    """Lance la session CAPTCHA en rafale depuis le tableau de bord."""
+    try:
+        launch_captcha_batch()
+    except Exception:  # noqa: BLE001
+        log.exception("Impossible de lancer la session CAPTCHA en rafale")
+    return RedirectResponse("/", status_code=303)
+
+
+@app.post("/captcha/rafale/arreter")
+def captcha_rafale_arreter():
+    """Arrête la session CAPTCHA en cours."""
+    try:
+        stop_captcha_batch()
+    except Exception:  # noqa: BLE001
+        log.exception("Impossible d'arrêter la session CAPTCHA")
+    return RedirectResponse("/", status_code=303)
 
 
 @app.post("/offers/{offer_id}/mark-applied")

@@ -308,10 +308,14 @@ def send_one(db: Session, offer: Offer, c: dict, notify=None) -> str:
         a.auto_send_at = None
         reasons = report.get("blocked") or [outcome]
         a.send_log = "Non envoyée : " + " ; ".join(reasons)
-        notify(f"✋ Pas envoyée automatiquement : {label}\nRaison : {'; '.join(reasons)}\n"
-               f"Pour finir : sur la fiche, clique « Remplir le formulaire pour moi » (il remplit le formulaire, "
-               f"tu cliques Envoyer)\n"
-               f"{offer_link(offer.id)}")
+        if report.get("captcha_bloque"):
+            notify(f"🧩 En file CAPTCHA : {label}\nTout est prêt, il ne manque que le CAPTCHA. Valide-les toutes d'un coup : "
+                   f"tableau de bord → « Valider mes CAPTCHA ».\n{offer_link(offer.id)}")
+        else:
+            notify(f"✋ Pas envoyée automatiquement : {label}\nRaison : {'; '.join(reasons)}\n"
+                   f"Pour finir : sur la fiche, clique « Remplir le formulaire pour moi » (il remplit le formulaire, "
+                   f"tu cliques Envoyer)\n"
+                   f"{offer_link(offer.id)}")
     db.flush()
     envoi.fin(offer.id)
     return outcome
