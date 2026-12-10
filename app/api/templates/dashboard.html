@@ -29,6 +29,27 @@
   </p>
 </div>
 {% endif %}
+{% if captcha_en_cours %}
+<div class="callout" data-tone="flight" role="status" style="margin-block-end:var(--s-4)">
+  {{ ui.icon('play') }}
+  <div class="body">
+    <p><strong>Session CAPTCHA en cours.</strong> Une fenêtre Chromium s'ouvre pour chaque candidature, déjà remplie : coche le CAPTCHA et l'envoi part tout seul. Ferme la fenêtre pour passer à la suivante.</p>
+    <div class="actions">
+      <form method="post" action="/captcha/rafale/arreter"><button class="btn" type="submit">{{ ui.icon('x') }}Arrêter la session</button></form>
+    </div>
+  </div>
+</div>
+{% elif captcha_n %}
+<div class="callout" data-tone="gate" role="status" style="margin-block-end:var(--s-4)">
+  {{ ui.icon('hand') }}
+  <div class="body">
+    <p><strong>{{ captcha_n }} candidature(s) n'attendent qu'un CAPTCHA.</strong> Tout est déjà rempli : tu coches, ça part, puis la suivante s'ouvre.</p>
+    <div class="actions">
+      <form method="post" action="/captcha/rafale"><button class="btn btn-primary" type="submit">{{ ui.icon('play') }}Valider mes CAPTCHA</button></form>
+    </div>
+  </div>
+</div>
+{% endif %}
 {# ── Résultats : ce que la recherche rapporte ── #}
 <section class="kpis" aria-label="Résultats">
   <a class="kpi" href="/?status=APPLIED" {% if kpi.response_rate is none %}data-zero{% endif %}>

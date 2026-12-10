@@ -74,13 +74,15 @@ class FillReport:
     remembered: int = 0                                         # réponses ajoutées à reponses_validees.json
     contrat_detecte: Optional[str] = None                       # ex. « Stage : durée du stage : 5 à 6 mois… »
     captcha_only: bool = False                                  # tout est rempli, seul le CAPTCHA bloque : envoi auto dès qu'il est résolu
+    captcha_bloque: bool = False                                # pilote auto arrêté par un CAPTCHA, tout le reste prêt → file « CAPTCHA en rafale »
 
     def as_dict(self) -> dict:
         return {"filled": self.filled, "uploaded": self.uploaded, "left_for_you": self.left_for_you,
                 "submit_found": self.submit_found, "consents_checked": self.consents_checked,
                 "blocked": self.blocked, "confirmed": self.confirmed, "answered": self.answered,
                 "to_review": self.to_review, "questions": self.questions, "remembered": self.remembered,
-                "contrat_detecte": self.contrat_detecte, "captcha_only": self.captcha_only}
+                "contrat_detecte": self.contrat_detecte, "captcha_only": self.captcha_only,
+                "captcha_bloque": self.captcha_bloque}
 
 
 # ───────────────────────── Reconnaissance des champs ─────────────────────────
@@ -807,8 +809,8 @@ def fill_and_wait(
             log.warning("Remplissage du formulaire échoué : %s", e)
             report = FillReport()
             report.left_for_you.append("formulaire non reconnu : remplis-le toi-même")
-        # Pilote auto + CAPTCHA : l'envoi sera refusé de toute façon, inutile de payer le modèle
-        if answerer is not None and not (mode == "auto" and page.evaluate(CAPTCHA_JS)):
+        # Pilote auto + CAPTCHA : on prépare quand même les réponses, réutilisées par la file CAPTCHA
+        if answerer is not None:
             if mode != "auto":   # le modèle peut mettre 1 à 2 minutes : sans ce bandeau, la page semble bloquée
                 page.evaluate(BANNER_JS, [WAIT_MSG])
             step("Réponses aux questions du formulaire (IA, 1 à 2 min)")
@@ -903,6 +905,7 @@ def _auto_decision(page, btn, report: FillReport, check_consents: bool, adapter:
                    submitted: Optional[dict] = None) -> str:
     adapter = adapter or GenericAdapter()
     if page.evaluate(CAPTCHA_JS):
+        report.captcha_bloque = True
         report.blocked.append("CAPTCHA présent (pas de contournement : à envoyer toi-même)")
         return "blocked"
     if btn is None:
@@ -1006,7 +1009,9 @@ def make_answerer(offer, profile, mode: str):
     cfg = ans.config()
     if not cfg.get("actif"):
         return None
-    return ans.Answerer(ans.context_for_offer(offer, profile), mode=mode, cfg=cfg)
+    rep = (offer.application.fill_report or {}) if offer.application is not None else {}
+    precomputed = (rep.get("questions") or []) if rep.get("captcha_bloque") else None
+    return ans.Answerer(ans.context_for_offer(offer, profile), mode=mode, cfg=cfg, precomputed=precomputed)
 
 
 JOOBLE_MANUEL = ("À envoyer toi-même : Jooble bloque le remplissage automatique (vérification anti-robot). "
@@ -1016,7 +1021,8 @@ JOOBLE_EXPIREE = ("L'offre semble expirée sur son site d'origine : vérifie le 
                   "Si elle n'est plus en ligne, clique « Plus disponible ».")
 
 
-def run_for_offer(offer_id: int, mode: str = "dashboard", headless: bool = False) -> str:
+def run_for_offer(offer_id: int, mode: str = "dashboard", headless: bool = False,
+                  timeout_s: int = 30 * 60) -> str:
     from app.db import session_scope
     from app.models import Application, Offer, OfferStatus
     from app.notify import notify, offer_link
@@ -1029,6 +1035,7 @@ def run_for_offer(offer_id: int, mode: str = "dashboard", headless: bool = False
         if offer is None or offer.status != OfferStatus.APPROVED or offer.application is None:
             raise SystemExit(f"Offre {offer_id} introuvable ou pas au statut APPROVED")
         app = offer.application
+        was_captcha = bool((app.fill_report or {}).get("captcha_bloque"))
         app.submit_decision = app.submit_decision_at = None
         url, ats, email_to = offer.apply_url or offer.url, offer.ats_type, offer.contact_email
         title, company = offer.title, offer.company
@@ -1117,6 +1124,7 @@ def run_for_offer(offer_id: int, mode: str = "dashboard", headless: bool = False
             return db.get(Application, app_id).submit_decision
 
     def on_ready(report: FillReport, shot: Path) -> None:
+        report.captcha_bloque = report.captcha_bloque or was_captcha
         with session_scope() as db:
             a = db.get(Application, app_id)
             a.filled_at = datetime.now(timezone.utc)
@@ -1145,7 +1153,8 @@ def run_for_offer(offer_id: int, mode: str = "dashboard", headless: bool = False
 
     outcome, report, shot = fill_and_wait(
         url, data, ats_type=ats, mode=mode, poll_decision=poll, on_ready=on_ready, on_blocked=on_blocked,
-        screenshot_dir=cv.parent if cv else None, headless=headless, answerer=answerer, criteres=load_criteres(),
+        timeout_s=timeout_s, screenshot_dir=cv.parent if cv else None, headless=headless, answerer=answerer,
+        criteres=load_criteres(),
     )
 
     with session_scope() as db:
@@ -1174,17 +1183,63 @@ def run_for_offer(offer_id: int, mode: str = "dashboard", headless: bool = False
     return outcome
 
 
+def captcha_queue(db) -> list[int]:
+    """Ids des offres APPROVED bloquées par un CAPTCHA, triées par score décroissant puis id croissant."""
+    from sqlalchemy import select
+    from app.models import Application, Offer, OfferStatus
+
+    offers = db.scalars(
+        select(Offer).join(Offer.application).where(
+            Offer.status == OfferStatus.APPROVED,
+            Application.applied_at.is_(None),
+        )
+    ).all()
+    queued = [o for o in offers if (o.application.fill_report or {}).get("captcha_bloque")]
+    queued.sort(key=lambda o: (-(o.score.total if o.score and o.score.total is not None else 0), o.id))
+    return [o.id for o in queued]
+
+
+def run_captcha_batch(timeout_s: int = 10 * 60) -> dict:
+    """Enchaîne dans le navigateur toutes les candidatures bloquées par un CAPTCHA."""
+    from app.db import session_scope
+    from app.notify import notify
+
+    with session_scope() as db:
+        ids = captcha_queue(db)
+    if not ids:
+        notify("🧩 Aucune candidature en attente de CAPTCHA.")
+        return {}
+    counts: dict[str, int] = {}
+    for oid in ids:
+        try:
+            outcome = run_for_offer(oid, "dashboard", timeout_s=timeout_s)
+        except (Exception, SystemExit) as e:  # noqa: BLE001 — une offre en erreur ne bloque pas la suite
+            log.warning("Session CAPTCHA : offre %s en erreur (%s)", oid, e)
+            outcome = "error"
+        counts[outcome] = counts.get(outcome, 0) + 1
+    envoyees = counts.get("submitted", 0)
+    restantes = sum(v for k, v in counts.items() if k != "submitted")
+    notify(f"🧩 Session CAPTCHA terminée : {envoyees} envoyée(s), {restantes} laissée(s) dans la file.\n"
+           f"{get_settings().dashboard_url}")
+    return counts
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     ap = argparse.ArgumentParser(description="Agent 4 : remplissage + validation humaine")
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--offer-id", type=int)
     g.add_argument("--next", action="store_true", help="traite toutes les offres APPROVED, une par une")
+    g.add_argument("--captcha-batch", action="store_true",
+                   help="valide à la suite toutes les candidatures arrêtées par un CAPTCHA")
     ap.add_argument("--mode", choices=["dashboard", "terminal", "manual"], default="dashboard")
     args = ap.parse_args()
 
     if args.offer_id:
         run_for_offer(args.offer_id, args.mode)
+        return
+    if args.captcha_batch:
+        run_captcha_batch()
         return
     from sqlalchemy import select
 

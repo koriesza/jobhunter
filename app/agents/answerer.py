@@ -499,13 +499,14 @@ def _same(a: str, b: str) -> bool:
 
 class Answerer:
     def __init__(self, ctx: AnswerContext, llm=None, mode: str = "dashboard", memory: Optional[Memory] = None,
-                 cfg: Optional[dict] = None):
+                 cfg: Optional[dict] = None, precomputed: Optional[list[dict]] = None):
         self.ctx, self.mode = ctx, mode
         self.cfg = cfg or config()
         self.seuil = int(self.cfg["seuil_confiance"])
         self._llm = llm
         self.memory = memory or Memory()
         self.facts = build_facts(ctx.profile, ctx.company, ctx.offer_source)
+        self.precomputed: list[dict] = precomputed or []
         self.questions: list[Question] = []
 
     @property
@@ -526,7 +527,8 @@ class Answerer:
         self.questions = collect_questions(page)
         todo = []
         for q in self.questions:
-            if q.value or pre_classify(q) or self._from_memory(q) or profile_rule(q, self.ctx.profile, self.facts):
+            if (q.value or pre_classify(q) or self._from_memory(q) or profile_rule(q, self.ctx.profile, self.facts)
+                    or self._from_precomputed(q)):
                 continue
             todo.append(q)
         for q in self.questions:   # réponses sûres (profil, mémoire, règles) saisies avant d'attendre le modèle
@@ -559,6 +561,32 @@ class Answerer:
                 ans = " | ".join(match)
             q.categorie, q.proposed, q.source, q.confiance = e.get("categorie") or "fait", ans, "memoire", 95
             q.why = f"déjà répondu ({e.get('entreprise') or 'candidature précédente'})"
+            return True
+        return False
+
+    def _from_precomputed(self, q: Question) -> bool:
+        """Réponse déjà préparée par le pilote automatique (file CAPTCHA) : évite un second appel au modèle."""
+        for e in self.precomputed:
+            if not isinstance(e, dict):
+                continue
+            if not _same(e.get("label") or "", q.label) or e.get("kind") != q.kind:
+                continue
+            raw = e.get("proposed")
+            ans = str(raw).strip() if raw is not None else ""
+            if not ans:
+                continue
+            if q.kind in CHOICE_KINDS:
+                parts = [p.strip() for p in ans.split("|")]
+                match = [next((o for o in q.options if _same(o, p)), None) for p in parts]
+                if None in match:
+                    continue
+                ans = " | ".join(match)
+            q.categorie = e.get("categorie")
+            q.proposed = ans
+            q.source = e.get("source")
+            q.confiance = e.get("confiance")
+            q.a_valider = bool(e.get("a_valider"))
+            q.why = "réponse préparée par le pilote automatique"
             return True
         return False
 
