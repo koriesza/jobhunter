@@ -499,6 +499,67 @@ class TeamtailorAdapter(GenericAdapter):
         return super().submit_button(page)
 
 
+class WorkableAdapter(GenericAdapter):
+    """apply.workable.com : formulaire React sur …/j/<CODE>/apply/, avec fenêtre de cookies à refuser
+    et bouton « Import resume from » distinct de l'envoi."""
+    name = "workable"
+    explicit = {
+        "input[type=file][data-ui=resume]": "cv_path",
+        "input[name=firstname]": "first_name",
+        "input[name=lastname]": "last_name",
+        "input[name=email]": "email",
+        "input[name=phone]": "phone",
+        "input[name=city]": "city",
+        "textarea[name=cover_letter]": "message",
+    }
+
+    def open_form(self, page: Page) -> None:
+        try:
+            base = (page.url or "").split("#")[0].split("?")[0].rstrip("/")
+            if "workable.com" in base.lower() and not base.lower().endswith("/apply"):
+                page.goto(base + "/apply/", wait_until="domcontentloaded")
+        except Exception as e:  # noqa: BLE001 — l'ouverture du formulaire ne doit jamais planter le remplissage
+            log.info("WorkableAdapter.open_form (goto) : %s", e)
+
+        def _decline_cookies() -> bool:
+            try:
+                loc = page.locator("button[data-ui=cookie-consent-decline]")
+                for i in range(loc.count()):
+                    el = loc.nth(i)
+                    if el.is_visible():
+                        el.click(timeout=3000)
+                        return True
+            except Exception as e:  # noqa: BLE001 — bandeau absent ou déjà fermé
+                log.info("WorkableAdapter.open_form (cookies) : %s", e)
+            return False
+
+        declined = _decline_cookies()
+        try:
+            page.wait_for_selector("input[name=firstname]", timeout=15000)
+        except Exception:  # noqa: BLE001 — offre fermée ou page différente : le rapport le dira
+            try:
+                url = page.url
+            except Exception:  # noqa: BLE001
+                url = ""
+            log.warning("Formulaire Workable introuvable sur %s", url)
+        if not declined:
+            _decline_cookies()
+
+    def submit_button(self, page: Page) -> Optional[Locator]:
+        try:
+            loc = page.locator("button[data-ui=apply-button]")
+            for i in range(loc.count()):
+                el = loc.nth(i)
+                try:
+                    if el.is_visible():
+                        return el
+                except Exception as e:  # noqa: BLE001 — candidat illisible : ignoré
+                    log.info("WorkableAdapter.submit_button candidat #%d : %s", i, e)
+        except Exception as e:  # noqa: BLE001 — bouton absent ou illisible : repli sur GenericAdapter
+            log.info("WorkableAdapter.submit_button : %s", e)
+        return super().submit_button(page)
+
+
 JOOBLE_SKIP_RE = re.compile(r"passer pour (l['’]instant|le moment)|continuer sans abonnement", re.I)
 
 
@@ -561,6 +622,8 @@ def pick_adapter(url: str, ats_type: Optional[str] = None) -> GenericAdapter:
         return TeamtailorAdapter()
     if "jooble." in u:
         return JoobleAdapter()
+    if ats_type == "workable" or "workable.com" in u:
+        return WorkableAdapter()
     # Workday / WTTJ : comptes candidats et étapes multiples -> heuristique + finition manuelle
     return GenericAdapter()
 

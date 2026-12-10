@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Software Engineer — Apply via Workable</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; }
+  label { display: block; font-weight: 600; margin-top: 12px; }
+  input:not([type=radio]):not([type=checkbox]), textarea { width: 100%; padding: 6px; box-sizing: border-box; }
+  button { margin-top: 12px; padding: 8px 16px; }
+  .iti { display: flex; gap: 6px; align-items: center; }
+  .iti__selected-flag { margin-top: 0; white-space: nowrap; }
+  [data-role="dropzone"] { border: 1px dashed #888; padding: 12px; margin-top: 12px; }
+  fieldset { margin-top: 16px; padding: 12px; }
+  fieldset label { display: inline-flex; align-items: center; gap: 6px; font-weight: 400; margin-right: 16px; }
+  .custom-checkbox { position: relative; margin-top: 16px; }
+  .custom-checkbox input[type="checkbox"] { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  [role="dialog"] {
+    position: fixed; bottom: 16px; left: 16px; right: 16px; max-width: 560px; margin: 0 auto;
+    background: #fff; border: 1px solid #ccc; padding: 16px; box-shadow: 0 4px 16px rgba(0, 0, 0, .2);
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>Software Engineer</h1>
+  <form>
+    <button type="button" data-ui="import-resume">Import resume from</button>
+
+    <div data-role="dropzone">
+      <label for="resume_9f3a2c">Resume *</label>
+      <input id="resume_9f3a2c" type="file" data-ui="resume" tabindex="-1" accept=".pdf,.doc,.docx" required>
+    </div>
+
+    <label for="firstname">First name *</label>
+    <input id="firstname" name="firstname" data-ui="firstname" type="text" required>
+
+    <label for="lastname">Last name *</label>
+    <input id="lastname" name="lastname" data-ui="lastname" type="text" required>
+
+    <label for="email">Email *</label>
+    <input id="email" name="email" data-ui="email" type="email" required>
+
+    <label for="input_phone">Phone *</label>
+    <div class="iti">
+      <button type="button" class="iti__selected-flag" aria-label="Country code">+33</button>
+      <input id="input_phone" name="phone" data-ui="phone" type="tel" required>
+    </div>
+
+    <label for="address">Address *</label>
+    <input id="address" name="address" data-ui="address" type="text" required>
+
+    <label for="city">City</label>
+    <input id="city" name="city" data-ui="city" type="text">
+
+    <label for="postcode">Postcode</label>
+    <input id="postcode" name="postcode" data-ui="postcode" type="text">
+
+    <label for="country">Country</label>
+    <input id="country" name="country" data-ui="country" type="text">
+
+    <label for="cover_letter">Cover letter *</label>
+    <textarea id="cover_letter" name="cover_letter" data-ui="cover_letter" required></textarea>
+
+    <label for="qa_1">What are your current salary expectations? *</label>
+    <textarea id="qa_1" name="QA_1" required></textarea>
+
+    <fieldset role="radiogroup">
+      <legend>Are you authorized to work in France? *</legend>
+      <label><input type="radio" name="QA_2" value="yes" required> YES</label>
+      <label><input type="radio" name="QA_2" value="no" required> NO</label>
+    </fieldset>
+
+    <div role="checkbox" aria-checked="false" class="custom-checkbox">
+      <label for="gdpr">
+        <input id="gdpr" type="checkbox" name="gdpr" required>
+        I consent to the processing of my personal data (GDPR) *
+      </label>
+    </div>
+
+    <button type="submit" data-ui="apply-button">Submit application</button>
+  </form>
+</main>
+
+<div role="dialog" aria-label="Cookie consent">
+  <p>This website uses cookies to enhance your experience.</p>
+  <button type="button" data-ui="cookie-consent-settings">Cookie settings</button>
+  <button type="button" data-ui="cookie-consent-decline">Decline all</button>
+  <button type="button" data-ui="cookie-consent-accept">Accept all</button>
+</div>
+
+<script>
+  const dialog = document.querySelector('[role="dialog"]');
+  ['cookie-consent-decline', 'cookie-consent-accept'].forEach(ui => {
+    const btn = document.querySelector(`button[data-ui="${ui}"]`);
+    if (btn) {
+      btn.addEventListener('click', () => {
+        document.body.dataset.cookieChoice = ui;
+        if (dialog) dialog.remove();
+      });
+    }
+  });
+  const form = document.querySelector('main form');
+  form.onsubmit = e => {
+    e.preventDefault();
+    document.body.dataset.submitted = "1";
+  };
+</script>
+</body>
+</html>
