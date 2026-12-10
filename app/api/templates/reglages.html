@@ -268,6 +268,9 @@
           {% set anw = src.get('arbeitnow') or {} %}<input type="hidden" name="arbeitnow_form" value="1">
           {{ ui.switch('arbeitnow_actif', 'Arbeitnow : France et télétravail en Europe', anw.get('actif', false), 'Sans clé. Pas de mots-clés : tri sur tes intitulés cibles. Annonces en anglais ou en français seulement, sans allemand exigé, et télétravail ouvert depuis la France.') }}
           {{ ui.switch('arbeitnow_etranger', 'Arbeitnow : garder le télétravail pour des entreprises à l’étranger', anw.get('teletravail_etranger', true)) }}
+          {% set ats_agg = src.get('agregateur_ats') or {} %}<input type="hidden" name="agregateur_ats_form" value="1">
+          {{ ui.switch('agregateur_ats_actif', 'Agrégateur ATS : grands groupes et start-up (Workday, Greenhouse, Lever…)', ats_agg.get('actif', false), 'Sans clé. Base libre mise à jour chaque jour (job-board-aggregator sur GitHub). Tri sur tes intitulés cibles.') }}
+          {{ ui.switch('agregateur_ats_europe', 'Agrégateur ATS : garder le télétravail ouvert depuis l’Europe', ats_agg.get('teletravail_europe', true)) }}
         </div>
         <div class="grid-3">
           {{ list_field('jooble_mots', 'Mots-clés Jooble', mots_aff['jooble'], 'ex. marketing digital, growth', 4, mots_ph['jooble']) }}

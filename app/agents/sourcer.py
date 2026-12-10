@@ -9,6 +9,8 @@ Sources intégrées (toutes officielles ou publiques, sans contournement anti-bo
     extraits complétés chez l'employeur), Adzuna (clé payante, offres françaises, extraits complétés chez
     l'employeur), Himalayas et Jobicy (télétravail, sans clé), Arbeitnow (sans clé : France + télétravail
     accessible depuis la France, annonces en anglais ou en français)
+  - Agrégateur ATS libre (job-board-aggregator sur GitHub, sans clé, mise à jour quotidienne : France + télétravail
+    en Europe, annonces complétées chez l'employeur via Greenhouse/Lever/Ashby/Workday, voir app/agents/ats_agregateur.py)
   - Import manuel depuis le dashboard (URL + texte collé) pour LinkedIn, WTTJ, Indeed…
   - `fetch_page_text` : rendu Playwright d'une page carrière précise, à rythme humain
 
@@ -580,7 +582,8 @@ def _batch_label(batch) -> str:
         loc = frame.f_locals
         return f"Pages carrières · {loc.get('company') or loc.get('slug') or ''}".strip(" ·")
     return {"from_jooble": "Jooble", "from_adzuna": "Adzuna", "from_himalayas": "Himalayas", "from_jobicy": "Jobicy",
-            "from_arbeitnow": "Arbeitnow", "from_vie": "VIE (Business France)",
+            "from_arbeitnow": "Arbeitnow", "from_ats_agregateur": "Agrégateur ATS (GitHub)",
+            "from_vie": "VIE (Business France)",
             "search": "France Travail"}.get(name, "Sources")
 
 
@@ -600,6 +603,9 @@ def run_sourcing(db: Session) -> list[int]:
                      ("arbeitnow", from_arbeitnow)):
         if (src.get(name) or {}).get("actif"):
             batches.append(fn(c))
+    if (src.get("agregateur_ats") or {}).get("actif"):
+        from app.agents.ats_agregateur import from_ats_agregateur
+        batches.append(from_ats_agregateur(c))
     if (src.get("vie") or {}).get("actif"):
         from app.agents.vie import from_vie
         batches.append(from_vie(c))

@@ -675,7 +675,7 @@ def _monid_changes(f) -> dict[tuple, Any]:
 
 
 def _agregateurs_changes(f) -> dict[tuple, Any]:
-    """Jooble, Adzuna, Himalayas, Jobicy, Arbeitnow (champs présents seulement dans les versions récentes du formulaire)."""
+    """Jooble, Adzuna, Himalayas, Jobicy, Arbeitnow, agrégateur ATS (champs présents seulement dans les versions récentes du formulaire)."""
     if "himalayas_mots" not in f:
         return {}
     names = ("jooble", "adzuna", "himalayas", "jobicy") if "jooble_mots" in f else ("adzuna", "himalayas", "jobicy")
@@ -691,6 +691,9 @@ def _agregateurs_changes(f) -> dict[tuple, Any]:
     if "arbeitnow_form" in f:          # Arbeitnow : pas de mots-clés (l'API ne cherche pas), tri sur les intitulés
         _opt(out, cur, ("sourcing", "arbeitnow", "actif"), checked(f, "arbeitnow_actif"), False)
         _opt(out, cur, ("sourcing", "arbeitnow", "teletravail_etranger"), checked(f, "arbeitnow_etranger"), True)
+    if "agregateur_ats_form" in f:     # Agrégateur ATS (GitHub) : pas de mots-clés, tri sur les intitulés
+        _opt(out, cur, ("sourcing", "agregateur_ats", "actif"), checked(f, "agregateur_ats_actif"), False)
+        _opt(out, cur, ("sourcing", "agregateur_ats", "teletravail_europe"), checked(f, "agregateur_ats_europe"), True)
     return out
 
 
