@@ -230,6 +230,15 @@ sourcing:
     jours: 3                     # offres publiées depuis moins de 3 jours (environ 500 offres par jour)
     pages_max: 15                # 300 offres par page
     entreprises_exclues: [Jobgether]   # republie les annonces d'autres entreprises
+  # Agrégateur ATS libre (job-board-aggregator sur GitHub, sans clé, mise à jour quotidienne) : grands groupes
+  # et start-up sur Workday, Greenhouse, Lever, Ashby… Tri sur tes intitulés cibles ; annonces complétées chez
+  # l'employeur quand l'ATS le permet, sinon marquées partielles.
+  agregateur_ats:
+    actif: true
+    jours: 3                    # offres apparues depuis moins de 3 jours
+    max_offres: 40              # annonces complétées par passage
+    teletravail_europe: true    # garder le télétravail ouvert depuis l'Europe
+    entreprises_exclues: [Jobgether]   # republie les annonces d'autres entreprises
 
 # ───────────── Pistes de contact des offres qualifiées (app/agents/contacts.py) ─────────────
 # Email publié sur le site de l'entreprise + liens de recherche LinkedIn, affichés sur la fiche. Rien n'est envoyé
