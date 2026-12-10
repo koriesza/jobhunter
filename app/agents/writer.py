@@ -62,7 +62,7 @@ EN_TITLES_RULE = ("Pour citer un poste occupé ou un diplôme, reprends l'intitu
                   "et d'école restent tels quels.\n")
 RAW_BANNED = ["—"]  # vérifié sur le texte brut (la normalisation ASCII l'effacerait)
 EMOJI_RE = re.compile("[\U0001F300-\U0001FAFF☀-➿]")
-NUM_RE = re.compile(r"\d+(?:[.,]\d+)?")
+NUM_RE = re.compile(r"(?:(?<![^\W_])|(?<=(?<![^\W\d_])[xX]))\d+(?:[.,]\d+)?")
 THOUSANDS_RE = re.compile(r"(?<=\d)[   ](?=\d{3}\b)")
 
 
@@ -72,7 +72,7 @@ def _norm(s: str) -> str:
 
 
 def numbers_in(text: str) -> set[str]:
-    """'1 200 €', '1,8 %', '15 k€' -> {'1200', '1.8', '15'}"""
+    """'1 200 €', '1,8 %', '15 k€' -> {'1200', '1.8', '15'} ; ignore les chiffres dans les mots ('B2B', 'GA4')."""
     text = THOUSANDS_RE.sub("", text)
     out = set()
     for n in NUM_RE.findall(text):

@@ -93,7 +93,7 @@ def test_base_occupee_message_lisible():
 
     app.add_api_route("/_test_base_occupee", occupee, methods=["POST"])
     try:
-        r = TestClient(app, raise_server_exceptions=False).post("/_test_base_occupee", headers={"referer": "/offers/321"})
+        r = TestClient(app, raise_server_exceptions=False).post("/_test_base_occupee", headers={"referer": "http://testserver/offers/321"})
     finally:
         app.router.routes = [rt for rt in app.router.routes if getattr(rt, "path", "") != "/_test_base_occupee"]
     assert r.status_code == 503

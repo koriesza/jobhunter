@@ -7,9 +7,10 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Form, HTTPException
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, select
 from sqlalchemy.exc import OperationalError
@@ -43,6 +44,50 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="JobHunter", lifespan=lifespan)
+
+_MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def _same_http_host(url: str, host: str) -> bool:
+    try:
+        p = urlsplit(url.strip())
+        target = urlsplit(f"http://{host}")
+        p_port = 80 if p.port is None else p.port
+        t_port = 80 if target.port is None else target.port
+    except ValueError:
+        return False
+    if (
+        p.scheme != "http"
+        or not p.hostname
+        or not target.hostname
+        or target.path
+        or target.query
+        or target.fragment
+        or p.username is not None
+        or p.password is not None
+    ):
+        return False
+    canon = lambda h: "127.0.0.1" if h == "localhost" else h  # noqa: E731
+    return canon(p.hostname) == canon(target.hostname) and p_port == t_port
+
+
+def origin_allowed(headers, host: str) -> bool:
+    """Autorise une requête mutante seulement si elle vient de l'application (ou d'un client hors navigateur)."""
+    h = {k.lower(): v for k, v in headers.items()}
+    if (sfs := h.get("sec-fetch-site")) is not None:
+        return sfs.strip().lower() in ("same-origin", "none")
+    if (origin := h.get("origin")) is not None:
+        return _same_http_host(origin, host)
+    if (referer := h.get("referer")) is not None:
+        return _same_http_host(referer, host)
+    return True
+
+
+@app.middleware("http")
+async def _csrf_guard(request: Request, call_next):
+    if request.method.upper() in _MUTATING_METHODS and not origin_allowed(request.headers, request.url.netloc):
+        return PlainTextResponse("Demande refusée", status_code=403)
+    return await call_next(request)
 
 
 @app.exception_handler(ValueError)
@@ -496,9 +541,7 @@ def sante():
 
 
 def _same_origin(request: Request) -> None:
-    origin = request.headers.get("origin") or request.headers.get("referer") or ""
-    host = request.url.netloc
-    if not (origin.startswith(f"http://{host}") or origin.startswith(("http://localhost:", "http://127.0.0.1:"))):
+    if not origin_allowed(request.headers, request.url.netloc):
         raise HTTPException(403, "Demande refusée")
 
 
@@ -525,9 +568,7 @@ def bureau_afficher(request: Request):
     """Relancer JobHunter alors qu'il tourne déjà (icône du bureau) : on montre la fenêtre existante."""
     from fastapi.responses import Response
     from app import bureau
-    origin = request.headers.get("origin") or ""
-    if origin and not origin.startswith(("http://localhost:", "http://127.0.0.1:")):
-        raise HTTPException(403, "Demande refusée")
+    _same_origin(request)
     if not bureau.show():
         raise HTTPException(409, "Pas de fenêtre de bureau")
     return Response(status_code=204)
