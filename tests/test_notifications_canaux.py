@@ -216,3 +216,20 @@ def test_erreur_affichee_ne_contient_ni_jeton_ni_webhook(env_iso, monkeypatch):
     assert WEBHOOK not in r.text and TOKEN not in r.text and "•••" in r.text
     r = c.post("/reglages/tester/telegram")
     assert TOKEN not in r.text and WEBHOOK not in r.text
+
+
+def test_reglages_affiche_un_bouton_de_test_par_canal(env_iso):
+    html = TestClient(app).get("/reglages").text
+    for canal in ("discord", "telegram", "email"):      # « canaux » d'envoi ne doit pas écraser cette liste
+        assert f'action="/reglages/tester/{canal}"' in html
+
+
+def test_reglages_un_seul_champ_pour_le_jeton_telegram(env_iso):
+    _ecrire_env(env_iso, [f"TELEGRAM_BOT_TOKEN={TOKEN}"])
+    client = TestClient(app)
+    html = client.get("/reglages").text
+    assert html.count('name="telegram_bot_token"') == 1 and 'name="TELEGRAM_BOT_TOKEN"' not in html
+    r = client.post("/reglages/connexions", data={"LLM_PROVIDER": "mistral", "LLM_MODEL_SCORER": "a", "LLM_MODEL_WRITER": "b",
+                                                  "MAIL_PROVIDER": "gmail"}, follow_redirects=False)
+    assert r.status_code == 303
+    assert f"TELEGRAM_BOT_TOKEN={TOKEN}" in env_iso.read_text(encoding="utf-8")   # enregistrer ne l'efface pas

@@ -53,7 +53,7 @@
 {% set src = c.get('sourcing') or {} %}
 {% set auto = c.get('envoi_automatique') or {} %}
 {% set heures = auto.get('heures') or [9, 18] %}
-{% set canaux = auto.get('canaux') or ['email', 'formulaire'] %}
+{% set canaux_envoi = auto.get('canaux') or ['email', 'formulaire'] %}
 {% set ats = c.get('ats') or {} %}
 {% set sp = c.get('spontanees') or {} %}
 {% set ident = p.get('identite') or {} %}
@@ -375,8 +375,8 @@
         </div>
         <fieldset class="field inline-checks">
           <legend class="label">Canaux autorisés</legend>
-          <label><input type="checkbox" name="canal_email" value="1" {% if 'email' in canaux %}checked{% endif %}> Email (offre avec adresse de contact)</label>
-          <label><input type="checkbox" name="canal_formulaire" value="1" {% if 'formulaire' in canaux %}checked{% endif %}> Formulaire d’ATS (Greenhouse, Lever, Ashby…)</label>
+          <label><input type="checkbox" name="canal_email" value="1" {% if 'email' in canaux_envoi %}checked{% endif %}> Email (offre avec adresse de contact)</label>
+          <label><input type="checkbox" name="canal_formulaire" value="1" {% if 'formulaire' in canaux_envoi %}checked{% endif %}> Formulaire d’ATS (Greenhouse, Lever, Ashby…)</label>
         </fieldset>
         <div class="switches">
           {{ ui.switch('auto_ouvres', 'Jours ouvrés seulement', auto.get('jours_ouvres_seulement', true)) }}
@@ -572,7 +572,7 @@
       {% for group, keys in [
           ('Intelligence artificielle', ['LLM_PROVIDER','LLM_MODEL_SCORER','LLM_MODEL_WRITER','LLM_FALLBACK_MODEL','MISTRAL_API_KEY','GEMINI_API_KEY','OPENAI_API_KEY','ANTHROPIC_API_KEY','OLLAMA_BASE_URL','LLM_TIMEOUT_S','LLM_MAX_RETRIES']),
           ('Boîte mail', ['MAIL_PROVIDER','MAIL_ADDRESS','MAIL_PASSWORD','IMAP_HOST','IMAP_PORT','SMTP_HOST','SMTP_PORT','SMTP_SECURITY','MS_CLIENT_ID']),
-          ('Notifications', ['NOTIFY_BY_EMAIL','DISCORD_WEBHOOK_URL','TELEGRAM_BOT_TOKEN','TELEGRAM_CHAT_ID','DASHBOARD_URL']),
+          ('Notifications', ['NOTIFY_BY_EMAIL','DISCORD_WEBHOOK_URL','TELEGRAM_CHAT_ID','DASHBOARD_URL']),
           ('Sources d’offres', ['JOOBLE_API_KEY','ADZUNA_APP_ID','ADZUNA_APP_KEY','MONID_API_KEY'])] %}
       <div class="panel">
         <h2>{{ group }}</h2>
@@ -620,7 +620,7 @@
     </div>
     <div class="panel panel-after" id="notifications">
       <h2>Notifications</h2>
-      <p class="muted">Chaque canal branché reçoit chaque notification, même si un autre échoue. Les champs Discord, Telegram et email sont dans le groupe « Notifications » ci-dessus.</p>
+      <p class="muted">Chaque canal branché reçoit chaque notification, même si un autre échoue. Discord et l’email se règlent dans le groupe « Notifications » ci-dessus, Telegram juste ici.</p>
       <ul class="notif-canaux">
         {% for canal in canaux %}
         <li>

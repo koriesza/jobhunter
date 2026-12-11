@@ -182,7 +182,7 @@ ENV_FIELDS: list[tuple[str, str, str, str]] = [
     ("NOTIFY_BY_EMAIL", "Notifications aussi par email (sur ta boîte mail)", "bool", ""),
     ("DISCORD_WEBHOOK_URL", "Webhook Discord", "secret", "Salon Discord > Modifier > Intégrations > Webhooks."),
     ("TELEGRAM_BOT_TOKEN", "Jeton du bot Telegram", "secret", ""),
-    ("TELEGRAM_CHAT_ID", "Identifiant de conversation Telegram", "text", ""),
+    ("TELEGRAM_CHAT_ID", "Identifiant de conversation Telegram", "text", "Rempli tout seul par le bouton « Détecter », plus bas."),
     ("DASHBOARD_URL", "Adresse du dashboard dans les notifications", "text", ""),
     ("JOOBLE_API_KEY", "Jooble : clé d'API (France)", "secret",
      "Gratuite sur demande : formulaire sur fr.jooble.org/api/about, clé reçue par email. Une clé du site français "
