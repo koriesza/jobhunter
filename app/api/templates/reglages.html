@@ -53,7 +53,7 @@
 {% set src = c.get('sourcing') or {} %}
 {% set auto = c.get('envoi_automatique') or {} %}
 {% set heures = auto.get('heures') or [9, 18] %}
-{% set canaux = auto.get('canaux') or ['email', 'formulaire'] %}
+{% set canaux_envoi = auto.get('canaux') or ['email', 'formulaire'] %}
 {% set ats = c.get('ats') or {} %}
 {% set sp = c.get('spontanees') or {} %}
 {% set ident = p.get('identite') or {} %}
@@ -375,8 +375,8 @@
         </div>
         <fieldset class="field inline-checks">
           <legend class="label">Canaux autorisés</legend>
-          <label><input type="checkbox" name="canal_email" value="1" {% if 'email' in canaux %}checked{% endif %}> Email (offre avec adresse de contact)</label>
-          <label><input type="checkbox" name="canal_formulaire" value="1" {% if 'formulaire' in canaux %}checked{% endif %}> Formulaire d’ATS (Greenhouse, Lever, Ashby…)</label>
+          <label><input type="checkbox" name="canal_email" value="1" {% if 'email' in canaux_envoi %}checked{% endif %}> Email (offre avec adresse de contact)</label>
+          <label><input type="checkbox" name="canal_formulaire" value="1" {% if 'formulaire' in canaux_envoi %}checked{% endif %}> Formulaire d’ATS (Greenhouse, Lever, Ashby…)</label>
         </fieldset>
         <div class="switches">
           {{ ui.switch('auto_ouvres', 'Jours ouvrés seulement', auto.get('jours_ouvres_seulement', true)) }}
@@ -572,10 +572,22 @@
       {% for group, keys in [
           ('Intelligence artificielle', ['LLM_PROVIDER','LLM_MODEL_SCORER','LLM_MODEL_WRITER','LLM_FALLBACK_MODEL','MISTRAL_API_KEY','GEMINI_API_KEY','OPENAI_API_KEY','ANTHROPIC_API_KEY','OLLAMA_BASE_URL','LLM_TIMEOUT_S','LLM_MAX_RETRIES']),
           ('Boîte mail', ['MAIL_PROVIDER','MAIL_ADDRESS','MAIL_PASSWORD','IMAP_HOST','IMAP_PORT','SMTP_HOST','SMTP_PORT','SMTP_SECURITY','MS_CLIENT_ID']),
-          ('Notifications', ['NOTIFY_BY_EMAIL','DISCORD_WEBHOOK_URL','TELEGRAM_BOT_TOKEN','TELEGRAM_CHAT_ID','DASHBOARD_URL']),
+          ('Notifications', ['NOTIFY_BY_EMAIL','DISCORD_WEBHOOK_URL','TELEGRAM_CHAT_ID','DASHBOARD_URL']),
           ('Sources d’offres', ['JOOBLE_API_KEY','ADZUNA_APP_ID','ADZUNA_APP_KEY','MONID_API_KEY'])] %}
-      <div class="panel">
+      <div class="panel"{% if group == 'Notifications' %} id="notifications"{% endif %}>
         <h2>{{ group }}</h2>
+        {% if group == 'Notifications' %}
+        <p class="muted">Chaque canal branché reçoit chaque notification, même si un autre échoue.</p>
+        <ul class="notif-canaux">
+          {% for canal in canaux %}
+          <li>
+            <b>{{ canal.nom }}</b>
+            {% if canal.branche %}<span class="tag tag-ok">branché</span>{% else %}<span class="tag">pas branché</span>{% endif %}
+            <button class="btn btn-sm" type="submit" form="f-test-{{ canal.id }}" style="margin-inline-start:var(--s-2)" {% if not canal.branche %}disabled{% endif %}>{{ ui.icon('send') }}Envoyer un test</button>
+          </li>
+          {% endfor %}
+        </ul>
+        {% endif %}
         <div class="env-grid">
         {% for f in env if f.key in keys %}
           {% if f.kind == 'bool' %}
@@ -605,11 +617,34 @@
           {% endif %}
         {% endfor %}
         </div>
+        {% if group == 'Notifications' %}
+        <h3>Telegram</h3>
+        <ol class="wz-next">
+          <li>Dans Telegram, ouvre <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather {{ ui.icon('external') }}</a>, envoie <code>/newbot</code>, choisis un nom puis un identifiant qui finit par « bot ».</li>
+          <li>BotFather te donne un jeton (123456789:AA…) : colle-le ci-dessous.</li>
+          <li>Ouvre ton bot (le lien t.me/… donné par BotFather) et envoie-lui <code>/start</code>.</li>
+          <li>Clique « Détecter » : JobHunter retrouve la conversation tout seul.</li>
+        </ol>
+        {% if telegram_ok %}
+        <p><span class="tag tag-ok">Conversation détectée</span>{% if telegram_bot %} avec {{ telegram_bot }}{% endif %}</p>
+        {% endif %}
+        <div class="test-btns">
+          <div class="field">
+            <label for="wz-telegram-token">Jeton du bot</label>
+            <input type="password" id="wz-telegram-token" name="telegram_bot_token" form="f-telegram" value="" placeholder="{{ 'Laisse vide pour garder le jeton enregistré' if telegram_token else '123456789:AA…' }}" autocomplete="new-password" spellcheck="false">
+          </div>
+          <button class="btn" type="submit" form="f-telegram">{{ ui.icon('search') }}Détecter</button>
+        </div>
+        {% endif %}
       </div>
       {% endfor %}
       <p class="hint">Les clés et mots de passe ne sont jamais réaffichés. Tes offres et candidatures sont dans <code>data\jobhunter.db</code>, sur ton PC.</p>
       {{ save_bar() }}
     </form>
+    {% for canal in canaux %}
+    <form id="f-test-{{ canal.id }}" method="post" action="/reglages/tester/{{ canal.id }}" hidden></form>
+    {% endfor %}
+    <form id="f-telegram" method="post" action="/reglages/notifications/telegram" autocomplete="off" hidden></form>
     <div class="panel panel-after">
       <h2>Tester</h2>
       <p class="muted">Enregistre d’abord, puis vérifie que tout répond.</p>
@@ -617,38 +652,6 @@
         <form method="post" action="/reglages/tester/llm"><button class="btn" type="submit">{{ ui.icon('play') }}Tester l’IA</button></form>
         <form method="post" action="/reglages/tester/mail"><button class="btn" type="submit" title="Lecture, puis envoi d’un email à toi-même et relecture (jusqu’à 30 s)">{{ ui.icon('play') }}Tester la boîte mail</button></form>
       </div>
-    </div>
-    <div class="panel panel-after" id="notifications">
-      <h2>Notifications</h2>
-      <p class="muted">Chaque canal branché reçoit chaque notification, même si un autre échoue. Les champs Discord, Telegram et email sont dans le groupe « Notifications » ci-dessus.</p>
-      <ul class="notif-canaux">
-        {% for canal in canaux %}
-        <li>
-          <b>{{ canal.nom }}</b>
-          {% if canal.branche %}<span class="tag tag-ok">branché</span>{% else %}<span class="tag">pas branché</span>{% endif %}
-          <form method="post" action="/reglages/tester/{{ canal.id }}" style="display:inline-block;margin-inline-start:var(--s-2)">
-            <button class="btn btn-sm" type="submit" {% if not canal.branche %}disabled{% endif %}>{{ ui.icon('send') }}Envoyer un test</button>
-          </form>
-        </li>
-        {% endfor %}
-      </ul>
-      <h3>Telegram</h3>
-      <ol class="wz-next">
-        <li>Dans Telegram, ouvre <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather {{ ui.icon('external') }}</a>, envoie <code>/newbot</code>, choisis un nom puis un identifiant qui finit par « bot ».</li>
-        <li>BotFather te donne un jeton (123456789:AA…) : colle-le ci-dessous.</li>
-        <li>Ouvre ton bot (le lien t.me/… donné par BotFather) et envoie-lui <code>/start</code>.</li>
-        <li>Clique « Détecter » : JobHunter retrouve la conversation tout seul.</li>
-      </ol>
-      {% if telegram_ok %}
-      <p><span class="tag tag-ok">Conversation détectée</span>{% if telegram_bot %} avec {{ telegram_bot }}{% endif %}</p>
-      {% endif %}
-      <form method="post" action="/reglages/notifications/telegram" class="test-btns" autocomplete="off">
-        <div class="field">
-          <label for="wz-telegram-token">Jeton du bot</label>
-          <input type="password" id="wz-telegram-token" name="telegram_bot_token" value="" placeholder="{{ 'Laisse vide pour garder le jeton enregistré' if telegram_token else '123456789:AA…' }}" autocomplete="new-password" spellcheck="false">
-        </div>
-        <button class="btn" type="submit">{{ ui.icon('search') }}Détecter</button>
-      </form>
     </div>
     <div class="panel panel-after" id="outlook">
       <h2>Outlook / Hotmail : connexion Microsoft</h2>

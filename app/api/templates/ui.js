@@ -331,8 +331,8 @@
     refreshTab(tabOf(form));
   }
   root.querySelectorAll("form[data-dirty-form]").forEach(function (f) {
-    f.addEventListener("input", function () { markDirty(f); });
-    f.addEventListener("change", function () { markDirty(f); });
+    f.addEventListener("input", function (e) { if (e.target.form === f) markDirty(f); });
+    f.addEventListener("change", function (e) { if (e.target.form === f) markDirty(f); });
     f.addEventListener("submit", function () { submitting = f; });
   });
   window.addEventListener("beforeunload", function (e) {
