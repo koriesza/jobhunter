@@ -146,3 +146,10 @@ def test_redaction_email_spontane(session):
 
 def test_schema_mail():
     assert MailSpontane.model_validate(GOOD_MAIL).objet.startswith("Candidature spontanée")
+
+
+def test_analyse_coupe_les_textes_libres_trop_longs():
+    from app.agents.spontaneous import Analyse
+    a = Analyse(structure_active=True, metier="m " * 200, equipe_visee="e " * 100, note=4, justification="mot " * 150)
+    assert len(a.justification) <= 350 and a.justification.endswith("…")
+    assert len(a.metier) <= 250 and len(a.equipe_visee) <= 120
