@@ -139,3 +139,29 @@ def test_entreprise_inconnue_pas_exigee_dans_la_lettre(session, offer):
     from app.schemas import CoverLetter, TailoredCV
     assert not any("ne nomme pas" in e for e in w._letter_validator_for(offer)(CoverLetter.model_validate(letter)))
     assert "n'invente aucun nom" in w._letter_user_prompt(offer, TailoredCV.model_validate(GOOD_CV))
+
+
+def test_redaction_n_ecrit_rien_en_base_pendant_les_appels_ia(session, offer, monkeypatch):
+    """Une écriture en attente (mots-clés rafraîchis après un ajout de compétences) ne doit partir en base qu'à
+    la fin : sous SQLite, une écriture ouvre un verrou gardé jusqu'au commit, donc pendant tous les appels à l'IA."""
+    from sqlalchemy import event
+    _scored(session, offer)
+    session.commit()
+    flushes = []
+    event.listen(session, "after_flush", lambda s, ctx: flushes.append(1))
+    orig = WriterAgent.refresh_keywords
+
+    def refresh(self, o):
+        orig(self, o)
+        o.score.ats_keywords = [dict(k) for k in o.score.ats_keywords]   # modification en attente
+    monkeypatch.setattr(WriterAgent, "refresh_keywords", refresh)
+    llm = FakeLLM([GOOD_CV, GOOD_LETTER])
+    vus, orig_cj = [], llm.complete_json
+
+    def cj(*a, **k):
+        vus.append(len(flushes))
+        return orig_cj(*a, **k)
+    llm.complete_json = cj
+    WriterAgent(llm=llm).run(session, offer)
+    assert vus and set(vus) == {0}       # aucune écriture avant ou pendant les appels à l'IA
+    assert flushes                       # tout est écrit à la fin

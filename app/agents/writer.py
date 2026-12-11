@@ -565,6 +565,13 @@ class WriterAgent:
             offer.score.ats_keywords = fresh   # nouvelle liste : SQLAlchemy enregistre le changement du JSON
 
     def run(self, session: Session, offer: Offer) -> Application:
+        # Rien n'est écrit en base avant la fin (un chargement paresseux, comme offer.application, ne déclenche
+        # pas d'écriture) : sous SQLite, une écriture garde la base verrouillée jusqu'au commit, donc pendant
+        # tous les appels à l'IA de la rédaction, et les autres tâches échouaient en « database is locked ».
+        with session.no_autoflush:
+            return self._run(session, offer)
+
+    def _run(self, session: Session, offer: Offer) -> Application:
         if offer.status != OfferStatus.SCORED:
             raise ValueError(f"Offre {offer.id} au statut {offer.status.value}, attendu SCORED")
         avancement.etape(offer.id, "CV", 10)
