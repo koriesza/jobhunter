@@ -126,9 +126,12 @@ def every(n: int, start: int = 0) -> set[int]:
 
 def jobs() -> list[Job]:
     """Le planning (heure de Paris). Les tâches elles-mêmes vérifient leurs interrupteurs dans Réglages."""
+    from app import quotas
     from app.worker import tasks as T
+    heures = set(quotas.collecte_heures())
     return [
-        Job("collecte quotidienne", T.source_all, {40}, {7}, catch_up=True),
+        Job("collecte quotidienne", T.source_all, {40}, heures,
+            catch_up=len(heures) == 1, catch_up_slot=len(heures) > 1),
         Job("rattrapage des offres bloquées", T.process_pending, {15}),
         Job("alertes email", T.source_alerts, {5}, set(range(7, 22, 2))),
         Job("pilote automatique", T.autopilot_tick, every(10)),
