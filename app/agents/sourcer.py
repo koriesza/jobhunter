@@ -22,9 +22,11 @@ from __future__ import annotations
 
 import html
 import logging
+import math
 import random
 import re
 import time
+from datetime import datetime
 from html.parser import HTMLParser
 from typing import Iterable, Optional
 
@@ -252,40 +254,64 @@ def from_adzuna(c: dict) -> Iterable[dict]:
 JOOBLE_MARK = "[ANNONCE COMPLÈTE INACCESSIBLE — Jooble ne donne qu'un extrait de l'annonce]"
 
 
-def from_jooble(c: dict) -> Iterable[dict]:
+def from_jooble(c: dict, now: Optional[datetime] = None) -> Iterable[dict]:
     """Jooble (offres françaises agrégées). Clé gratuite sur demande (fr.jooble.org/api/about), valable pour un seul
     pays : 100 requêtes par jour et par clé. Comme Adzuna, l'API ne renvoie qu'un extrait : offre marquée partielle,
     l'annonce complète est cherchée chez l'employeur (enrich.py)."""
+    from app import quotas
     s, cfg = get_settings(), _cfg(c, "jooble")
     if not s.jooble_api_key:
         log.info("Jooble : pas de clé (JOOBLE_API_KEY), source ignorée")
         return
+    local = now if now is not None else datetime.now(quotas.PARIS)
+    local = local.replace(tzinfo=quotas.PARIS) if local.tzinfo is None else local.astimezone(quotas.PARIS)
+    jour = local.strftime("%Y-%m-%d")
+    max_jour = int(cfg.get("max_requetes_jour", 95))
+    etat = quotas.lire("jooble")
+    curseur = int(etat.get("curseur", 0) or 0)
+    requetes = int(etat.get("requetes", 0) or 0) if etat.get("jour") == jour else 0
+    restants = max_jour - requetes
+    if restants <= 0:
+        log.info("Jooble : quota du jour utilisé (%d requêtes)", requetes)
+        return
+    couples = [(kw, (ville, rayon)) for kw in _keywords(c, cfg) for (ville, rayon) in jooble_lieux(c, cfg)]
+    if not couples:
+        return
+    budget = min(int(cfg.get("max_requetes", 40)),
+                 math.ceil(restants / quotas.passages_restants(quotas.collecte_heures(c), local)))
+    n_appels = min(budget, len(couples))
+    if n_appels <= 0:
+        return
     host = cfg.get("domaine") or "fr.jooble.org"
-    calls = 0
-    for kw in _keywords(c, cfg):
-        for ville, rayon in jooble_lieux(c, cfg):
-            calls += 1
-            if calls > int(cfg.get("max_requetes", 40)):     # garde de la marge sur les 100 requêtes par jour
-                log.info("Jooble : plafond de requêtes par passage atteint")
-                return
+    depart = curseur % len(couples)
+    faites = 0
+    for i in range(n_appels):
+        kw, (ville, rayon) = couples[(depart + i) % len(couples)]
+        try:
             r = httpx.post(f"https://{host}/api/{s.jooble_api_key}", timeout=30,
                            headers={"User-Agent": UA, "Content-Type": "application/json"},
                            json={"keywords": kw, "location": ville, "radius": str(rayon),
-                                 "page": 1, "ResultOnPage": min(int(c["sourcing"].get("max_offres_par_source", 50)), 50)})
+                                 "page": 1, "ResultOnPage": min(int((c.get("sourcing") or {}).get("max_offres_par_source", 50)), 50)})
             r.raise_for_status()
-            for j in r.json().get("jobs", []):
-                title = html_to_text(j.get("title") or "")
-                if not _keep(title, c):
-                    continue
-                yield dict(
-                    source="jooble", external_id=str(j.get("id")), url=j.get("link") or "", apply_url=None, ats_type=None,
-                    title=title[:300], company=(j.get("company") or "Entreprise non précisée")[:200],
-                    location=j.get("location") or ville, contract_type=j.get("type") or None,
-                    description=f"{JOOBLE_MARK}\nIntitulé : {title}\n"
-                                + (f"Salaire : {j['salary']}\n" if j.get("salary") else "")
-                                + html_to_text(j.get("snippet") or ""),
-                )
-            polite_pause(0.5, 1.2)
+        finally:
+            requetes += 1
+            curseur += 1
+            faites += 1
+            quotas.ecrire("jooble", {"jour": jour, "requetes": requetes, "curseur": curseur})
+        for j in r.json().get("jobs", []):
+            title = html_to_text(j.get("title") or "")
+            if not _keep(title, c):
+                continue
+            yield dict(
+                source="jooble", external_id=str(j.get("id")), url=j.get("link") or "", apply_url=None, ats_type=None,
+                title=title[:300], company=(j.get("company") or "Entreprise non précisée")[:200],
+                location=j.get("location") or ville, contract_type=j.get("type") or None,
+                description=f"{JOOBLE_MARK}\nIntitulé : {title}\n"
+                            + (f"Salaire : {j['salary']}\n" if j.get("salary") else "")
+                            + html_to_text(j.get("snippet") or ""),
+            )
+        polite_pause(0.5, 1.2)
+    log.info("Jooble : %d requêtes ce passage, %d/%d aujourd'hui", faites, requetes, max_jour)
 
 
 JOOBLE_RAYONS = (0, 4, 8, 16, 26, 40, 80)       # seules valeurs acceptées par l'API Jooble
@@ -536,8 +562,11 @@ def from_arbeitnow(c: dict) -> Iterable[dict]:
     """Arbeitnow : API publique sans clé (300 offres par page, triées de la plus récente à la plus ancienne,
     sans recherche par mot-clé). On parcourt les pages des derniers jours et on filtre ici : intitulé, langue,
     lieu et éligibilité depuis la France (voir arbeitnow_eligible)."""
+    from app import quotas
     cfg = _cfg(c, "arbeitnow")
-    limite = time.time() - 86400 * int(cfg.get("jours", 3))
+    jours = int(cfg.get("jours", 3))
+    dernier = int(quotas.lire("arbeitnow").get("dernier_passage", 0) or 0)
+    limite = max(time.time() - 86400 * jours, dernier - 3600)
     rejets: dict[str, int] = {}
     gardees = 0
     for page in range(1, int(cfg.get("pages_max", 15)) + 1):
@@ -554,6 +583,7 @@ def from_arbeitnow(c: dict) -> Iterable[dict]:
         if not jobs or not (data.get("links") or {}).get("next") or min(int(j.get("created_at") or 0) for j in jobs) < limite:
             break
         polite_pause(1.0, 2.0)
+    quotas.ecrire("arbeitnow", {"dernier_passage": int(time.time())})
     log.info("Arbeitnow : %d offres gardées ; écartées : %s", gardees,
              ", ".join(f"{k} {v}" for k, v in sorted(rejets.items(), key=lambda x: -x[1])) or "aucune")
 

@@ -176,6 +176,11 @@ sourcing:
   lever_companies: []        # ex: ["qonto"]     -> api.lever.co/v0/postings/qonto
   # Autres ATS, au format « ats:identifiant » : ashby, workable, smartrecruiters, recruitee, teamtailor
   ats_boards: []             # ex: ["teamtailor:kerlab", "recruitee:bunq", "ashby:alan"]
+  # Heures de la collecte complète (heure de Paris, à la minute 40). [7] = une fois par jour ;
+  # toutes les heures de 7 h à 21 h : [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21].
+  # Les quotas sont respectés quelle que soit la fréquence (Jooble : budget par jour réparti sur les passages).
+  # Redémarre JobHunter après un changement.
+  collecte_heures: [7]
   # Entreprises que tu vises : nom ou adresse de leur page carrières. JobHunter trouve tout seul leur ATS
   # (Teamtailor, Recruitee, Workable, Lever, Greenhouse, Ashby, SmartRecruiters) et lit leurs offres chaque jour.
   entreprises_cibles: []
@@ -204,6 +209,7 @@ sourcing:
     mots_cles: []              # vide = postes_cibles
     lieux: []                 # vide = localisation.villes, chacune avec son rayon
     rayon_km: 40              # seulement pour les lieux ci-dessus (valeurs Jooble : 0, 4, 8, 16, 26, 40, 80)
+    max_requetes_jour: 95       # quota Jooble : 100 par jour (marge de 5), réparti sur les passages de la journée
   # Adzuna : offres françaises de nombreux sites. Clé payante : essai limité à 25 appels par mois, puis à partir de 8 £/mois (developer.adzuna.com), à coller dans
   # Réglages → Connexions. L'API ne donne qu'un extrait : JobHunter cherche l'annonce complète chez l'employeur.
   adzuna:

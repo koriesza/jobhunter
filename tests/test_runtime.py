@@ -62,11 +62,27 @@ def test_mode_off_ne_lance_rien(monkeypatch):
 
 
 def test_planning_complet():
-    noms = [j.name for j in runtime.jobs()]
+    jobs = runtime.jobs()
+    noms = [j.name for j in jobs]
     assert "collecte quotidienne" in noms and "compte rendu" in noms and "mises à jour" in noms and "suivi des VIE" in noms and len(noms) == 12
     assert "pistes de contact" in noms
+    collecte = next(j for j in jobs if j.name == "collecte quotidienne")
+    assert collecte.minutes == {40} and collecte.hours == {7}
+    assert collecte.catch_up is True and collecte.catch_up_slot is False
     prochains = runtime.next_runs(datetime(2026, 12, 1, 7, 0, tzinfo=PARIS))
     assert prochains["collecte quotidienne"].strftime("%H:%M") == "07:40"
+
+
+def test_collecte_horaire_plusieurs_heures(monkeypatch):
+    from app import quotas
+    monkeypatch.setattr(quotas, "collecte_heures", lambda c=None: [7, 8, 9])
+    collecte = next(j for j in runtime.jobs() if j.name == "collecte quotidienne")
+    assert collecte.minutes == {40}
+    assert collecte.hours == {7, 8, 9}
+    assert collecte.catch_up_slot is True
+    assert collecte.catch_up is False
+    prochains = runtime.next_runs(datetime(2026, 12, 1, 8, 0, tzinfo=PARIS))
+    assert prochains["collecte quotidienne"].strftime("%H:%M") == "08:40"
 
 
 def test_delai_depasse_chez_l_ia_devient_reessayable(monkeypatch):
