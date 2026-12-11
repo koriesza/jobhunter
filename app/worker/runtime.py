@@ -219,6 +219,11 @@ def start(workers: int = 3, schedule: bool = True) -> None:
     if schedule:
         _scheduler = threading.Thread(target=_loop, args=(jobs(),), name="planning", daemon=True)
         _scheduler.start()
+        try:
+            from app import telegram_bot
+            telegram_bot.demarrer(_stop)
+        except Exception:  # noqa: BLE001 — un souci sur Telegram ne bloque jamais le démarrage
+            log.exception("Écoute Telegram non démarrée")
     log.info("JobHunter : %d threads de travail, planning %s", workers, "actif" if schedule else "coupé")
 
 
