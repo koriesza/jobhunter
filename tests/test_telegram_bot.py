@@ -109,17 +109,21 @@ def _update(
     text: str = "📝 Brouillon prêt (85/100) : Growth Manager — Kerlab",
     cq_id: str = "cq-1",
     message_id: int = 99,
+    reply_markup: Optional[dict] = None,
 ) -> dict:
+    msg: dict = {
+        "message_id": message_id,
+        "chat": {"id": chat_id, "type": "private"},
+        "text": text,
+    }
+    if reply_markup is not None:
+        msg["reply_markup"] = reply_markup
     return {
         "update_id": 100,
         "callback_query": {
             "id": cq_id,
             "from": {"id": from_id, "first_name": "Camille"},
-            "message": {
-                "message_id": message_id,
-                "chat": {"id": chat_id, "type": "private"},
-                "text": text,
-            },
+            "message": msg,
             "data": data,
         },
     }
@@ -500,3 +504,165 @@ def test_boutons_sans_chrome_si_adresse_de_contact_avant_enregistrement(db_sessi
     o.contact_email = "recrutement@example.org"
     db_session.commit()
     assert f"jh:chrome:{o.id}" not in _callbacks(telegram_bot.boutons("📝 Brouillon prêt : Kerlab", o.id))
+
+
+# ───────────────────────── Compétences manquantes ─────────────────────────
+
+def test_boutons_competences_manquantes(db_session, monkeypatch):
+    from app.api import main as api_main
+
+    manquantes = [
+        {"terme": "SQL", "importance": "critique"},
+        {"terme": "HubSpot", "importance": "secondaire"},
+    ]
+    monkeypatch.setattr(api_main, "_missing_skills", lambda o: manquantes)
+
+    o = _creer_offre(db_session, channel="formulaire", apply_url="https://jobs.lever.co/kerlab/42")
+    clavier = telegram_bot.boutons("📝 Brouillon prêt : Kerlab", o.id)
+    assert clavier is not None
+    assert len(clavier) == 3
+    assert clavier[1] == [{"text": "🧩 Compétences manquantes (2)", "callback_data": f"jh:comp:{o.id}"}]
+    assert clavier[2] == [{"text": "Voir l'annonce", "url": "https://jobs.lever.co/kerlab/42"}]
+
+    # Pas de bouton pour 🤖
+    clavier_auto = telegram_bot.boutons("🤖 Envoi automatique programmé : Kerlab", o.id)
+    assert f"jh:comp:{o.id}" not in _callbacks(clavier_auto)
+
+    # Pas de bouton si déjà envoyée (application.applied_at renseigné)
+    o.application.applied_at = datetime.now(timezone.utc)
+    db_session.commit()
+    clavier_envoyee = telegram_bot.boutons("📝 Brouillon prêt : Kerlab", o.id)
+    assert f"jh:comp:{o.id}" not in _callbacks(clavier_envoyee)
+
+    # Pas de bouton sans compétences manquantes
+    o2 = _creer_offre(db_session, channel="formulaire", apply_url="https://jobs.lever.co/kerlab/43")
+    monkeypatch.setattr(api_main, "_missing_skills", lambda o: [])
+    clavier_vide = telegram_bot.boutons("📝 Brouillon prêt : Kerlab", o2.id)
+    assert f"jh:comp:{o2.id}" not in _callbacks(clavier_vide)
+
+
+def test_traiter_comp_ouvre_selecteur(db_session, env_telegram, faux_api, monkeypatch):
+    from app.api import main as api_main
+
+    manquantes = [
+        {"terme": "SQL", "importance": "critique"},
+        {"terme": "HubSpot", "importance": "secondaire"},
+    ]
+    monkeypatch.setattr(api_main, "_missing_skills", lambda o: manquantes)
+    o = _creer_offre(db_session, status=OfferStatus.DRAFT_READY)
+
+    telegram_bot.traiter(_update(f"jh:comp:{o.id}"))
+    methodes = {m: p for _, m, p in faux_api}
+    assert "editMessageText" not in methodes
+    assert methodes["answerCallbackQuery"]["text"] == "Coche seulement celles que tu as vraiment"
+    assert methodes["editMessageReplyMarkup"]["reply_markup"]["inline_keyboard"] == [
+        [
+            {"text": "☐ SQL ⚠", "callback_data": f"jh:sk:{o.id}:0"},
+            {"text": "☐ HubSpot", "callback_data": f"jh:sk:{o.id}:1"},
+        ],
+        [
+            {"text": "Ajouter et mettre à jour", "callback_data": f"jh:skok:{o.id}"},
+            {"text": "Retour", "callback_data": f"jh:non:{o.id}"},
+        ],
+    ]
+
+    faux_api.clear()
+    monkeypatch.setattr(api_main, "_missing_skills", lambda o: [])
+    telegram_bot.traiter(_update(f"jh:comp:{o.id}"))
+    assert faux_api == [(TOKEN, "answerCallbackQuery", {"callback_query_id": "cq-1", "text": "Plus rien à ajouter"})]
+
+
+def test_traiter_sk_bascule_coche(env_telegram, faux_api):
+    clavier_init = {
+        "inline_keyboard": [
+            [
+                {"text": "☐ SQL ⚠", "callback_data": "jh:sk:7:0"},
+                {"text": "☐ HubSpot", "callback_data": "jh:sk:7:1"},
+            ],
+            [
+                {"text": "Ajouter et mettre à jour", "callback_data": "jh:skok:7"},
+                {"text": "Retour", "callback_data": "jh:non:7"},
+            ],
+        ]
+    }
+    telegram_bot.traiter(_update("jh:sk:7:0", reply_markup=clavier_init))
+    methodes = {m: p for _, m, p in faux_api}
+    assert "editMessageText" not in methodes
+    assert methodes["answerCallbackQuery"] == {"callback_query_id": "cq-1"}
+    clavier_apres = methodes["editMessageReplyMarkup"]["reply_markup"]
+    assert clavier_apres["inline_keyboard"][0][0] == {"text": "✅ SQL ⚠", "callback_data": "jh:sk:7:0"}
+    assert clavier_apres["inline_keyboard"][0][1] == {"text": "☐ HubSpot", "callback_data": "jh:sk:7:1"}
+
+    faux_api.clear()
+    telegram_bot.traiter(_update("jh:sk:7:0", reply_markup=clavier_apres))
+    methodes2 = {m: p for _, m, p in faux_api}
+    assert methodes2["editMessageReplyMarkup"]["reply_markup"]["inline_keyboard"][0][0] == {
+        "text": "☐ SQL ⚠",
+        "callback_data": "jh:sk:7:0",
+    }
+
+
+def test_traiter_skok_ajoute_competences_et_refuse_si_vide(db_session, env_telegram, faux_api, monkeypatch):
+    from app.api import main as api_main
+
+    o = _creer_offre(db_session, status=OfferStatus.DRAFT_READY)
+    appels_add: list[tuple[int, list[str]]] = []
+    monkeypatch.setattr(api_main, "add_skills", lambda oid, termes, sess: appels_add.append((oid, list(termes))))
+
+    clavier_rien = {
+        "inline_keyboard": [
+            [
+                {"text": "☐ SQL ⚠", "callback_data": f"jh:sk:{o.id}:0"},
+                {"text": "☐ HubSpot", "callback_data": f"jh:sk:{o.id}:1"},
+            ],
+            [
+                {"text": "Ajouter et mettre à jour", "callback_data": f"jh:skok:{o.id}"},
+                {"text": "Retour", "callback_data": f"jh:non:{o.id}"},
+            ],
+        ]
+    }
+    telegram_bot.traiter(_update(f"jh:skok:{o.id}", reply_markup=clavier_rien))
+    assert appels_add == []
+    assert faux_api == [
+        (TOKEN, "answerCallbackQuery", {"callback_query_id": "cq-1", "text": "Coche au moins une compétence"})
+    ]
+
+    faux_api.clear()
+    clavier_coche = {
+        "inline_keyboard": [
+            [
+                {"text": "✅ SQL ⚠", "callback_data": f"jh:sk:{o.id}:0"},
+                {"text": "☐ HubSpot", "callback_data": f"jh:sk:{o.id}:1"},
+            ],
+            [
+                {"text": "Ajouter et mettre à jour", "callback_data": f"jh:skok:{o.id}"},
+                {"text": "Retour", "callback_data": f"jh:non:{o.id}"},
+            ],
+        ]
+    }
+    telegram_bot.traiter(_update(f"jh:skok:{o.id}", reply_markup=clavier_coche))
+    assert appels_add == [(o.id, ["SQL"])]
+    methodes = {m: p for _, m, p in faux_api}
+    assert "Ajouté à ton profil : SQL" in methodes["editMessageText"]["text"]
+    assert "CV et lettre en cours de réécriture" in methodes["editMessageText"]["text"]
+    assert "reply_markup" not in methodes["editMessageText"]
+    assert methodes["answerCallbackQuery"]["text"] == "Ajouté à ton profil : SQL. CV et lettre en cours de réécriture"
+
+    faux_api.clear()
+    appels_add.clear()
+    o_scored = _creer_offre(db_session, status=OfferStatus.SCORED, with_app=False)
+    clavier_scored = {
+        "inline_keyboard": [
+            [{"text": "✅ SQL ⚠", "callback_data": f"jh:sk:{o_scored.id}:0"}],
+        ]
+    }
+    telegram_bot.traiter(_update(f"jh:skok:{o_scored.id}", reply_markup=clavier_scored))
+    assert appels_add == [(o_scored.id, ["SQL"])]
+    assert {m: p for _, m, p in faux_api}["answerCallbackQuery"]["text"] == (
+        "Ajouté à ton profil : SQL. Nouvelle analyse en cours"
+    )
+
+
+def test_traiter_sk_sans_index_ignore(env_telegram, faux_api):
+    telegram_bot.traiter(_update("jh:sk:42"))
+    assert faux_api == []
