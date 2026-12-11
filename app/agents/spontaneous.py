@@ -36,14 +36,14 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 from urllib.parse import urljoin
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import urls
 from app.config import get_settings, load_criteres
 from app.models import Offer, OfferStatus, Score
-from app.schemas import Strict
+from app.schemas import Strict, _cut
 from app.suivi import company_key
 
 log = logging.getLogger(__name__)
@@ -202,7 +202,12 @@ class Analyse(Strict):
     source_url: Optional[str] = Field(default=None, description="adresse de la page où figure la citation")
     equipe_visee: str = Field(max_length=120, description="équipe ou métier de la structure où le candidat serait utile")
     note: int = Field(ge=1, le=5, description="adéquation entre la structure, le poste visé et le profil")
-    justification: str = Field(max_length=350)
+    justification: str = Field(max_length=350, description="deux phrases au plus")
+
+    @field_validator("metier", "equipe_visee", "justification", mode="before")
+    @classmethod
+    def _court(cls, v, info):   # Mistral est bavard : texte libre coupé proprement plutôt que rejeté
+        return _cut(v, {"metier": 250, "equipe_visee": 120, "justification": 350}[info.field_name])
 
 
 QUALIFY_PROMPT = """Tu es chargé de recrutement. Tu lis le site d'une structure et tu décides si un candidat doit lui
