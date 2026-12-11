@@ -19,7 +19,8 @@ log = logging.getLogger(__name__)
 TELEGRAM_API = "https://api.telegram.org"
 TOKEN_RE = re.compile(r"^\d{5,}:[A-Za-z0-9_-]{30,}$")
 
-_BOTS: dict[str, str] = {}   # jeton -> « @nom_du_bot »
+_BOTS: dict[str, str] = {}                        # jeton -> « @nom_du_bot »
+_DERNIER_CHAT: dict[str, tuple[str, str]] = {}    # jeton -> (chat_id, prénom ou @username) vu par l'écoute
 NOMS = {"discord": "Discord", "telegram": "Telegram", "email": "Email"}
 
 
@@ -40,10 +41,24 @@ def envoyer_discord(url: str, text: str) -> None:
     httpx.post(url, json={"content": text[:1900]}, timeout=10).raise_for_status()
 
 
-def envoyer_telegram(token: str, chat_id: str, text: str) -> None:
-    httpx.post(f"{TELEGRAM_API}/bot{token}/sendMessage",
-               json={"chat_id": chat_id, "text": text[:4000], "disable_web_page_preview": True},
-               timeout=10).raise_for_status()
+def envoyer_telegram(token: str, chat_id: str, text: str,
+                     boutons: Optional[list[list[dict]]] = None) -> None:
+    url = f"{TELEGRAM_API}/bot{token}/sendMessage"
+    sans_clavier = {"chat_id": chat_id, "text": text[:4000], "disable_web_page_preview": True}
+    payload = {**sans_clavier, "reply_markup": {"inline_keyboard": boutons}} if boutons else sans_clavier
+    r = httpx.post(url, json=payload, timeout=10)
+    if boutons and getattr(r, "status_code", None) == 400:
+        log.warning("Telegram a refusé les boutons (HTTP 400), renvoi sans clavier")
+        httpx.post(url, json=sans_clavier, timeout=10).raise_for_status()
+        return
+    try:
+        r.raise_for_status()
+    except httpx.HTTPStatusError as e:
+        if boutons and e.response is not None and e.response.status_code == 400:
+            log.warning("Telegram a refusé les boutons (HTTP 400), renvoi sans clavier")
+            httpx.post(url, json=sans_clavier, timeout=10).raise_for_status()
+            return
+        raise
 
 
 def envoyer_email(text: str) -> None:
@@ -67,7 +82,7 @@ def canaux_branches(s=None) -> list[str]:
     return out
 
 
-def envoyer(canal: str, text: str, s=None) -> None:
+def envoyer(canal: str, text: str, s=None, boutons: Optional[list[list[dict]]] = None) -> None:
     """Envoie `text` sur un seul canal. CanalError si le canal n'est pas branché."""
     s = s or get_settings()
     if canal == "discord":
@@ -77,7 +92,7 @@ def envoyer(canal: str, text: str, s=None) -> None:
     elif canal == "telegram":
         if not (s.telegram_bot_token and s.telegram_chat_id):
             raise CanalError("Telegram n'est pas branché : colle le jeton du bot, puis clique « Détecter »")
-        envoyer_telegram(s.telegram_bot_token, s.telegram_chat_id, text)
+        envoyer_telegram(s.telegram_bot_token, s.telegram_chat_id, text, boutons=boutons)
     elif canal == "email":
         if not (s.notify_by_email and mailbox.configured(s)):
             raise CanalError("Pas de notification par email : active « Notifications aussi par email » "
@@ -132,6 +147,8 @@ def detecter_chat_id(token: str) -> tuple[str, str]:
             continue
         nom = _nom_chat(chat) or _nom_chat(msg.get("from"))
         return str(chat.get("id")), nom or "ton compte Telegram"
+    if token in _DERNIER_CHAT:
+        return _DERNIER_CHAT[token]
     raise CanalError("Aucun message reçu : envoie /start à ton bot dans Telegram, puis clique de nouveau sur Détecter")
 
 
@@ -168,8 +185,16 @@ def notify(text: str, kind: Optional[str] = None, offer_id: Optional[int] = None
     bureau.toast(text)   # bulle Windows en bas à droite (sans effet hors du programme de bureau)
     s = get_settings()
     for canal in canaux_branches(s):   # chaque canal branché reçoit la notification, même si un autre échoue
+        clavier = None
+        if canal == "telegram":
+            try:
+                from app import telegram_bot
+                clavier = telegram_bot.boutons(text, offer_id or notifications.offre_citee(text))
+            except Exception as e:  # noqa: BLE001 — une erreur sur les boutons n'empêche jamais l'envoi
+                log.debug("Boutons Telegram ignorés : %s", e)
+                clavier = None
         try:
-            envoyer(canal, text, s)
+            envoyer(canal, text, s, boutons=clavier)
         except (httpx.HTTPError, CanalError, MailError) as e:  # une notif ratée ne doit jamais bloquer le pipeline
             log.warning("Notification %s non envoyée : %s", canal,
                         sans_secrets(str(e), s.discord_webhook_url, s.telegram_bot_token))
