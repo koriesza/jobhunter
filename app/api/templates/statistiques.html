@@ -1,0 +1,269 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Statistiques — JobHunter{% endblock %}
+
+{% block topbar %}
+<div class="topbar-actions">
+  <a class="btn btn-quiet" href="/">{{ ui.icon('back') }}Toutes les offres</a>
+</div>
+{% endblock %}
+
+{% macro graphe(titre, periodes, series, max) %}
+<figure class="panel graphe">
+  <figcaption>
+    <h3>{{ titre }}</h3>
+    {% if series | length == 2 %}
+    <ul class="graphe-legende">
+      {% for cle, leg, _, _ in series %}
+      <li><i data-serie="{{ cle }}" aria-hidden="true"></i>{{ leg }}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </figcaption>
+  <div class="graphe-defile">
+    <div class="graphe-cols" role="img"
+         aria-label="{{ titre }}. Les chiffres sont dans le tableau « Détail » plus bas."
+         style="--max: {{ max }}; --n: {{ periodes | length }}">
+      {% for p in periodes %}
+      {% set ns = namespace(total=0, parts=[]) %}
+      {% for cle, _, sg, pl in series %}
+        {% set v = p[cle] %}
+        {% set ns.total = ns.total + v %}
+        {% set ns.parts = ns.parts + [v ~ ' ' ~ (pl if v > 1 else sg)] %}
+      {% endfor %}
+      <div class="graphe-col" data-titre="{{ p.long }}"
+           data-valeurs="{{ ns.parts | join(' · ') }}"{% if p.en_cours %} data-encours{% endif %}>
+        <div class="graphe-pile">
+          {% if ns.total %}<span class="graphe-val num">{{ ns.total }}</span>{% endif %}
+          {% for cle, _, _, _ in series %}{% if p[cle] %}
+          <span class="graphe-barre" data-serie="{{ cle }}" style="--v: {{ p[cle] }}"></span>
+          {% endif %}{% endfor %}
+        </div>
+        <span class="graphe-x">{{ p.court }}</span>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</figure>
+{% endmacro %}
+
+{% block content %}
+<div class="stats">
+  <div class="listbar"><h1>Statistiques</h1></div>
+
+  {% if bilan.total == 0 %}
+  <div class="panel empty stats-bloc">
+    <strong>Aucune candidature envoyée pour l’instant</strong>
+    Les chiffres apparaîtront ici dès ta première candidature.
+  </div>
+  {% endif %}
+
+  <section class="stats-bloc">
+    <h2>En bref</h2>
+    <div class="table-wrap">
+      <table class="stats-table">
+        <thead>
+          <tr>
+            <th scope="col"><span class="sr-only">Mesure</span></th>
+            <th scope="col" class="num">Aujourd’hui</th>
+            <th scope="col" class="num">Cette semaine</th>
+            <th scope="col" class="num">Ce mois-ci</th>
+            <th scope="col" class="num">Depuis le début</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in resume %}
+          <tr>
+            <th scope="row">{{ r.libelle }}</th>
+            <td class="num"{% if r.jour == 0 %} data-zero{% endif %}>
+              <b>{{ r.jour }}</b><span class="hint">hier : {{ r.jour_avant }}</span>
+            </td>
+            <td class="num"{% if r.semaine == 0 %} data-zero{% endif %}>
+              <b>{{ r.semaine }}</b><span class="hint">semaine dernière : {{ r.semaine_avant }}</span>
+            </td>
+            <td class="num"{% if r.mois == 0 %} data-zero{% endif %}>
+              <b>{{ r.mois }}</b><span class="hint">mois dernier : {{ r.mois_avant }}</span>
+            </td>
+            <td class="num"{% if r.total == 0 %} data-zero{% endif %}><b>{{ r.total }}</b></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  {% if bilan.total > 0 %}
+  <section class="stats-bloc" id="evolution">
+    <div class="stats-tete">
+      <h2>Évolution</h2>
+      <nav class="msg-filtres" aria-label="Choisir la période">
+        {% for cle, lib in pars.items() %}
+        <a class="chip" href="/statistiques?par={{ cle }}#evolution"
+           aria-pressed="{{ 'true' if par == cle else 'false' }}">{{ lib }}</a>
+        {% endfor %}
+      </nav>
+    </div>
+
+    {% set s_env = [('envoyees', 'Candidatures envoyées', 'candidature envoyée', 'candidatures envoyées')] %}
+    {% set s_rep = [
+      ('entretiens', 'Entretiens obtenus', 'entretien obtenu', 'entretiens obtenus'),
+      ('refus', 'Refus reçus', 'refus reçu', 'refus reçus'),
+    ] %}
+    {{ graphe('Candidatures envoyées', evolution, s_env, max_envoyees) }}
+    {{ graphe('Réponses reçues', evolution, s_rep, max_reponses) }}
+
+    <h3>Détail</h3>
+    {% set col_periode = {'jour': 'Jour', 'semaine': 'Semaine', 'mois': 'Mois'}[par] %}
+    <div class="table-wrap">
+      <table class="stats-table">
+        <thead>
+          <tr>
+            <th scope="col">{{ col_periode }}</th>
+            {% for _, lib in mesures %}
+            <th scope="col" class="num">{{ lib }}</th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% set ns = namespace(lignes=0) %}
+          {% for p in evolution | reverse %}
+            {% if p.envoyees or p.accuses or p.entretiens or p.refus or p.relances or p.trouvees %}
+              {% set ns.lignes = ns.lignes + 1 %}
+              <tr>
+                <th scope="row">
+                  {{- p.long[:1] | upper }}{{ p.long[1:] -}}
+                  {%- if p.en_cours and par != 'jour' %} <span class="muted">(en cours)</span>{% endif -%}
+                </th>
+                {% for cle, _ in mesures %}
+                <td class="num"{% if p[cle] == 0 %} data-zero{% endif %}><b>{{ p[cle] }}</b></td>
+                {% endfor %}
+              </tr>
+            {% endif %}
+          {% endfor %}
+          {% if ns.lignes == 0 %}
+          <tr><td colspan="{{ mesures | length + 1 }}" class="muted">Rien sur cette période.</td></tr>
+          {% endif %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <div class="stats-duo">
+    <section class="panel">
+      <h2>Où en sont tes candidatures <span class="meta">depuis le début</span></h2>
+      {% set lib_barre = bilan.attente ~ ' en attente, ' ~ bilan.entretiens ~ ' entretien'
+        ~ ('s' if bilan.entretiens > 1 else '') ~ ', ' ~ bilan.refus ~ ' refus' %}
+      <div class="stats-barre" role="img" aria-label="{{ lib_barre }}">
+        {% if bilan.attente %}<span data-serie="attente" style="flex-grow: {{ bilan.attente }}"></span>{% endif %}
+        {% if bilan.entretiens %}
+        <span data-serie="entretiens" style="flex-grow: {{ bilan.entretiens }}"></span>
+        {% endif %}
+        {% if bilan.refus %}<span data-serie="refus" style="flex-grow: {{ bilan.refus }}"></span>{% endif %}
+      </div>
+      {% set etats = [
+        ('attente', 'En attente de réponse', bilan.attente),
+        ('entretiens', 'Entretien', bilan.entretiens),
+        ('refus', 'Refus', bilan.refus),
+      ] %}
+      <ul class="stats-etats">
+        {% for cle, lib, val in etats %}
+        <li>
+          <i data-serie="{{ cle }}" aria-hidden="true"></i>
+          <span>{{ lib }}</span>
+          <b class="num">{{ val }}</b>
+          <span class="muted num">{{ (100 * val / bilan.total) | round | int }} %</span>
+        </li>
+        {% endfor %}
+      </ul>
+      <dl class="stats-cles">
+        <div>
+          <dt>Taux de réponse</dt>
+          <dd class="num">{{ bilan.taux_reponse ~ ' %' if bilan.taux_reponse is not none else '—' }}</dd>
+        </div>
+        <div>
+          <dt>Taux d’entretien</dt>
+          <dd class="num">{{ bilan.taux_entretien ~ ' %' if bilan.taux_entretien is not none else '—' }}</dd>
+        </div>
+        <div>
+          <dt>Délai médian de réponse</dt>
+          <dd class="num">
+            {%- if bilan.delai_median is none -%}—
+            {%- elif bilan.delai_median == 0 -%}le jour même
+            {%- elif bilan.delai_median == 1 -%}1 jour
+            {%- else -%}{{ bilan.delai_median }} jours
+            {%- endif -%}
+          </dd>
+        </div>
+      </dl>
+    </section>
+
+    <section class="panel">
+      <h2>Par site <span class="meta">depuis le début</span></h2>
+      <div class="stats-scroll">
+        <table class="stats-table">
+          <thead>
+            <tr>
+              <th scope="col">Site</th>
+              <th scope="col" class="num">Envoyées</th>
+              <th scope="col" class="num">En attente</th>
+              <th scope="col" class="num">Entretiens</th>
+              <th scope="col" class="num">Refus</th>
+              <th scope="col" class="num">Taux de réponse</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for s in sources %}
+            <tr>
+              <th scope="row">{{ s.libelle }}</th>
+              <td class="num"{% if s.envoyees == 0 %} data-zero{% endif %}><b>{{ s.envoyees }}</b></td>
+              <td class="num"{% if s.attente == 0 %} data-zero{% endif %}><b>{{ s.attente }}</b></td>
+              <td class="num"{% if s.entretiens == 0 %} data-zero{% endif %}><b>{{ s.entretiens }}</b></td>
+              <td class="num"{% if s.refus == 0 %} data-zero{% endif %}><b>{{ s.refus }}</b></td>
+              <td class="num"{% if s.taux_reponse == 0 %} data-zero{% endif %}>
+                <b>{{ s.taux_reponse ~ ' %' if s.taux_reponse is not none else '—' }}</b>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+  {% endif %}
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var cols = document.querySelectorAll(".graphe-col");
+  if (!cols.length) return;
+  // Fenêtre étroite : les graphiques défilent, on montre d'abord les périodes récentes
+  document.querySelectorAll(".graphe-defile").forEach(function (g) { g.scrollLeft = g.scrollWidth; });
+  var bulle = document.createElement("div");
+  bulle.className = "graphe-bulle";
+  bulle.hidden = true;
+  var val = document.createElement("b"), titre = document.createElement("span");
+  bulle.appendChild(val);
+  bulle.appendChild(titre);
+  document.body.appendChild(bulle);
+  function placer(e) {
+    var m = 12, w = bulle.offsetWidth, h = bulle.offsetHeight;
+    var x = Math.min(window.innerWidth - w - m, Math.max(m, e.clientX + m));
+    var y = e.clientY - h - m;
+    if (y < m) y = Math.min(window.innerHeight - h - m, e.clientY + m);
+    bulle.style.left = x + "px";
+    bulle.style.top = y + "px";
+  }
+  cols.forEach(function (col) {
+    col.addEventListener("pointerenter", function (e) {
+      val.textContent = col.dataset.valeurs || "";
+      titre.textContent = col.dataset.titre || "";
+      bulle.hidden = false;
+      placer(e);
+    });
+    col.addEventListener("pointermove", placer);
+    col.addEventListener("pointerleave", function () { bulle.hidden = true; });
+  });
+})();
+</script>
+{% endblock %}
