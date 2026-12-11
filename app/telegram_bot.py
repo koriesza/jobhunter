@@ -31,7 +31,7 @@ from app.models import Offer, OfferStatus
 
 log = logging.getLogger(__name__)
 
-_CALLBACK_RE = re.compile(r"\Ajh:(annuler|valider|ok|non|ignorer|chrome|postule):([0-9]+)\Z")
+_CALLBACK_RE = re.compile(r"\Ajh:(annuler|valider|ok|non|ignorer|chrome|postule|comp|sk|skok):([0-9]+)(?::([0-9]+))?\Z")
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
 _STATUTS_TRAITES = {
     OfferStatus.APPLIED,
@@ -90,6 +90,12 @@ def boutons(text: str, offer_id: Optional[int]) -> Optional[list[list[dict]]]:
             source = o.source
             channel = o.application.channel if o.application else None
             contact_email = o.contact_email
+            envoyee = bool(o.application and o.application.applied_at)
+            try:
+                from app.api import main as api_main
+                manquantes = list(api_main._missing_skills(o) or [])
+            except Exception:  # noqa: BLE001
+                manquantes = []
 
         cible = apply_url or url
         par_email = channel == "email" or (channel is None and bool(contact_email))   # candidature pas encore enregistrée
@@ -115,6 +121,8 @@ def boutons(text: str, offer_id: Optional[int]) -> Optional[list[list[dict]]]:
         lignes: list[list[dict[str, str]]] = []
         if ligne1:
             lignes.append(ligne1)
+        if debut.startswith(("📝", "🔎", "🔁", "🎯", "🖐", "✋")) and manquantes and not envoyee:
+            lignes.append([_btn(f"🧩 Compétences manquantes ({len(manquantes)})", "comp", oid)])
         lien = _url_publique(cible)
         if lien:
             lignes.append([{"text": "Voir l'annonce", "url": lien}])
@@ -195,6 +203,7 @@ def traiter(update: dict) -> None:
     from_id = (cq.get("from") or {}).get("id")
     message_id = msg.get("message_id")
     message_text = msg.get("text") or ""
+    clavier_actuel = (msg.get("reply_markup") or {}).get("inline_keyboard") or []
     data = str(cq.get("data") or "")
 
     s = get_settings()
@@ -209,7 +218,9 @@ def traiter(update: dict) -> None:
     match = _CALLBACK_RE.match(data)
     if not match:
         return
-    action, offer_id = match.group(1), int(match.group(2))
+    action, offer_id, index = match.group(1), int(match.group(2)), match.group(3)
+    if action == "sk" and index is None:
+        return
 
     try:
         if action == "non":
@@ -224,7 +235,114 @@ def traiter(update: dict) -> None:
                 })
             return
 
-        if action == "valider":
+        if action == "sk":
+            nouveau_clavier: list[list[dict]] = []
+            for ligne in clavier_actuel:
+                nouvelle_ligne: list[dict] = []
+                for btn in ligne:
+                    b = dict(btn)
+                    if b.get("callback_data") == data:
+                        txt = str(b.get("text") or "")
+                        if txt.startswith("☐ "):
+                            b["text"] = "✅ " + txt[len("☐ "):]
+                        elif txt.startswith("✅ "):
+                            b["text"] = "☐ " + txt[len("✅ "):]
+                    nouvelle_ligne.append(b)
+                nouveau_clavier.append(nouvelle_ligne)
+            if message_id is not None:
+                _appel(token, "editMessageReplyMarkup", {
+                    "chat_id": chat_id,
+                    "message_id": message_id,
+                    "reply_markup": {"inline_keyboard": nouveau_clavier},
+                })
+            if cq_id is not None:
+                _appel(token, "answerCallbackQuery", {"callback_query_id": cq_id})
+            return
+
+        if action == "comp":
+            trouvee = True
+            manquantes: list[dict] = []
+            with db.session_scope() as sess:
+                o = sess.get(Offer, offer_id)
+                if o is None:
+                    trouvee = False
+                else:
+                    from app.api import main as api_main
+                    manquantes = list(api_main._missing_skills(o) or [])[:8]
+            if not trouvee:
+                resultat = "Offre introuvable"
+            elif not manquantes:
+                if cq_id is not None:
+                    _appel(token, "answerCallbackQuery", {"callback_query_id": cq_id, "text": "Plus rien à ajouter"})
+                return
+            else:
+                boutons_comp: list[dict[str, str]] = []
+                for i, k in enumerate(manquantes):
+                    terme = str(k.get("terme") or "").strip()
+                    label = f"☐ {terme} ⚠" if k.get("importance") == "critique" else f"☐ {terme}"
+                    boutons_comp.append({"text": label, "callback_data": f"jh:sk:{offer_id}:{i}"})
+                clavier_comp = [boutons_comp[i : i + 2] for i in range(0, len(boutons_comp), 2)]
+                clavier_comp.append([
+                    _btn("Ajouter et mettre à jour", "skok", offer_id),
+                    _btn("Retour", "non", offer_id),
+                ])
+                if cq_id is not None:
+                    _appel(token, "answerCallbackQuery", {
+                        "callback_query_id": cq_id,
+                        "text": "Coche seulement celles que tu as vraiment",
+                    })
+                if message_id is not None:
+                    _appel(token, "editMessageReplyMarkup", {
+                        "chat_id": chat_id,
+                        "message_id": message_id,
+                        "reply_markup": {"inline_keyboard": clavier_comp},
+                    })
+                return
+
+        elif action == "skok":
+            prefixe_cb = f"jh:sk:{offer_id}:"
+            termes: list[str] = []
+            for ligne in clavier_actuel:
+                for btn in ligne:
+                    txt = str(btn.get("text") or "")
+                    cb = str(btn.get("callback_data") or "")
+                    if txt.startswith("✅ ") and cb.startswith(prefixe_cb):
+                        terme = txt[len("✅ "):]
+                        if terme.endswith(" ⚠"):
+                            terme = terme[:-len(" ⚠")]
+                        if terme:
+                            termes.append(terme)
+            if not termes:
+                if cq_id is not None:
+                    _appel(token, "answerCallbackQuery", {
+                        "callback_query_id": cq_id,
+                        "text": "Coche au moins une compétence",
+                    })
+                return
+            with db.session_scope() as sess:
+                o = sess.get(Offer, offer_id)
+                if o is None:
+                    resultat = "Offre introuvable"
+                else:
+                    from app.agents import dedup
+                    from app.api import main as api_main
+
+                    statut_avant = o.status
+                    a_candidature = o.application is not None
+                    envoyee = bool(o.application and o.application.applied_at)
+                    auto_rejetee = dedup.auto_rejected(o) if not a_candidature else False
+
+                    api_main.add_skills(offer_id, termes, sess)
+
+                    liste = ", ".join(termes)
+                    if not a_candidature and (statut_avant == OfferStatus.SCORED or auto_rejetee):
+                        resultat = f"Ajouté à ton profil : {liste}. Nouvelle analyse en cours"
+                    elif statut_avant in (OfferStatus.DRAFT_READY, OfferStatus.APPROVED) and not envoyee:
+                        resultat = f"Ajouté à ton profil : {liste}. CV et lettre en cours de réécriture"
+                    else:
+                        resultat = f"Ajouté à ton profil : {liste}"
+
+        elif action == "valider":
             pret = False
             trouvee = True
             with db.session_scope() as sess:
