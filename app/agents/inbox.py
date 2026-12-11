@@ -40,6 +40,11 @@ log = logging.getLogger(__name__)
 PARIS = ZoneInfo("Europe/Paris")
 GENERIC_DOMAINS = ("gmail.", "googlemail.", "outlook.", "hotmail.", "live.", "yahoo.", "icloud.", "me.com", "orange.fr",
                    "wanadoo.fr", "free.fr", "sfr.fr", "laposte.net", "proton", "gmx.", "aol.", "msn.")
+REPLY_RELAYS = ("reply.hellowork.com",)  # adresses relais : l'expéditeur réel est l'employeur
+PLATFORM_REPLY = re.compile(r"\b(candidatures?|application|applied|applying|entretien|interview)\b")
+PLATFORM_NAG = re.compile(r"\bfinalise[rz]?\b|\bcomplete[rz]\b|\bfinish your\b|\bcomplete your\b")
+GENERIC_TAIL = {"international", "europe", "emea", "global", "worldwide", "holding"}
+HTML_NOISE = re.compile(r"<!--.*?-->|<(style|script|head)(?:\s[^>]*)?>.*?</\1\s*>", re.I | re.S)
 BOUNCE_SENDER = re.compile(r"mailer-daemon|postmaster|mail delivery (sub)?system", re.I)
 BOUNCE_SUBJECT = re.compile(
     r"delivery status notification|undeliver|non remis|mail delivery failed|returned mail|adresse introuvable"
@@ -76,7 +81,8 @@ def _text_of(msg: email.message.EmailMessage) -> str:
     except (LookupError, UnicodeDecodeError):
         content = part.get_payload(decode=True).decode("utf-8", "replace")
     if part.get_content_type() == "text/html":
-        content = html_to_text(content)
+        # retire CSS, scripts, <head> (sans toucher à <header>) et commentaires avant extraction du texte
+        content = html_to_text(HTML_NOISE.sub("", content))
     # sans l'historique cité (« Le … a écrit : », « On … wrote: ») : on classe la réponse, pas ta candidature
     content = re.split(r"\n(?:Le .{5,80} a écrit|On .{5,80} wrote)\s*:", content, maxsplit=1)[0]
     return content.strip()[:6000]
@@ -160,6 +166,23 @@ def _norm(s: str) -> str:
     return unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode().lower()
 
 
+def _words(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", _norm(s)).strip()
+
+
+def _company_names(company: Optional[str]) -> set[str]:
+    """Variantes reconnues d'un nom d'entreprise (clé normalisée + version sans suffixe géographique/groupe)."""
+    key = company_key(company)
+    names = {key} if len(key) >= 3 else set()
+    parts = key.split()
+    while len(parts) > 1 and parts[-1] in GENERIC_TAIL:
+        parts.pop()
+    short = " ".join(parts)
+    if len(short) >= 4:
+        names.add(short)
+    return names
+
+
 def _sent_offers(db: Session, days: int = 120) -> list[Offer]:
     since = datetime.now(timezone.utc) - timedelta(days=days)
     rows = db.scalars(select(Offer).join(Application).where(Offer.status.in_(SENT_STATUSES))).all()
@@ -174,23 +197,46 @@ def match_offer(db: Session, m: Mail, alert_senders: Iterable[str] = (),
         sent = db.scalars(select(SentEmail).where(SentEmail.message_id.in_(ids), SentEmail.offer_id.is_not(None))).first()
         if sent and (o := db.get(Offer, sent.offer_id)) is not None:
             return o, "fil"
-    if any(a and a.lower() in m.sender for a in alert_senders):
-        return None, ""                           # alertes emploi, notifications LinkedIn : pas une réponse
-    offers = _sent_offers(db) if offers is None else offers
     dom = m.domain
-    if dom and not any(g in dom for g in GENERIC_DOMAINS):
-        same = [o for o in offers if o.contact_email and o.contact_email.lower().rsplit("@", 1)[-1] in (dom, dom.split(".", 1)[-1])]
+    relay = dom in REPLY_RELAYS
+    sender_low = m.sender.lower()
+    platform = "" if relay else next((a.lower() for a in alert_senders if a and a.lower() in sender_low), "")
+    subj = _words(m.subject)
+    if platform and (not PLATFORM_REPLY.search(subj) or PLATFORM_NAG.search(subj)):
+        return None, ""                   # alertes emploi, rappels « finalisez votre candidature » : pas une réponse
+    offers = _sent_offers(db) if offers is None else offers
+    if not platform and not relay and dom and not any(g in dom for g in GENERIC_DOMAINS):
+        same = [o for o in offers if o.contact_email
+                and o.contact_email.lower().rsplit("@", 1)[-1] in (dom, dom.split(".", 1)[-1])]
         if same:
-            return max(same, key=lambda o: _aware(o.application.applied_at) or datetime.min.replace(tzinfo=timezone.utc)), "domaine"
-    hay = f" {_norm(m.sender_name)} {_norm(m.subject)} {_norm(dom.split('.')[0] if dom else '')} "
+            return max(
+                same, key=lambda o: _aware(o.application.applied_at) or datetime.min.replace(tzinfo=timezone.utc)
+            ), "domaine"
+    parts = [_words(m.sender_name), subj]
+    if platform:
+        # retire le nom de la plateforme : sinon une candidature chez Hellowork capterait tous ses emails
+        plat = _words(platform.split(".")[0])
+        if plat:
+            parts = [re.sub(rf"\b{re.escape(plat)}\b", "", p) for p in parts]
+    elif not relay and dom:
+        labels = dom.split(".")
+        parts.append(_words(labels[0]))
+        if len(labels) >= 2:
+            parts.append(_words(labels[-2]))
+    hay = f" {' '.join(parts)} "
+    tokens = set(hay.split())
+    if not platform and not relay and "@" in m.sender:
+        tokens.update(_words(m.sender.split("@", 1)[0]).split())
     by_name: dict[str, list[Offer]] = {}
     for o in offers:
-        key = company_key(o.company)
-        if len(key) >= 3 and re.search(rf"(?<![a-z0-9]){re.escape(key)}(?![a-z0-9])", hay):
-            by_name.setdefault(key, []).append(o)
+        names = _company_names(o.company)
+        if any(f" {n} " in hay or (len(flat := n.replace(" ", "")) >= 5 and flat in tokens) for n in names):
+            by_name.setdefault(company_key(o.company), []).append(o)
     if len(by_name) == 1:
         cands = next(iter(by_name.values()))
-        return max(cands, key=lambda o: _aware(o.application.applied_at) or datetime.min.replace(tzinfo=timezone.utc)), "nom"
+        return max(
+            cands, key=lambda o: _aware(o.application.applied_at) or datetime.min.replace(tzinfo=timezone.utc)
+        ), "nom"
     return None, ""
 
 
@@ -226,13 +272,22 @@ KEYWORDS: list[tuple[str, str]] = [
     ("test", r"etude de cas|case study|test technique|technical test|assessment|exercice|questionnaire"),
     ("entretien", r"entretien|echange telephonique|un (premier )?echange|vos disponibilites|creneau|interview|schedule a call"
                   r"|calendly|visio|rencontrer"),
-    ("accuse_reception", r"bien recu|accuse de reception|we have received your application|thank you for (your )?appl"
+    ("accuse_reception", r"bien recu|bonne reception|accuse de reception|we have received your application|thank you for (your )?appl"
                          r"|merci pour (votre|ta) candidature|nous reviendrons vers vous"),
 ]
 
 
+ACK_CONDITIONNEL = re.compile(
+    r"(sans|pas de|pas eu de|aucune?) (nouvelles?|contact|reponse|retour)|dans l.?hypothese"
+    r"|if you (do not|don.?t) hear")
+
+
 def classify_keywords(m: Mail) -> ReponseRecruteur:
-    text = _norm(f"{m.subject}\n{m.body}")
+    text = re.sub(r"\s+", " ", _norm(f"{m.subject}\n{m.body}"))
+    ack_pat = dict(KEYWORDS)["accuse_reception"]
+    if re.search(ack_pat, text) and ACK_CONDITIONNEL.search(text):
+        return ReponseRecruteur(concerne_candidature=True, categorie="accuse_reception",
+                                resume=f"{m.subject[:200] or 'Email reçu'} (classé par mots-clés)")
     for cat, pat in KEYWORDS:
         if re.search(pat, text):
             return ReponseRecruteur(concerne_candidature=True, categorie=cat,
