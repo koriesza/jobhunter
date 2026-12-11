@@ -113,6 +113,7 @@ class Job:
     minutes: Optional[set[int]] = None      # None = toutes les minutes
     hours: Optional[set[int]] = None        # None = toutes les heures
     catch_up: bool = False                  # quotidien : rattrapé au démarrage si l'heure est passée
+    catch_up_slot: bool = False  # plusieurs fois par jour : rattrapé si le dernier créneau du jour a été manqué
     last: Optional[str] = field(default=None, repr=False)
 
     def due(self, local: datetime) -> bool:
@@ -132,7 +133,7 @@ def jobs() -> list[Job]:
         Job("alertes email", T.source_alerts, {5}, set(range(7, 22, 2))),
         Job("pilote automatique", T.autopilot_tick, every(10)),
         Job("formulaires employeurs", T.employer_links_tick, {45}),
-        Job("réponses des recruteurs", T.inbox_tick, {35}, set(range(7, 22, 2))),
+        Job("réponses des recruteurs", T.inbox_tick, {35}, set(range(7, 22, 2)), catch_up_slot=True),
         Job("relances", T.relances_tick, every(30), set(range(8, 20))),
         Job("suivi des VIE", T.vie_tick, {10}, {9}, catch_up=True),
         Job("compte rendu", T.recap_tick, every(10)),
@@ -169,14 +170,28 @@ def catch_up_due(job: Job, local: datetime, state: dict) -> bool:
     return (local.hour, local.minute) > (h, m) and state.get(job.name) != local.strftime("%Y-%m-%d")
 
 
+def missed_slot(job: Job, local: datetime, state: dict) -> bool:
+    """Tâche à plusieurs créneaux par jour : rattrapée si le dernier créneau du jour a été manqué."""
+    if not job.catch_up_slot or not job.minutes or not job.hours:
+        return False
+    passed = [(h, m) for h in job.hours for m in job.minutes if (h, m) <= (local.hour, local.minute)]
+    if not passed:
+        return False
+    h, m = max(passed)
+    return state.get(job.name, "") < f"{local:%Y-%m-%d} {h:02d}:{m:02d}"
+
+
 def tick(job_list: Iterable[Job], local: datetime, state: dict, run: Callable[[Job], None]) -> None:
     """Une vérification du planning (appelée toutes les 20 s) : lance chaque tâche au plus une fois par minute."""
     key = local.strftime("%Y-%m-%d %H:%M")
     for job in job_list:
-        if (job.due(local) or catch_up_due(job, local, state)) and job.last != key:
+        if (job.due(local) or catch_up_due(job, local, state) or missed_slot(job, local, state)) and job.last != key:
             job.last = key
             if job.catch_up:
                 state[job.name] = local.strftime("%Y-%m-%d")
+                _save_state(state)
+            elif job.catch_up_slot:
+                state[job.name] = key
                 _save_state(state)
             run(job)
 
