@@ -47,6 +47,7 @@
     {% set ml = messagerie_non_lus() %}
     <a href="/messagerie" class="nav-notifs" {% if request.url.path.startswith('/messagerie') %}aria-current="page"{% endif %}>Messagerie{% if ml %}<span class="nav-badge"><span class="sr-only">, fils non lus : </span>{{ ml }}</span>{% endif %}</a>
     <a href="/spontanees" {% if request.url.path.startswith('/spontanees') %}aria-current="page"{% endif %}>Candidatures spontanées</a>
+    <a href="/statistiques" {% if request.url.path.startswith('/statistiques') %}aria-current="page"{% endif %}>Statistiques</a>
     <a href="/wiki" {% if request.url.path.startswith('/wiki') %}aria-current="page"{% endif %}>Wiki</a>
     <a href="/bienvenue" {% if request.url.path.startswith('/bienvenue') %}aria-current="page"{% endif %}>Démarrage</a>
   </nav>
