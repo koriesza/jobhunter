@@ -36,7 +36,7 @@ async def lifespan(_: FastAPI):
     except Exception as e:  # noqa: BLE001 — jamais bloquant : les anciens noms restent lus (app/config.py)
         log.warning("Migration du .env non faite : %s", e)
     migrer_criteres()          # zones déduites des villes (2.6) : sans effet une fois fait
-    runtime.start()            # tâches de fond et planning, dans ce même programme
+    runtime.start(workers=max(1, min(16, get_settings().taches_paralleles)))  # tâches de fond et planning, dans ce même programme
     from app.worker.tasks import zone_tick
     zone_tick.delay()          # offres revues si la zone a changé depuis le dernier lancement
     yield

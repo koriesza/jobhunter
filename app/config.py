@@ -35,9 +35,11 @@ class Settings(BaseSettings):
     llm_provider: str = "mistral"
     llm_model_scorer: str = "mistral-small-latest"
     llm_model_writer: str = "mistral-large-latest"
-    llm_fallback_model: str = ""   # utilisé si le modèle principal est saturé (503)
+    llm_model_writer_fort: str = ""  # si toutes les réponses du modèle de rédaction sont refusées ; vide = aucun
+    llm_fallback_model: str = ""     # accepte « modele » (même fournisseur) ou « fournisseur:modele » (ex. gemini:gemini-3.8-flash)
     llm_timeout_s: float = 90.0
     llm_max_retries: int = 3
+    taches_paralleles: int = 8       # tâches de fond en même temps (notation, rédaction)
     mistral_api_key: str = ""
     gemini_api_key: str = ""
     anthropic_api_key: str = ""

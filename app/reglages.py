@@ -156,8 +156,9 @@ LLM_PROVIDERS = ["mistral", "gemini", "openai", "anthropic", "ollama"]
 ENV_FIELDS: list[tuple[str, str, str, str]] = [
     ("LLM_PROVIDER", "Fournisseur d'IA", "select", "openai = ChatGPT. Mistral est bon en français ; Ollama tourne sur ton PC, gratuit."),
     ("LLM_MODEL_SCORER", "Modèle de notation", "text", "Modèle léger : il note toutes les offres (beaucoup d'appels)."),
-    ("LLM_MODEL_WRITER", "Modèle de rédaction", "text", "Modèle fort : il écrit les CV et lettres."),
-    ("LLM_FALLBACK_MODEL", "Modèle de secours", "text", "Utilisé si le modèle principal est saturé (erreur 503). Vide = aucun."),
+    ("LLM_MODEL_WRITER", "Modèle de rédaction", "text", "Il écrit les CV et lettres. Un modèle rapide suffit si un modèle fort prend le relais."),
+    ("LLM_MODEL_WRITER_FORT", "Modèle de rédaction fort", "text", "Prend le relais si toutes les réponses du modèle de rédaction sont refusées. Vide = aucun."),
+    ("LLM_FALLBACK_MODEL", "Modèle de secours", "text", "Utilisé si le modèle principal ne répond plus. Chez un autre fournisseur : gemini:gemini-3.8-flash. Vide = aucun."),
     ("MISTRAL_API_KEY", "Clé API Mistral", "secret", ""),
     ("GEMINI_API_KEY", "Clé API Gemini", "secret", ""),
     ("ANTHROPIC_API_KEY", "Clé API Anthropic", "secret", ""),

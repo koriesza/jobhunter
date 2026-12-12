@@ -171,10 +171,11 @@ def degree_translation_issues(original: str, translated: str, tool_terms: set[st
 class WriterAgent:
     def __init__(self, llm: Optional[LLMClient] = None, profile: Optional[MasterProfile] = None,
                  screen_llm: Optional[LLMClient] = None):
+        s = get_settings()
         self.profile = profile or get_profile()
-        self.llm = llm or LLMClient(model=get_settings().llm_model_writer)
+        self.llm = llm or LLMClient(model=s.llm_model_writer, fort=s.llm_model_writer_fort)
         # Tri IA : modèle léger ; si un client est injecté (tests), on réutilise le même
-        self.screen_llm = screen_llm or (llm if llm else LLMClient(model=get_settings().llm_model_scorer))
+        self.screen_llm = screen_llm or (llm if llm else LLMClient(model=s.llm_model_scorer))
         self.max_words = int(self.profile.preferences_redaction.get("longueur_lettre_mots_max", 250))
         self._lang = "fr"          # langue de la candidature en cours (fixée par run() selon l'annonce)
         self._bait: list[str] = []  # mots réclamés par une consigne cachée de l'annonce : interdits

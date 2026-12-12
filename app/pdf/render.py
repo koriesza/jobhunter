@@ -8,6 +8,7 @@ Version « design » (cv_design.html.j2) : deux colonnes, photo facultative, pou
 """
 from __future__ import annotations
 
+import threading
 from datetime import date
 from pathlib import Path
 
@@ -58,21 +59,25 @@ def _inline_css(html: str) -> str:
     return html.replace('<link rel="stylesheet" href="base.css">', f"<style>{css}</style>")
 
 
+_RENDUS = threading.Semaphore(3)
+
+
 def _write_pdf(html: str, out: Path) -> Path:
     """PDF rendu par Chromium (le même navigateur que celui qui remplit les formulaires) : rien d'autre à
     installer sur Windows. Le format et les marges viennent de la règle @page de base.css."""
     from playwright.sync_api import sync_playwright
 
     out.parent.mkdir(parents=True, exist_ok=True)
-    with sync_playwright() as p:
-        browser = p.chromium.launch()
-        try:
-            page = browser.new_page()
-            page.set_content(_inline_css(html), wait_until="load")
-            page.emulate_media(media="print")
-            page.pdf(path=str(out), print_background=True, prefer_css_page_size=True)
-        finally:
-            browser.close()
+    with _RENDUS:
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            try:
+                page = browser.new_page()
+                page.set_content(_inline_css(html), wait_until="load")
+                page.emulate_media(media="print")
+                page.pdf(path=str(out), print_background=True, prefer_css_page_size=True)
+            finally:
+                browser.close()
     return out
 
 
