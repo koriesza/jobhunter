@@ -570,7 +570,7 @@
     {{ flash_for('connexions') }}
     <form method="post" action="/reglages/connexions" data-dirty-form autocomplete="off">
       {% for group, keys in [
-          ('Intelligence artificielle', ['LLM_PROVIDER','LLM_MODEL_SCORER','LLM_MODEL_WRITER','LLM_FALLBACK_MODEL','MISTRAL_API_KEY','GEMINI_API_KEY','OPENAI_API_KEY','ANTHROPIC_API_KEY','OLLAMA_BASE_URL','LLM_TIMEOUT_S','LLM_MAX_RETRIES']),
+          ('Intelligence artificielle', ['LLM_PROVIDER','LLM_MODEL_SCORER','LLM_MODEL_WRITER','LLM_MODEL_WRITER_FORT','LLM_FALLBACK_MODEL','MISTRAL_API_KEY','GEMINI_API_KEY','OPENAI_API_KEY','ANTHROPIC_API_KEY','OLLAMA_BASE_URL','LLM_TIMEOUT_S','LLM_MAX_RETRIES']),
           ('Boîte mail', ['MAIL_PROVIDER','MAIL_ADDRESS','MAIL_PASSWORD','IMAP_HOST','IMAP_PORT','SMTP_HOST','SMTP_PORT','SMTP_SECURITY','MS_CLIENT_ID']),
           ('Notifications', ['NOTIFY_BY_EMAIL','DISCORD_WEBHOOK_URL','TELEGRAM_CHAT_ID','DASHBOARD_URL']),
           ('Sources d’offres', ['JOOBLE_API_KEY','ADZUNA_APP_ID','ADZUNA_APP_KEY','MONID_API_KEY'])] %}

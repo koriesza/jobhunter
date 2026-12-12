@@ -79,28 +79,67 @@ def schema_instructions(schema: type[BaseModel]) -> str:
     )
 
 
-def configured(s: Optional[Settings] = None) -> bool:
-    """Une IA est-elle branchée ? (sinon JobHunter collecte les offres sans les noter ni rédiger)"""
-    s = s or get_settings()
+_PROVIDERS = frozenset({"mistral", "gemini", "openai", "anthropic", "ollama"})
+
+
+def cle_presente(provider: str, s: Settings) -> bool:
+    """True si le fournisseur est connu et a sa clé API (« ollama » est local → True)."""
     key = {"mistral": s.mistral_api_key, "gemini": s.gemini_api_key, "openai": s.openai_api_key,
-           "anthropic": s.anthropic_api_key, "ollama": "local"}.get((s.llm_provider or "").lower(), "")
+           "anthropic": s.anthropic_api_key, "ollama": "local"}.get((provider or "").lower(), "")
     return bool((key or "").strip())
 
 
+def configured(s: Optional[Settings] = None) -> bool:
+    """Une IA est-elle branchée ? (sinon JobHunter collecte les offres sans les noter ni rédiger)"""
+    s = s or get_settings()
+    return cle_presente(s.llm_provider, s)
+
+
 class LLMClient:
-    def __init__(self, model: str, provider: Optional[str] = None, settings: Optional[Settings] = None):
+    def __init__(self, model: str, provider: Optional[str] = None, settings: Optional[Settings] = None,
+                 fort: Optional[str] = None):
         self.s = settings or get_settings()
         self.provider = (provider or self.s.llm_provider).lower()
+        self._provider_initial = self.provider
         self.model = model
+        self.fort = (fort or "").strip()
+        self._fort_utilise = False
         self.http = httpx.Client(timeout=self.s.llm_timeout_s)
 
     @property
     def label(self) -> str:
-        return f"{self.provider}:{self.model}"
+        base = f"{self.provider}:{self.model}"
+        return f"{base} + {self.fort}" if self._fort_utilise else base
 
     # ─────────────── API publique ───────────────
 
     def complete_json(
+        self,
+        system: str,
+        user: str,
+        schema: type[T],
+        validate: Optional[Validator] = None,
+        temperature: float = 0.2,
+    ) -> T:
+        try:
+            return self._completer(system, user, schema, validate, temperature)
+        except LLMInvalidOutput:
+            if not self.fort or self.fort == self.model or self.provider != self._provider_initial:
+                raise
+            log.warning("%s refusé après %d essais, nouvel essai avec %s",
+                        self.model, self.s.llm_max_retries, self.fort)
+            prev_model = self.model
+            self.model = self.fort
+            try:
+                res = self._completer(system, user, schema, validate, temperature)
+            finally:
+                if self.provider == self._provider_initial:
+                    self.model = prev_model
+            if self.provider == self._provider_initial:
+                self._fort_utilise = True
+            return res
+
+    def _completer(
         self,
         system: str,
         user: str,
@@ -138,19 +177,38 @@ class LLMClient:
 
     # ─────────────── Transport ───────────────
 
+    def _secours(self) -> Optional[tuple[str, str]]:
+        raw = (self.s.llm_fallback_model or "").strip()
+        if not raw:
+            return None
+        if ":" in raw:
+            head, rest = raw.split(":", 1)
+            if head.lower() in _PROVIDERS:
+                provider, model = head.lower(), rest.strip()
+            else:
+                provider, model = self.provider, raw
+        else:
+            provider, model = self.provider, raw
+        if not model or (provider, model) == (self.provider, self.model):
+            return None
+        if provider != self.provider and not cle_presente(provider, self.s):
+            return None
+        return provider, model
+
     def _call_with_backoff(self, system, messages, schema, temperature) -> str:
         try:
             return self._call_retrying(system, messages, schema, temperature)
         except LLMError as e:
-            fb = self.s.llm_fallback_model
+            fb = self._secours()
             m = re.search(r"HTTP (\d{3})", str(e))
-            if fb and fb != self.model and ((m and transient(int(m.group(1)))) or "injoignable" in str(e)):
-                log.warning("%s saturé, bascule sur le modèle de secours %s", self.model, fb)
-                self.model = fb
+            if fb and ((m and transient(int(m.group(1)))) or "injoignable" in str(e)):
+                log.warning("%s ne répond plus, bascule sur le secours %s:%s", self.label, fb[0], fb[1])
+                self.provider, self.model = fb
                 return self._call_retrying(system, messages, schema, temperature)
             raise
 
     def _call_retrying(self, system, messages, schema, temperature) -> str:
+        transport_max = 2 if self._secours() is not None else 4
         for i in range(4):
             try:
                 return self._call(system, messages, schema, temperature)
@@ -163,7 +221,7 @@ class LLMClient:
                     continue
                 raise LLMError(f"{self.provider} HTTP {code} : {error_detail(e.response.text)}") from e
             except httpx.TransportError as e:   # délai dépassé, connexion coupée : le modèle est surchargé
-                if i < 3:
+                if i < transport_max - 1:
                     wait = 2 ** (i + 1)
                     log.warning("%s ne répond pas (%s), nouvel essai dans %ss", self.provider, e.__class__.__name__, wait)
                     time.sleep(wait)
