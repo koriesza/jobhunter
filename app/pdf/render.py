@@ -8,6 +8,8 @@ Version « design » (cv_design.html.j2) : deux colonnes, photo facultative, pou
 """
 from __future__ import annotations
 
+import io
+import logging
 import threading
 from datetime import date
 from pathlib import Path
@@ -15,6 +17,8 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from app.schemas import CoverLetter, MasterProfile, TailoredCV
+
+log = logging.getLogger(__name__)
 
 TEMPLATES = Path(__file__).resolve().parent / "templates"
 MOIS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."]
@@ -59,25 +63,73 @@ def _inline_css(html: str) -> str:
     return html.replace('<link rel="stylesheet" href="base.css">', f"<style>{css}</style>")
 
 
+def _css_serre(mv, mh, fs, lh, sec, h1, h2t, h2b, exp) -> str:
+    return (
+        f"@page {{ margin: {mv}mm {mh}mm; }}\n"
+        f"html {{ font-size: {fs}pt; line-height: {lh}; }}\n"
+        f"h1 {{ font-size: {h1}pt; }} .headline {{ font-size: {fs + 1}pt; margin: 1px 0 3px; }}\n"
+        f".contact, .exp-dates, .exp-context {{ font-size: {sec}pt; }}\n"
+        f"h2 {{ font-size: 9pt; margin: {h2t}px 0 {h2b}px; padding-bottom: 1px; }}\n"
+        f".summary {{ margin-top: 4px; }} .exp {{ margin-bottom: {exp}px; }} ul {{ margin-top: 1px; }} li {{ margin: 0.5px 0; }} .line {{ margin: 1px 0; }}"
+    )
+
+
+# Niveau 0 = mise en page normale ; jamais sous 9 pt pour le texte courant.
+CV_NIVEAUX: tuple[str, ...] = (
+    "",
+    _css_serre(11, 14, 10, 1.3, 9, 19, 9, 4, 5),
+    _css_serre(10, 13, 9.5, 1.26, 8.7, 18, 8, 3, 4),
+    _css_serre(9, 12, 9, 1.22, 8.5, 17, 7, 3, 3),
+)
+
 _RENDUS = threading.Semaphore(3)
 
 
-def _write_pdf(html: str, out: Path) -> Path:
+def _write_pdf(html: str, out: Path, niveaux: tuple[str, ...] = ("",)) -> Path:
     """PDF rendu par Chromium (le même navigateur que celui qui remplit les formulaires) : rien d'autre à
     installer sur Windows. Le format et les marges viennent de la règle @page de base.css."""
     from playwright.sync_api import sync_playwright
 
     out.parent.mkdir(parents=True, exist_ok=True)
+    base_html = _inline_css(html)
+    niveaux = niveaux or ("",)
+    count_pages = len(niveaux) > 1
+    if count_pages:
+        import pypdf
+
+    chosen = b""
+    normal = b""
+    pages = 0
     with _RENDUS:
         with sync_playwright() as p:
             browser = p.chromium.launch()
             try:
                 page = browser.new_page()
-                page.set_content(_inline_css(html), wait_until="load")
-                page.emulate_media(media="print")
-                page.pdf(path=str(out), print_background=True, prefer_css_page_size=True)
+                for i, css in enumerate(niveaux):
+                    doc = base_html.replace("</head>", f"<style>{css}</style></head>", 1) if css else base_html
+                    page.set_content(doc, wait_until="load")
+                    page.emulate_media(media="print")
+                    pdf = page.pdf(print_background=True, prefer_css_page_size=True)
+                    if i == 0:
+                        normal = pdf
+                    if not count_pages:
+                        chosen = pdf
+                        break
+                    pages = len(pypdf.PdfReader(io.BytesIO(pdf)).pages)
+                    if pages <= 1:
+                        chosen = pdf
+                        if i > 0:
+                            log.info("CV resserré au niveau %d pour tenir sur 1 page (%s)", i, out.name)
+                        break
+                else:
+                    chosen = normal
+                    log.info(
+                        "CV trop long même au niveau %d (%d pages) : mise en page normale conservée (%s)",
+                        len(niveaux) - 1, pages, out.name,
+                    )
             finally:
                 browser.close()
+    out.write_bytes(chosen)
     return out
 
 
@@ -127,7 +179,7 @@ def render_cv_html(profile: MasterProfile, cv: TailoredCV, lang: str = "fr") -> 
 
 
 def render_cv_pdf(profile: MasterProfile, cv: TailoredCV, out: Path, lang: str = "fr") -> Path:
-    return _write_pdf(render_cv_html(profile, cv, lang), out)
+    return _write_pdf(render_cv_html(profile, cv, lang), out, niveaux=CV_NIVEAUX)
 
 
 def _photo_uri(photo: Path | None) -> str:
