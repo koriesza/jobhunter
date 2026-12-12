@@ -108,6 +108,68 @@
   </div>
 </nav>
 
+{% if refus %}
+{# ── Historique des refus d'employeurs, repliable et filtrable par raison ── #}
+<details class="refus" id="refus"{% if current == 'EMPLOYER_REJECTED' %} open{% endif %}>
+  <summary class="refus-tete">
+    {{ ui.icon('down', 'icon refus-chevron') }}
+    <span class="refus-titre">Historique des refus</span>
+    <span class="num refus-total">{{ refus | length }}</span>
+    <span class="refus-resume">
+      {%- for cle, libelle, n in refus_motifs -%}
+      <span class="tag">{{ libelle }} <b class="num">{{ n }}</b></span>
+      {%- endfor -%}
+    </span>
+  </summary>
+  <div class="refus-filtres" role="group" aria-label="Filtrer par raison">
+    <button type="button" class="chip" data-motif="" aria-pressed="true">
+      Toutes <span class="num">{{ refus | length }}</span>
+    </button>
+    {% for cle, libelle, n in refus_motifs %}
+    <button type="button" class="chip" data-motif="{{ cle }}" aria-pressed="false">
+      {{ libelle }} <span class="num">{{ n }}</span>
+    </button>
+    {% endfor %}
+  </div>
+  <div class="refus-liste">
+    <table class="refus-table">
+      <thead>
+        <tr>
+          <th scope="col">Reçu le</th>
+          <th scope="col">Entreprise et poste</th>
+          <th scope="col">Raison</th>
+          <th scope="col">Ce que dit l'email</th>
+          <th scope="col" class="num refus-delai">Délai</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for r in refus %}
+        <tr data-motif="{{ r.motif }}">
+          <td class="refus-date">{{ ui.when(r.le) if r.le else '—' }}</td>
+          <td class="refus-offre">
+            <a class="refus-lien" href="/offers/{{ r.offer_id }}">
+              <strong>{{ r.entreprise }}</strong>
+              <span class="refus-poste">{{ r.poste }}</span>
+            </a>
+          </td>
+          <td class="refus-motif">
+            <span class="tag">{{ r.libelle }}</span>
+            {% if r.apres_entretien %}<span class="refus-ent">après entretien</span>{% endif %}
+          </td>
+          <td class="refus-detail">
+            {%- if r.detail %}« {{ r.detail }} »{% else %}<span class="muted">—</span>{% endif -%}
+          </td>
+          <td class="num refus-delai">
+            {%- if r.jours is none %}—{% elif r.jours == 0 %}le jour même{% elif r.jours == 1 %}1 jour{% else %}{{ r.jours }} jours{% endif -%}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</details>
+{% endif %}
+
 {% set err_n = offers | selectattr('last_error') | list | length %}
 <div class="listbar">
   <h1>{{ 'À relancer' if relance else 'À traiter' if not current else 'À compléter' if current == 'A_COMPLETER' else LABELS.get(current, current) }}</h1>
@@ -296,6 +358,35 @@
   document.addEventListener('visibilitychange', function () { if (!document.hidden) tick(); });
 })();
 </script>
+{% if refus %}
+<script>
+(function () {
+  // Filtre du tableau « Historique des refus » par raison (sans dépendance)
+  var bloc = document.getElementById('refus');
+  if (!bloc) return;
+  var boutons = Array.prototype.slice.call(bloc.querySelectorAll('.refus-filtres button[data-motif]'));
+  var lignes = Array.prototype.slice.call(bloc.querySelectorAll('.refus-table tbody tr[data-motif]'));
+  if (!boutons.length || !lignes.length) return;
+
+  function filtrer(motif) {
+    boutons.forEach(function (b) {
+      b.setAttribute('aria-pressed', b.getAttribute('data-motif') === motif ? 'true' : 'false');
+    });
+    lignes.forEach(function (tr) {
+      tr.hidden = !!motif && tr.getAttribute('data-motif') !== motif;
+    });
+  }
+
+  boutons.forEach(function (b) {
+    b.addEventListener('click', function () {
+      var motif = b.getAttribute('data-motif') || '';
+      var actif = b.getAttribute('aria-pressed') === 'true';
+      filtrer(motif && actif ? '' : motif);
+    });
+  });
+})();
+</script>
+{% endif %}
 {% endblock %}
 
 {% block drawer %}

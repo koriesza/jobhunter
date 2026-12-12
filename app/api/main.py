@@ -526,12 +526,19 @@ def dashboard(request: Request, status: Optional[str] = None, relance: bool = Fa
         captcha_n = len(executor.captcha_queue(s))
     except Exception:   # noqa: BLE001 — le bandeau ne doit jamais casser le dashboard
         captcha_n = 0
+    try:
+        from app import refus as refus_mod
+        liste_refus = refus_mod.historique(s)
+        motifs_refus = refus_mod.par_motif(liste_refus)
+    except Exception:   # noqa: BLE001 — le bloc des refus ne doit jamais casser le dashboard
+        liste_refus, motifs_refus = [], []
     return templates.TemplateResponse(request, "dashboard.html", {
         "offers": offers, "counts": counts, "statuses": ORDER, "current": status,
         "relance": relance, "relance_ids": relance_ids, "kpi": _kpis(s),
         "a_completer_ids": {o.id for o in a_completer}, "a_completer_n": len(a_completer),
         "exemple_en_attente": en_attente, "postes_exemple": postes_ex,
         "captcha_n": captcha_n, "captcha_en_cours": filling(CAPTCHA_KEY),
+        "refus": liste_refus, "refus_motifs": motifs_refus,
     })
 
 
@@ -862,12 +869,18 @@ def interview(offer_id: int, interview_at: str = Form(""), tz: str = Form(""), n
 
 @app.post("/offers/{offer_id}/employer-reject")
 def employer_reject(offer_id: int, note: str = Form(""), s: Session = Depends(db)):
+    from app import refus
     o = _get(s, offer_id)
     a = _sent_application(o)
     if o.status == OfferStatus.EMPLOYER_REJECTED:      # double-clic
         return _back(offer_id)
-    o.set_status(OfferStatus.EMPLOYER_REJECTED, note.strip() or "refus de l'employeur")
+    propre = note.strip()
+    o.set_status(OfferStatus.EMPLOYER_REJECTED, propre or "refus de l'employeur")
     a.response_at = a.response_at or datetime.now(timezone.utc)
+    if propre:
+        motif, _ = refus.motif_par_mots_cles(propre)
+        a.refus_motif = "autre" if motif == "non_precise" else motif
+        a.refus_detail = propre
     return _back(offer_id)
 
 
@@ -878,9 +891,11 @@ def reopen(offer_id: int, s: Session = Depends(db)):
     a = _sent_application(o)
     if o.status == OfferStatus.EMPLOYER_REJECTED and a.interview_at:
         o.set_status(OfferStatus.INTERVIEW, "refus annulé")
+        a.refus_motif = a.refus_detail = None
     elif o.status in (OfferStatus.INTERVIEW, OfferStatus.EMPLOYER_REJECTED):
         o.set_status(OfferStatus.APPLIED, "réponse annulée")
         a.interview_at = a.interview_note = a.response_at = None
+        a.refus_motif = a.refus_detail = None
     return _back(offer_id)
 
 

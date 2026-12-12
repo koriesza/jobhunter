@@ -1364,3 +1364,109 @@ html[data-theme=verre] :is(input[type=text], input[type=url], input[type=search]
 }
 .graphe-bulle[hidden] { display: none; }
 .graphe-bulle span { font-size: var(--fs-12); color: var(--c-text-muted); }
+
+/* ───────────── Historique des refus (tableau de bord) ───────────── */
+.refus {
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-lg);
+  margin-block-end: var(--s-4);
+  overflow: hidden;
+  max-width: 100%;
+}
+.refus > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-4);
+  min-height: 40px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--c-text);
+  transition: background-color 120ms ease-out;
+}
+.refus > summary::-webkit-details-marker { display: none; }
+.refus > summary:focus-visible { outline: 2px solid var(--c-focus); outline-offset: -2px; border-radius: var(--r-lg); }
+@media (hover: hover) { .refus > summary:hover { background: var(--c-hover); } }
+.refus[open] > summary { border-block-end: 1px solid var(--c-border); }
+.refus-chevron { color: var(--c-icon); transition: rotate 150ms ease-out; flex: none; }
+.refus[open] > summary .refus-chevron { rotate: 180deg; }
+@media (prefers-reduced-motion: reduce) { .refus-chevron { transition: none; } }
+.refus-titre { font-weight: 600; font-size: var(--fs-14); white-space: nowrap; flex: none; }
+.refus-total { font-size: var(--fs-13); font-weight: 600; color: var(--c-text-muted); flex: none; }
+.refus-resume {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+  min-width: 0;
+  margin-inline-start: var(--s-2);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.refus-resume::-webkit-scrollbar { display: none; }
+.refus-resume .tag { flex: none; }
+.refus-resume .tag .num { font-weight: 600; color: var(--c-text); margin-inline-start: 2px; }
+.refus-filtres {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1);
+  padding: var(--s-2) var(--s-4);
+  background: var(--c-sunken);
+  border-block-end: 1px solid var(--c-border);
+}
+.refus-filtres .chip { min-height: 26px; padding: 2px 9px; font-size: var(--fs-12); }
+.refus-liste { max-height: 360px; overflow: auto; max-width: 100%; }
+.refus-table { width: 100%; border-collapse: collapse; font-size: var(--fs-13); }
+.refus-table th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  padding: var(--s-2) var(--s-3);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  color: var(--c-text-muted);
+  text-align: start;
+  white-space: nowrap;
+  background: var(--c-sunken);
+  border-block-end: 1px solid var(--c-border);
+}
+.refus-table td {
+  padding: var(--s-2) var(--s-3);
+  border-block-end: 1px solid var(--c-border);
+  vertical-align: top;
+}
+.refus-table tbody tr:last-child td { border-block-end: 0; }
+.refus-table tbody tr[hidden] { display: none; }
+@media (hover: hover) { .refus-table tbody tr:hover { background: var(--c-hover); } }
+.refus-date { white-space: nowrap; color: var(--c-text-muted); }
+.refus-offre { min-width: 170px; }
+.refus-lien { display: block; color: var(--c-text); text-decoration: none; line-height: 1.35; }
+.refus-lien strong { display: block; font-weight: 600; }
+@media (hover: hover) { .refus-lien:hover strong { text-decoration: underline; } }
+.refus-poste { display: block; font-size: var(--fs-12); color: var(--c-text-muted); }
+.refus-motif { white-space: nowrap; }
+.refus-ent {
+  display: block;
+  margin-block-start: 2px;
+  font-size: var(--fs-12);
+  color: var(--st-win-fg);
+  font-weight: 500;
+}
+.refus-detail { color: var(--c-text-2); max-width: 44ch; overflow-wrap: anywhere; }
+.refus-table th.refus-delai, .refus-delai { text-align: end; white-space: nowrap; color: var(--c-text-muted); }
+html[data-theme=verre] .refus {
+  background-color: var(--c-surface);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-shadow);
+  border-color: var(--c-border);
+}
+@media (max-width: 720px) {
+  .refus > summary { padding-inline: var(--s-3); }
+  .refus-filtres { padding-inline: var(--s-3); }
+  .refus-table .refus-delai { display: none; }
+  .refus-offre { min-width: 120px; }
+  .refus-motif { white-space: normal; }
+  .refus-detail { min-width: 160px; max-width: 30ch; }
+}

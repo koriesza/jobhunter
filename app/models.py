@@ -228,6 +228,8 @@ class Application(Base):
     # Relance unique (app/agents/relances.py) : envoyée dans le fil de l'email de candidature
     followup_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
     followup_note: Mapped[Optional[str]] = mapped_column(Text)        # pourquoi pas de relance (réponse reçue…)
+    refus_motif: Mapped[Optional[str]] = mapped_column(String(30))    # clé de app.refus.MOTIFS
+    refus_detail: Mapped[Optional[str]] = mapped_column(Text)         # phrase de l'email (ou note saisie)
     messages_vus_le: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())  # fil ouvert dans la Messagerie
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
