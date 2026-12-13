@@ -199,11 +199,13 @@ def _info_from_context(context: str) -> dict:
     """Entreprise et lieu tirés des lignes de l'alerte (heuristique prudente : rien plutôt que faux)."""
     company, location = "", None
     rest = [l for l in context.splitlines() if l]
-    if rest and len(rest[0]) <= 60 and "€" not in rest[0] and not re.search(r"\(\d{2,3}\)", rest[0]):
-        company = rest[0]
+    # LinkedIn met l'entreprise et le lieu sur la même ligne : « Groupe SII · Rennes (Hybride) »
+    tete, _, lieu = rest[0].partition(" · ") if rest else ("", "", "")
+    if tete and len(tete) <= 60 and "€" not in rest[0] and not re.search(r"\(\d{2,3}\)", tete):
+        company = tete.strip()
     for l in rest:
         if re.search(r"\(\d{2,3}\)|télétravail|remote|à distance", l, re.I) and len(l) <= 80:
-            location = l
+            location = lieu.strip() if lieu and l == rest[0] else l
             break
     return {"company": company, "location": location}
 
