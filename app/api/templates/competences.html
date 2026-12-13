@@ -1,0 +1,255 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Compétences — JobHunter{% endblock %}
+
+{% block topbar %}
+<div class="topbar-actions">
+  <a class="btn btn-quiet" href="/">{{ ui.icon('back') }}Toutes les offres</a>
+</div>
+{% endblock %}
+
+{% macro tableau_plafonnees(lignes) %}
+<div class="table-wrap">
+  <table class="stats-table">
+    <thead>
+      <tr>
+        <th scope="col">Note</th>
+        <th scope="col">Sans plafond</th>
+        <th scope="col">Annonce</th>
+        <th scope="col" class="num">Exigences manquantes</th>
+        <th scope="col">Statut</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for p in lignes %}
+      <tr>
+        <td>{{ ui.score(p.note) }}</td>
+        <td>{{ ui.score(p.sans_plafond) }}</td>
+        <td>
+          <a class="comp-offre-lien" href="/offers/{{ p.offer_id }}">{{ p.titre }}</a>
+          <span class="comp-offre-ent muted">{{ p.entreprise }}</span>
+        </td>
+        <td class="num">{{ p.manquants | length }} sur {{ p.critiques }}</td>
+        <td>{{ ui.status(p.statut.value) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endmacro %}
+
+{% block content %}
+<div class="comp-page">
+  <div class="listbar"><h1>Compétences</h1></div>
+  {% set nb_plaf = plafonnees | length %}
+  <p class="comp-intro">
+    {%- if nb_plaf == 0 -%}
+      Aucune annonce n’est bloquée à 65 parce que plus de la moitié de ses exigences critiques manquent dans ton profil.
+    {%- elif nb_plaf == 1 -%}
+      1 annonce est bloquée à 65 parce que plus de la moitié de ses exigences critiques manquent dans ton profil.
+    {%- else -%}
+      {{ nb_plaf }} annonces sont bloquées à 65 parce que plus de la moitié de leurs exigences critiques manquent dans ton profil.
+    {%- endif -%}
+  </p>
+
+  {% if dernier or a_rediger or message == 'redaction' %}
+  <section class="comp-bloc" id="resultat">
+    {% if message == 'redaction' %}
+    <div class="callout" data-tone="done" role="status">
+      {{ ui.icon('check') }}
+      <div class="body">
+        {% if n > 0 %}
+        <strong>Rédaction lancée pour {{ n }} candidature{{ 's' if n > 1 }}.</strong>
+        <p>CV et lettre apparaîtront dans « À valider » d’ici quelques instants.</p>
+        {% else %}
+        <strong>Aucune annonce cochée.</strong>
+        <p>Aucune rédaction n’a été lancée.</p>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+
+    {% if dernier %}
+    <div class="callout" data-tone="done"{% if message == 'repris' %} role="status"{% endif %}>
+      {{ ui.icon('check') }}
+      <div class="body">
+        <strong>
+          Notes reprises : {{ dernier.revues }} annonce{{ 's' if dernier.revues > 1 }} revue{{ 's' if dernier.revues > 1 }},
+          {{ dernier.montees }} {{ 'ont' if dernier.montees > 1 else 'a' }} monté,
+          {{ dernier.seuil }} {{ 'passent' if dernier.seuil > 1 else 'passe' }} le seuil de {{ seuil }}.
+        </strong>
+        {% if dernier.ajoutees %}
+        {% set aj = dernier.ajoutees %}
+        <p class="comp-ajoutees">
+          <b>Compétences ajoutées au profil :</b> {{ aj[:30] | join(', ') }}
+          {%- if aj | length > 30 %} et {{ aj | length - 30 }} autre{{ 's' if aj | length - 30 > 1 }}{% endif %}.
+        </p>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+
+    {% if a_rediger %}
+    <div class="panel comp-rediger-panel">
+      <h2>Au-dessus du seuil maintenant <span class="meta">{{ a_rediger | length }}</span></h2>
+      <form method="post" action="/competences/rediger">
+        <ul class="comp-rediger-liste">
+          {% for o in a_rediger %}
+          <li class="comp-rediger-item">
+            <label class="comp-rediger-check">
+              <input type="checkbox" name="offre" value="{{ o.id }}" checked>
+              <span class="sr-only">Sélectionner {{ o.title }} — {{ o.company }}</span>
+              {{ ui.score(o.score.total) }}
+            </label>
+            <div class="comp-rediger-offre">
+              <a href="/offers/{{ o.id }}">{{ o.title }}</a>
+              <span class="muted">{{ o.company }}</span>
+            </div>
+          </li>
+          {% endfor %}
+        </ul>
+        <div class="comp-rediger-actions">
+          <button class="btn btn-primary" type="submit">Rédiger les candidatures cochées</button>
+          <p class="hint">Rien ne part tant que tu ne cliques pas. Ensuite, elles suivent le circuit habituel, envoi automatique compris s’il est activé.</p>
+        </div>
+      </form>
+    </div>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  <section class="comp-bloc" id="verifier">
+    {% if lot %}
+    <div class="panel">
+      <div class="comp-tete">
+        <h2>Compétences à vérifier</h2>
+        <span class="muted num">Lot de {{ debut + 1 }} à {{ fin }} sur {{ propositions_total }}</span>
+      </div>
+      <p class="muted">
+        Coche seulement ce que tu pourrais défendre en entretien : les compétences validées s’ajoutent à ton profil
+        et peuvent apparaître sur tes CV. Sans réponse, la compétence te sera reproposée.
+        Les annonces s’ouvrent dans un nouvel onglet : tes réponses restent cochées.
+      </p>
+      <form method="post" action="/competences/terminer">
+        <input type="hidden" name="debut" value="{{ debut }}">
+        <div class="comp-liste">
+          {% for p in lot %}
+          <input type="hidden" name="lot" value="{{ p.cle }}">
+          <fieldset class="comp-item">
+            <legend class="comp-terme">{{ p.terme }}</legend>
+            <div class="comp-ligne">
+              <p class="comp-meta">
+                Demandée par <b class="num">{{ p.annonces }}</b>
+                annonce{{ 's' if p.annonces > 1 }} bloquée{{ 's' if p.annonces > 1 }}
+                {%- if p.exemples %} · {% for ex in p.exemples -%}
+                  <a href="/offers/{{ ex.offer_id }}" target="_blank" rel="noopener">{{ ex.titre }}</a>
+                  {%- if ex.entreprise %} ({{ ex.entreprise }}){% endif %}
+                  {%- if not loop.last %}, {% endif %}
+                {%- endfor %}{% endif %}
+              </p>
+              <div class="comp-radios">
+                <label class="comp-radio">
+                  <input type="radio" name="choix:{{ p.cle }}" value="oui">
+                  <span>Je l’ai</span>
+                </label>
+                <label class="comp-radio">
+                  <input type="radio" name="choix:{{ p.cle }}" value="non">
+                  <span>Je ne l’ai pas</span>
+                </label>
+              </div>
+            </div>
+          </fieldset>
+          {% endfor %}
+        </div>
+        <div class="save-bar comp-save">
+          <span class="save-state">
+            {%- if oui %}{{ oui | length }} validée{{ 's' if oui | length > 1 }} en attente{% endif %}
+            {%- if oui and a_reprendre %} · {% endif %}
+            {%- if a_reprendre %}{{ a_reprendre }} annonce{{ 's' if a_reprendre > 1 }} à reprendre avec ton profil actuel{% endif -%}
+          </span>
+          {% if debut > 0 and not a_suite %}
+          <a class="btn btn-quiet" href="/competences#verifier">Revenir au début</a>
+          {% endif %}
+          {% if a_suite %}
+          <button class="btn" type="submit" formaction="/competences/suite">Enregistrer et voir les suivantes</button>
+          {% endif %}
+          <button class="btn btn-primary" type="submit">Terminer et reprendre les notes</button>
+        </div>
+      </form>
+    </div>
+    {% elif oui or a_reprendre > 0 %}
+    <div class="panel">
+      <h2>Compétences à vérifier</h2>
+      <p class="muted">
+        Plus aucune compétence à vérifier.
+        {% if oui %}{{ oui | length }} compétence{{ 's' if oui | length > 1 }} validée{{ 's' if oui | length > 1 }} en attente d’ajout au profil.{% endif %}
+        {% if a_reprendre %}{{ a_reprendre }} annonce{{ 's' if a_reprendre > 1 }} {{ 'peuvent' if a_reprendre > 1 else 'peut' }} être reprise{{ 's' if a_reprendre > 1 }}.{% endif %}
+      </p>
+      <form method="post" action="/competences/terminer">
+        <div class="save-bar comp-save">
+          <button class="btn btn-primary" type="submit">Terminer et reprendre les notes</button>
+        </div>
+      </form>
+    </div>
+    {% else %}
+    <div class="panel empty">
+      <strong>Aucune compétence à vérifier pour l’instant</strong>
+      Les compétences critiques manquantes des annonces bloquées à 65 apparaîtront ici.
+    </div>
+    {% endif %}
+    <p class="hint comp-note">Les langues, diplômes et intitulés de poste ne sont pas proposés ici.</p>
+  </section>
+
+  {% if oui %}
+  <section class="panel comp-bloc">
+    <h2>Validées, en attente <span class="meta">{{ oui | length }}</span></h2>
+    <p class="hint">Elles seront ajoutées à ton profil quand tu cliqueras sur « Terminer et reprendre les notes ».</p>
+    <ul class="comp-puces">
+      {% for k, terme in oui.items() %}
+      <li class="chip comp-puce">
+        <span>{{ terme }}</span>
+        <form method="post" action="/competences/revoir">
+          <input type="hidden" name="cle" value="{{ k }}">
+          <button class="comp-revoir" type="submit" aria-label="Revoir {{ terme }}">Revoir</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if non %}
+  <details class="fold comp-bloc">
+    <summary>{{ ui.icon('down') }}Compétences écartées ({{ non | length }})</summary>
+    <div class="fold-body">
+      <ul class="comp-puces">
+        {% for k, terme in non.items() %}
+        <li class="chip comp-puce">
+          <span>{{ terme }}</span>
+          <form method="post" action="/competences/revoir">
+            <input type="hidden" name="cle" value="{{ k }}">
+            <button class="comp-revoir" type="submit" aria-label="Revoir {{ terme }}">Revoir</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+  </details>
+  {% endif %}
+
+  {% if plafonnees %}
+  <section class="comp-bloc">
+    <h2>Annonces bloquées à 65 <span class="meta">{{ plafonnees | length }}</span></h2>
+    {{ tableau_plafonnees(plafonnees[:20]) }}
+    {% if plafonnees | length > 20 %}
+    <details class="fold comp-suite-table">
+      <summary>{{ ui.icon('down') }}Voir les {{ plafonnees | length - 20 }} autres annonces bloquées</summary>
+      <div class="fold-body">
+        {{ tableau_plafonnees(plafonnees[20:]) }}
+      </div>
+    </details>
+    {% endif %}
+  </section>
+  {% endif %}
+</div>
+{% endblock %}
