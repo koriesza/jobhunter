@@ -25,6 +25,7 @@ from app.agents import dedup
 from app.agents.scorer import explain
 from app.ats import (
     EN_FR,
+    STOP,
     _equivalents,
     _norm,
     _stem,
@@ -35,6 +36,7 @@ from app.ats import (
     proven_composite,
 )
 from app.config import get_settings, load_criteres
+from app.matching import GEO_WORDS, REGION_WORDS, company_key, is_unknown_company
 from app.models import Offer, OfferStatus, Score
 from app.profile import get_profile
 
@@ -64,6 +66,60 @@ _POSTES_RE = re.compile(
     r"|\bcharge(?:e|[./\s]+e)?\s+(?:de|d)\b)"
 )
 
+# Symboles monétaires (vérifiés sur le texte brut : _norm supprime € / £ et remplace $ par un espace)
+_MONNAIES = "€$£"
+
+_NIVEAU_VAGUE = (
+    r"(?:junior|confirme(?:e|\s+e)?|senior|experimente(?:e|\s+e)?|debutant(?:e|\s+e)?|mid(?:\s+level)?)"
+)
+
+# Termes hors compétence sur le texte normalisé : rémunération, avantages, tailles d'équipe, formules vagues
+_HORS_SUJET_RE = re.compile(
+    r"(?:"
+    r"\beuros?\b|\bdollars?\b|\b\d{2,}\s*k\b|\b\d+(?:\.\d+)?\s*[mk]\+?\s+(?:in\s+)?revenues?\b"
+    r"|\bsalaires?\b|\bsalar(?:y|ies)\b|\bremunerations?\b|\bbonus(?:es)?\b|\bcommissions?\b"
+    r"|\bequity\s+based\b|\bbspce\b|\bstock\s+options?\b|\bchiffre\s+d\s+affaires?\b"
+    r"|\b(?:paid|parental|paternal|maternal|maternity|paternity|annual|sick)\s+(?:[a-z]+\s+){0,4}leave\b"
+    r"|\bpaid\s+time\s+off\b|\b(?:team|company)\s+retreats?\b|\bseminaires?\s+d\s+entreprise\b"
+    r"|\b(?:tickets?|titres?|cartes?)\s+restaurants?\b|\bcheques?\s+(?:dejeuner|vacances)\b"
+    r"|^mutuelle\b|\bmutuelle\s+(?:sante|prevoyance|d\s+entreprise|collective|familiale|prise\s+en\s+charge)\b"
+    r"|\bconges?\b"
+    r"|\bequipes?\s+de\s+(?:plus\s+de\s+|environ\s+)?\+?\d+\b"
+    r"|\bteams?\s+of\s+(?:over\s+|around\s+|up\s+to\s+)?\+?\d+\b"
+    r"|\b\d+\+?\s+(?:person|people|member)s?\s+team\b"
+    r"|\bexperiences?\s+(?:confirmee?s?|significatives?|solides?|reussies?|similaires?|eprouvees?|averees?"
+    r"|pertinentes?|demontrees?)\b"
+    r"|\b(?:proven|solid|significant)\s+experience\b"
+    rf"|^{_NIVEAU_VAGUE}(?:(?:[\s/]+|\s+(?:ou|et|or|and|a|to)\s+){_NIVEAU_VAGUE})*$"
+    r"|\btrack\s+records?\b"
+    r"|\bpermis\s+(?:de\s+conduire|[abcde])\b"
+    r"|\bterms\s+of\s+(?:service|use)\b"
+    r")"
+)
+
+# Contrats et rythmes (uniquement quand cela constitue tout le terme, seul ou accompagné d'un lieu)
+_CONTRAT_RYTHME_RE = re.compile(
+    r"\b(?:cdi|cdd|alternance|stage|interim|freelance"
+    r"|(?:100\s+|full\s+)?remote(?:\s+first)?|(?:100\s+)?teletravail"
+    r"|hybride?|temps\s+(?:plein|partiel)|(?:full|part)\s*time"
+    r"|a\s+distance|presentiel|sur\s+site|on\s*site)\b"
+)
+
+# Lieux : villes, pays, régions (app.matching) + points cardinaux et zones fréquentes
+_LIEUX = GEO_WORDS | REGION_WORDS | {
+    "apac", "latam", "mena", "america", "amerique", "england", "angleterre",
+    "royaume", "uni", "united", "kingdom", "states", "etats", "unis",
+    "irlande", "ireland", "luxembourg", "autriche", "austria", "pologne", "poland",
+    "suede", "sweden", "danemark", "denmark", "norvege", "norway", "finlande", "finland",
+    "dublin", "zurich", "geneve", "geneva", "idf", "paca", "aura",
+}
+_POINTS_CARDINAUX = {
+    "north", "south", "east", "west", "northern", "southern", "eastern", "western",
+    "nord", "sud", "est", "ouest", "central", "centrale",
+}
+_LIEU_IGNORE = STOP | {"arrondissement", "arrondissements"}
+_NUM_ORD_RE = re.compile(r"^\d+(?:er|ere|e|eme|ieme)?$")
+
 
 def cle(terme: str) -> str:
     """Clé qui regroupe les écritures d'une même compétence (« KPI » = « KPIs », « AI » = « IA »…)."""
@@ -83,17 +139,49 @@ def est_poste(terme: str) -> bool:
     return bool(_POSTES_RE.search(_OUTILS_GARDES_RE.sub(" ", _norm(terme or ""))))
 
 
+def _mots_hors_bruit_lieu(texte: str) -> list[str]:
+    return [
+        m for m in re.split(r"[\s/]+", texte)
+        if m and m not in _LIEU_IGNORE and not _NUM_ORD_RE.match(m)
+    ]
+
+
+def _est_lieu(terme_norm: str) -> bool:
+    """Vrai si tout le terme est un lieu (ville, pays ou région)."""
+    mots = _mots_hors_bruit_lieu(terme_norm)
+    return bool(mots) and any(m in _LIEUX for m in mots) and all(m in _LIEUX or m in _POINTS_CARDINAUX for m in mots)
+
+
+def _est_contrat_ou_lieu(terme_norm: str) -> bool:
+    """Vrai si tout le terme est un lieu, un contrat/rythme, ou un rythme avec un lieu (« Remote (Europe) »)."""
+    if _est_lieu(terme_norm):
+        return True
+    if not _CONTRAT_RYTHME_RE.search(terme_norm):
+        return False
+    reste = _CONTRAT_RYTHME_RE.sub(" ", terme_norm)
+    mots_reste = _mots_hors_bruit_lieu(reste)
+    return not mots_reste or _est_lieu(reste)
+
+
+def nom_de_l_entreprise(terme: str, entreprise: Optional[str]) -> bool:
+    """Vrai si le terme est le nom de l'entreprise connue de l'annonce (« Coactis Santé » sur son offre)."""
+    if is_unknown_company(entreprise):
+        return False
+    kt = company_key(terme)
+    return bool(kt) and kt == company_key(entreprise)
+
+
 def hors_competence(terme: str) -> bool:
-    """Vrai si le terme n'est pas une compétence vérifiable (langue, diplôme, expérience, poste, trop long)."""
+    """Vrai si le terme n'est pas une compétence vérifiable (langue, diplôme, poste, salaire, lieu, contrat…)."""
     brut = (terme or "").strip()
-    if not brut or len(brut) > 60:
+    if not brut or len(brut) > 60 or any(c in brut for c in _MONNAIES):
         return True
     if is_language_term(brut):
         return True
     n = _norm(brut)
     if not n:
         return True
-    if _DIPLOME_EXP_RE.search(n):
+    if _DIPLOME_EXP_RE.search(n) or _HORS_SUJET_RE.search(n) or _est_contrat_ou_lieu(n):
         return True
     return est_poste(brut)
 
@@ -230,7 +318,7 @@ def propositions(liste: Iterable[Plafonnee], profil: Profil, decidees: set[str])
         vues_annonce: set[str] = set()
         for brut in p.manquants:
             terme = (brut or "").strip()
-            if hors_competence(terme) or prouve(terme, profil):
+            if hors_competence(terme) or nom_de_l_entreprise(terme, p.entreprise) or prouve(terme, profil):
                 continue
             k = cle(terme)
             if not k or k in decidees or k in vues_annonce:
