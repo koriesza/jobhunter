@@ -753,3 +753,28 @@ def test_routes_competences(web_db, profil_sauvegarde, monkeypatch):
     with web_db() as s:
         assert s.get(Offer, o1_id).status == OfferStatus.SCORED
         assert s.get(Offer, o2_id).status == OfferStatus.REJECTED
+
+
+def _score_mots(*mots):
+    return SimpleNamespace(score=SimpleNamespace(ats_keywords=[
+        {"terme": t, "importance": i, "present_dans_profil": False, "preuve_profil": None} for t, i in mots]))
+
+
+def test_competences_manquantes_sans_faux_manques():
+    """Fiche et bouton Telegram : ni intitulé de poste, ni diplôme, ni mot secondaire, ni compétence écartée."""
+    from app.api.main import _missing_skills
+    o = _score_mots(("Brand Partnerships Manager", "critique"), ("bac +5", "critique"), ("Zorglub", "critique"),
+                    ("Écartix", "critique"), ("Annual team retreat", "secondaire"), ("Google Tag Manager", "critique"))
+    CP.enregistrer({CP.cle("Écartix"): ("Écartix", "non")})
+    assert [k["terme"] for k in _missing_skills(o)] == ["Zorglub", "Google Tag Manager"]
+    assert len(_missing_skills(o, tout=True)) == 6
+
+
+def test_avertissement_cv_ignore_les_intitules_de_poste():
+    from app.agents.writer import WriterAgent
+    w = WriterAgent.__new__(WriterAgent)
+    w.profile, w._lang = get_profile(), "fr"
+    cv = SimpleNamespace(titre_cv="", accroche="", competences_mises_en_avant=[], experiences=[])
+    o = _score_mots(("Community Growth Manager", "critique"), ("Zorglub", "critique"), ("Japonais courant", "critique"))
+    warns = w.coverage_warnings(o, cv)
+    assert len(warns) == 2 and "Zorglub" in warns[0] and "Japonais" in warns[1]

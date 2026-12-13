@@ -45,7 +45,8 @@ def _offer(status=OfferStatus.SCORED, note="score 80"):
 def test_cases_a_cocher_sans_les_langues(profil):
     oid = _offer()
     html = TestClient(app).get(f"/offers/{oid}").text
-    assert 'value="Pipedrive"' in html and 'value="Salesforce"' in html
+    assert 'value="Pipedrive"' in html
+    assert 'value="Salesforce"' not in html          # pas critique : plus proposée sur la fiche
     assert 'value="English"' not in html and 'value="HubSpot"' not in html
 
 
