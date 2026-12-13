@@ -78,6 +78,11 @@ def cle(terme: str) -> str:
     return " ".join(mots)
 
 
+def est_poste(terme: str) -> bool:
+    """« Brand Partnerships Manager » : un intitulé de poste, pas une compétence (« Google Tag Manager » en est une)."""
+    return bool(_POSTES_RE.search(_OUTILS_GARDES_RE.sub(" ", _norm(terme or ""))))
+
+
 def hors_competence(terme: str) -> bool:
     """Vrai si le terme n'est pas une compétence vérifiable (langue, diplôme, expérience, poste, trop long)."""
     brut = (terme or "").strip()
@@ -90,8 +95,7 @@ def hors_competence(terme: str) -> bool:
         return True
     if _DIPLOME_EXP_RE.search(n):
         return True
-    sans_outils = _OUTILS_GARDES_RE.sub(" ", n)
-    return bool(_POSTES_RE.search(sans_outils))
+    return est_poste(brut)
 
 
 @dataclass(frozen=True)

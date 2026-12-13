@@ -538,10 +538,11 @@ class WriterAgent:
         text = _norm(" ".join([cv.titre_cv, cv.accroche, *cv.competences_mises_en_avant,
                                *(b.texte for e in cv.experiences for b in e.bullets),
                                *langues, *self.profile.certifications]))
+        from app.competences_plafond import est_poste
         warns = []
         for k in (offer.score.ats_keywords if offer.score else []):
-            if k.get("importance") != "critique":
-                continue
+            if k.get("importance") != "critique" or (est_poste(k["terme"]) and not k.get("present_dans_profil")):
+                continue          # un intitulé de poste n'est pas une compétence à prouver
             if not ats.proven_in_profile(k["terme"], text):
                 why = "non prouvé par ton profil" if not k.get("present_dans_profil") else "prouvé mais pas placé"
                 warns.append(f"Mot-clé critique absent du CV : « {k['terme']} » ({why})")
