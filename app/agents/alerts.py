@@ -22,6 +22,7 @@ import random
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from email.policy import default as default_policy
+from html import unescape
 from html.parser import HTMLParser
 from typing import Iterable, Optional
 from urllib.parse import parse_qs, unquote
@@ -193,6 +194,12 @@ def is_blocked_page(html: str, text: str) -> bool:
     if any(m in h for m in ("cf-chl", "challenge-platform", "/cdn-cgi/challenge")):
         return True
     return len(t) < 2500 and (any(m in t for m in _BLOCK_WEAK) or any(m in t for m in _BLOCK_STRONG[3:]))
+
+
+def titre_propre(titre: str) -> str:
+    """« Growth Manager chez Sage — Paris | LinkedIn Jobs » (titre de la page LinkedIn) -> « Growth Manager »."""
+    titre = unescape(unescape(titre or ""))          # LinkedIn échappe deux fois : « &amp;amp; »
+    return re.sub(r"\s+chez\s+(?:(?!\schez\s).)+\|\s*LinkedIn(?: Jobs)?\s*$", "", titre).strip()
 
 
 def _info_from_context(context: str) -> dict:
@@ -537,7 +544,7 @@ def run_alert_sourcing(db: Session, messages: Optional[Iterable[tuple[str, str, 
                     (info["description"] + "\n\n" if info["description"] else "")
                     + "[ANNONCE COMPLÈTE INACCESSIBLE — seules les informations de l'email d'alerte sont connues]\n"
                     + f"Intitulé : {link.anchor}\n{link.context}").strip()
-            title = info["title"] or link.anchor or "Offre sans titre"
+            title = titre_propre(info["title"]) or link.anchor or "Offre sans titre"
             apply_url, ats, contact = detect_apply_target(info["description"], html)
             extra = {} if info["company"] else {"content_hash": f"{link.source}:{link.external_id}"}
             offer = upsert_offer(

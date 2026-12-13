@@ -109,3 +109,14 @@ def test_alerte_linkedin_separe_l_entreprise_et_le_lieu():
     assert _info_from_context("Brevo\nRennes (35)\nCDI") == {"company": "Brevo", "location": "Rennes (35)"}
     assert _info_from_context("") == {"company": "", "location": None}
     assert is_unknown_company("Enseigne non disponible")
+
+
+def test_titre_de_page_linkedin_nettoye():
+    from app.agents.alerts import titre_propre
+
+    assert titre_propre("Growth Manager, Sage Experience chez Sage — Paris | LinkedIn Jobs") == \
+        "Growth Manager, Sage Experience"
+    assert titre_propre("AI Deployment &amp;amp; Value Lead H/F chez Manutan Group — Gonesse | LinkedIn Jobs") == \
+        "AI Deployment & Value Lead H/F"
+    assert titre_propre("Chargé de marketing chez le client") == "Chargé de marketing chez le client"
+    assert titre_propre("") == ""
