@@ -22,6 +22,7 @@ import random
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from email.policy import default as default_policy
+from html import unescape
 from html.parser import HTMLParser
 from typing import Iterable, Optional
 from urllib.parse import parse_qs, unquote
@@ -195,15 +196,23 @@ def is_blocked_page(html: str, text: str) -> bool:
     return len(t) < 2500 and (any(m in t for m in _BLOCK_WEAK) or any(m in t for m in _BLOCK_STRONG[3:]))
 
 
+def titre_propre(titre: str) -> str:
+    """« Growth Manager chez Sage — Paris | LinkedIn Jobs » (titre de la page LinkedIn) -> « Growth Manager »."""
+    titre = unescape(unescape(titre or ""))          # LinkedIn échappe deux fois : « &amp;amp; »
+    return re.sub(r"\s+chez\s+(?:(?!\schez\s).)+\|\s*LinkedIn(?: Jobs)?\s*$", "", titre).strip()
+
+
 def _info_from_context(context: str) -> dict:
     """Entreprise et lieu tirés des lignes de l'alerte (heuristique prudente : rien plutôt que faux)."""
     company, location = "", None
     rest = [l for l in context.splitlines() if l]
-    if rest and len(rest[0]) <= 60 and "€" not in rest[0] and not re.search(r"\(\d{2,3}\)", rest[0]):
-        company = rest[0]
+    # LinkedIn met l'entreprise et le lieu sur la même ligne : « Groupe SII · Rennes (Hybride) »
+    tete, _, lieu = rest[0].partition(" · ") if rest else ("", "", "")
+    if tete and len(tete) <= 60 and "€" not in rest[0] and not re.search(r"\(\d{2,3}\)", tete):
+        company = tete.strip()
     for l in rest:
         if re.search(r"\(\d{2,3}\)|télétravail|remote|à distance", l, re.I) and len(l) <= 80:
-            location = l
+            location = lieu.strip() if lieu and l == rest[0] else l
             break
     return {"company": company, "location": location}
 
@@ -535,7 +544,7 @@ def run_alert_sourcing(db: Session, messages: Optional[Iterable[tuple[str, str, 
                     (info["description"] + "\n\n" if info["description"] else "")
                     + "[ANNONCE COMPLÈTE INACCESSIBLE — seules les informations de l'email d'alerte sont connues]\n"
                     + f"Intitulé : {link.anchor}\n{link.context}").strip()
-            title = info["title"] or link.anchor or "Offre sans titre"
+            title = titre_propre(info["title"]) or link.anchor or "Offre sans titre"
             apply_url, ats, contact = detect_apply_target(info["description"], html)
             extra = {} if info["company"] else {"content_hash": f"{link.source}:{link.external_id}"}
             offer = upsert_offer(

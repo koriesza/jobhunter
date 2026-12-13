@@ -778,3 +778,157 @@ def test_avertissement_cv_ignore_les_intitules_de_poste():
     o = _score_mots(("Community Growth Manager", "critique"), ("Zorglub", "critique"), ("Japonais courant", "critique"))
     warns = w.coverage_warnings(o, cv)
     assert len(warns) == 2 and "Zorglub" in warns[0] and "Japonais" in warns[1]
+
+
+def test_hors_competence_salaires_lieux_contrats_avantages_et_vraies_competences():
+    ecartes = [
+        # Montants et rémunération
+        "40 k €",
+        "55 k€",
+        "€100M+ in revenues",
+        "$120k",
+        "£50,000",
+        "36000.0 Euros à 45000.0 Euros",
+        "Base Salary: 50k",
+        "salaire",
+        "Bonus / Commissions: 10%",
+        "bonus",
+        "onboarding commissions",
+        "equity-based",
+        "BSPCE",
+        # Contrat et rythme
+        "CDI",
+        "CDD",
+        "alternance",
+        "stage",
+        "intérim",
+        "freelance",
+        "remote",
+        "full remote",
+        "Remote (Europe)",
+        "télétravail",
+        "hybride",
+        "hybrid",
+        "remote-first",
+        "temps plein",
+        "full-time",
+        # Lieux
+        "Paris",
+        "Paris 17e Arrondissement",
+        "France & EU",
+        "South Europe",
+        # Avantages
+        "Paid paternal and maternal leave",
+        "Annual team retreat",
+        "tickets restaurant",
+        "mutuelle",
+        "congés",
+        # Tailles d'équipe
+        "équipe de 6 chefs de projets",
+        "team of 12",
+        # Formules vagues, permis, mentions légales
+        "expérience confirmée",
+        "Confirmé / Senior",
+        "Proven Track Record",
+        "track record",
+        "expérience significative",
+        "Permis B obligatoire",
+        "terms of service",
+    ]
+    for terme in ecartes:
+        assert CP.hors_competence(terme), f"devrait être écarté : {terme!r}"
+
+    gardes = [
+        "Décommissionnement",
+        "Ticketsystem",
+        "architecture hybride",
+        "recherche hybride",
+        "création de valeur mutuelle",
+        "VP Growth Europe",
+        "European marketing strategy",
+        "budget management",
+        "Remote team management",
+        "early-stage startup",
+        "management d'équipe",
+        "Stage management",
+        "SQL",
+        "n8n",
+        "B2B",
+        "LTV",
+        "ROI",
+        "Pricing",
+        "Account-Based Marketing",
+        "Google Tag Manager",
+    ]
+    for terme in gardes:
+        assert not CP.hors_competence(terme), f"devrait être gardé : {terme!r}"
+
+
+def test_nom_de_l_entreprise_et_propositions():
+    assert CP.nom_de_l_entreprise("Coactis Santé", "Coactis Santé")
+    assert CP.nom_de_l_entreprise("Brevo", "Brevo SAS")
+    assert not CP.nom_de_l_entreprise("Brevo", "Autre Entreprise")
+    assert not CP.nom_de_l_entreprise("Confidentiel", "Confidentiel")
+    assert not CP.nom_de_l_entreprise("Entreprise non précisée", "Entreprise non précisée")
+    assert not CP.nom_de_l_entreprise("SQL", None)
+    assert not CP.nom_de_l_entreprise("", "Brevo")
+
+    profil = CP.profil_actuel()
+    p_coactis = CP.Plafonnee(
+        1, "Growth", "Coactis Santé", OfferStatus.REJECTED, 65, 80,
+        ["Coactis Santé", "40 k €", "Paris", "Alternance", "SQL"], 6,
+    )
+    p_brevo = CP.Plafonnee(
+        2, "Growth", "Brevo SAS", OfferStatus.REJECTED, 65, 79,
+        ["Brevo", "Python", "Airflow"], 4,
+    )
+    p_autre = CP.Plafonnee(
+        3, "CRM", "Autre Entreprise", OfferStatus.REJECTED, 65, 78,
+        ["Brevo", "Snowflake", "dbt"], 4,
+    )
+
+    props = CP.propositions([p_coactis, p_brevo, p_autre], profil, decidees=set())
+    par_cle = {p.cle: p for p in props}
+
+    assert CP.cle("Coactis Santé") not in par_cle
+    assert CP.cle("Paris") not in par_cle
+    assert CP.cle("Alternance") not in par_cle
+    assert "sql" in par_cle
+    # Brevo est ignoré sur sa propre offre mais reste proposé lorsqu'il est demandé par une autre entreprise
+    assert "brevo" in par_cle
+    assert par_cle["brevo"].annonces == 1
+    assert [ex.offer_id for ex in par_cle["brevo"].exemples] == [3]
+
+
+def test_missing_skills_ignore_nom_de_l_entreprise():
+    from app.api.main import _missing_skills
+
+    o = _score_mots(
+        ("Coactis Santé", "critique"),
+        ("Brevo", "critique"),
+        ("40 k €", "critique"),
+        ("Paris", "critique"),
+        ("SQL", "critique"),
+    )
+    o.company = "Coactis Santé"
+    assert [k["terme"] for k in _missing_skills(o)] == ["Brevo", "SQL"]
+    assert [k["terme"] for k in _missing_skills(o, tout=True)] == [
+        "Coactis Santé", "Brevo", "40 k €", "Paris", "SQL",
+    ]
+
+    # Un objet sans attribut `company` reste géré sans erreur
+    sans_entreprise = _score_mots(("Coactis Santé", "critique"), ("SQL", "critique"))
+    assert [k["terme"] for k in _missing_skills(sans_entreprise)] == ["Coactis Santé", "SQL"]
+
+
+def test_consigne_scorer_interdit_les_fausses_competences():
+    from app.agents.scorer import PROMPT
+
+    debut = PROMPT.index("# MOTS-CLÉS ATS")
+    fin = PROMPT.index("# RED FLAGS")
+    rubrique = PROMPT[debut:fin]
+    assert "Je maîtrise X" in rubrique
+    assert "N'extrais JAMAIS" in rubrique
+    assert "salaire" in rubrique
+    assert "nom de l'entreprise" in rubrique
+    assert "proven track record" in rubrique

@@ -923,7 +923,7 @@ def _missing_skills(o: Offer, tout: bool = False) -> list[dict]:
     """Mots-clés de l'offre absents de ton profil, qu'un clic peut y ajouter (les langues : avec leur niveau).
     Un terme déjà prouvé par le profil (compétences composées : « B2B SaaS » avec « B2B » et « SaaS » dans le
     profil) n'est plus affiché comme manquant. Seulement les exigences critiques, sans les intitulés de poste, les
-    diplômes ni les compétences écartées dans l'onglet Compétences (`tout` : sans ce tri)."""
+    diplômes, le nom de l'entreprise ni les compétences écartées dans l'onglet Compétences (`tout` : sans ce tri)."""
     from app import competences_plafond as CP
     from app.ats import is_language_term, proven_composite, profile_corpus, profile_skills
     if not o.score or not o.score.ats_keywords:
@@ -936,9 +936,15 @@ def _missing_skills(o: Offer, tout: bool = False) -> list[dict]:
         corpus, competences = None, None
     seen, out = set(), []
     ecartees = {} if tout else CP.lire_choix()["non"]
+    entreprise = getattr(o, "company", None)
     for k in o.score.ats_keywords:
         t = (k.get("terme") or "").strip()
-        if not tout and (k.get("importance") != "critique" or CP.hors_competence(t) or CP.cle(t) in ecartees):
+        if not tout and (
+            k.get("importance") != "critique"
+            or CP.hors_competence(t)
+            or CP.nom_de_l_entreprise(t, entreprise)
+            or CP.cle(t) in ecartees
+        ):
             continue
         if t and not k.get("present_dans_profil") and not is_language_term(t) and t.lower() not in seen \
                 and not (corpus is not None and proven_composite(t, corpus, competences)):

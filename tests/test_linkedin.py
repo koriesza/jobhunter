@@ -97,3 +97,26 @@ def test_linkedin_refuse_on_s_arrete_et_on_reessaie_plus_tard(session, pages):
     assert enrich.enrich_partial_offers(session) == []
     assert len(pages["urls"]) == 1                                   # plus aucune lecture après le refus
     assert a.description == MUR and b.description == MUR
+
+
+def test_alerte_linkedin_separe_l_entreprise_et_le_lieu():
+    from app.agents.alerts import _info_from_context
+    from app.matching import is_unknown_company
+
+    assert _info_from_context("Fastly · Paris (À distance)\nRecrutement actif") == {
+        "company": "Fastly", "location": "Paris (À distance)"}
+    assert _info_from_context("Apaleo · Paris, Île-de-France, France") == {"company": "Apaleo", "location": None}
+    assert _info_from_context("Brevo\nRennes (35)\nCDI") == {"company": "Brevo", "location": "Rennes (35)"}
+    assert _info_from_context("") == {"company": "", "location": None}
+    assert is_unknown_company("Enseigne non disponible")
+
+
+def test_titre_de_page_linkedin_nettoye():
+    from app.agents.alerts import titre_propre
+
+    assert titre_propre("Growth Manager, Sage Experience chez Sage — Paris | LinkedIn Jobs") == \
+        "Growth Manager, Sage Experience"
+    assert titre_propre("AI Deployment &amp;amp; Value Lead H/F chez Manutan Group — Gonesse | LinkedIn Jobs") == \
+        "AI Deployment & Value Lead H/F"
+    assert titre_propre("Chargé de marketing chez le client") == "Chargé de marketing chez le client"
+    assert titre_propre("") == ""

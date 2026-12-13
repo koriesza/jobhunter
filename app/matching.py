@@ -24,7 +24,8 @@ COMPANY_NOISE = {
     "sas", "sasu", "sa", "sarl", "eurl", "sca", "snc", "scop", "sci", "inc", "ltd", "llc", "gmbh", "bv", "ag",
     "co", "corp", "group", "groupe", "france", "the", "le", "la", "les", "l", "et", "and", "cie", "hq",
 }
-UNKNOWN_COMPANIES = {"", "entreprise non precisee", "confidentiel", "confidential", "entreprise confidentielle"}
+UNKNOWN_COMPANIES = {"", "entreprise non precisee", "confidentiel", "confidential", "entreprise confidentielle",
+                     "enseigne non disponible"}
 
 
 def company_tokens(name: Optional[str]) -> list[str]:
