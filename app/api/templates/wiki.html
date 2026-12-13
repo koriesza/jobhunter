@@ -196,6 +196,7 @@
         </tbody>
       </table>
       <p>Seuil pour rédiger une candidature : <b>{{ val((c.get('scoring') or {}).get('seuil_acceptation')) }}/100</b>. Plafonds de sécurité : métier inadapté, note maximale 50 ; lieu impossible, 40 ; plus de la moitié des exigences critiques non prouvées par ton profil, 65.</p>
+      <p>L’onglet <a href="/competences">Compétences</a> liste les annonces bloquées à 65 et te propose leurs compétences critiques manquantes (« Je l’ai » / « Je ne l’ai pas »). À la fin, les compétences validées s’ajoutent à ton profil et les notes de toutes les annonces concernées sont reprises en Python, sans appel à l’IA et sans changer leur statut ; celles qui repassent au-dessus du seuil peuvent ensuite être envoyées en rédaction d’un clic.</p>
       <p class="hint">Une offre rejetée peut être repêchée depuis sa fiche avec « Repêcher et rédiger quand même » : CV et lettre sont alors rédigés malgré la note.</p>
     </section>
 

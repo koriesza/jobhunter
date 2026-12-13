@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import asdict, dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -51,6 +52,12 @@ def _stem(tok: str) -> str:
     return tok
 
 
+@lru_cache(maxsize=16)
+def _racines(text_norm: str) -> list[str]:
+    """Mots du texte à la racine : le même profil est comparé à des milliers de termes."""
+    return [_stem(w) for w in text_norm.split()]
+
+
 def keyword_in(term: str, text_norm: str) -> bool:
     """Présent tel quel, ou tous ses mots présents à la racine près, à moins de 4 mots d'écart."""
     t = _norm(term)
@@ -61,7 +68,7 @@ def keyword_in(term: str, text_norm: str) -> bool:
     toks = [_stem(x) for x in t.split() if len(x) > 1 and x not in STOP]
     if not toks:
         return False
-    words = [_stem(w) for w in text_norm.split()]
+    words = _racines(text_norm)
 
     def same(x: str, tk: str) -> bool:
         # mots courts (SQL, API, IA…) : égalité stricte, sinon « SQL » serait trouvé dans « SQLite »

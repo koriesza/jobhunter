@@ -374,6 +374,8 @@ from app.api.spontanees_web import router as spontanees_router  # noqa: E402  (o
 app.include_router(spontanees_router)
 from app.api.statistiques_web import router as statistiques_router  # noqa: E402  (onglet Statistiques)
 app.include_router(statistiques_router)
+from app.api.competences_web import router as competences_router  # noqa: E402  (onglet Compétences)
+app.include_router(competences_router)
 ORDER = [OfferStatus.APPROVED, OfferStatus.DRAFT_READY, OfferStatus.SCORED, OfferStatus.SCRAPED,
          OfferStatus.APPLIED, OfferStatus.REJECTED, OfferStatus.INTERVIEW, OfferStatus.EMPLOYER_REJECTED]
 # « À traiter » : tout ce qui demande encore une action (de toi ou d'un agent)

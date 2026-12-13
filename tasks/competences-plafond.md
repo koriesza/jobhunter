@@ -70,7 +70,8 @@ est concernée si au moins un mot-clé (toute importance) avec `present_dans_pro
    `note = min(10, int(note_ia + 10 * len(ajoutees) / nb_critiques + 0.5))`, jamais inférieure à la note actuelle.
    (Barème du Scorer : cette note est la part des compétences exigées que le profil prouve.)
    `justification = justification_ia + " Note relevée de X à Y : compétences validées (a, b)."` (sans cette phrase si X = Y) ;
-3. `score.total = explain(score, poids)["calcule"]` ;
+3. `score.total = max(note actuelle, explain(score, poids)["calcule"])` : valider une compétence ne fait jamais baisser
+   une note, même si les poids ont changé depuis ;
 4. ni le statut, ni l'historique, ni `hard_filter_reason`, ni la candidature ne changent.
 Retour : `[{"id", "avant", "apres"}]` (note totale avant / après). `simuler=True` : aucun objet modifié, même retour.
 Idempotent : un second appel renvoie `[]`.
