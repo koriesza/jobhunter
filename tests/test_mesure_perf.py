@@ -405,16 +405,17 @@ def test_verifier_isolation(tmp_path):
         )
 
 
-def test_effacement_reessaie_puis_previent(tmp_path, monkeypatch, capsys):
-    mp = MP
-    d = tmp_path / "verrou"
+def test_effacement_fichier_en_lecture_seule_et_avertissement(tmp_path, monkeypatch, capsys):
+    d = tmp_path / "copie"
+    (d / "app").mkdir(parents=True)
+    icone = d / "app" / "icone.ico"
+    icone.write_bytes(b"x")
+    icone.chmod(0o444)                                   # comme app/api/static/jobhunter.ico
+    MP._effacer_dossier(d)
+    assert not d.exists() and capsys.readouterr().err == ""
+
     d.mkdir()
-    vrai, essais = mp.shutil.rmtree, []
-    monkeypatch.setattr(mp.time, "sleep", lambda s: None)
-    monkeypatch.setattr(mp.shutil, "rmtree", lambda p, **k: essais.append(p) or (len(essais) > 2 and vrai(p, **k)))
-    mp._effacer_dossier(d)
-    assert len(essais) == 3 and not d.exists() and capsys.readouterr().err == ""
-    d.mkdir()
-    monkeypatch.setattr(mp.shutil, "rmtree", lambda p, **k: None)
-    mp._effacer_dossier(d)
+    monkeypatch.setattr(MP.time, "sleep", lambda s: None)
+    monkeypatch.setattr(MP.shutil, "rmtree", lambda p, **k: None)      # effacement impossible : on le dit
+    MP._effacer_dossier(d)
     assert str(d) in capsys.readouterr().err

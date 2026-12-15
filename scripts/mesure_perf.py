@@ -18,6 +18,7 @@ import os
 import shutil
 import socket
 import sqlite3
+import stat
 import statistics
 import subprocess
 import sys
@@ -821,10 +822,20 @@ def _lancer_un_tour(
     return json.loads(sortie.read_text(encoding="utf-8"))
 
 
+def _forcer_effacement(fonction: Callable[..., Any], chemin: str, _erreur: Any) -> None:
+    """Windows refuse d'effacer un fichier en lecture seule (l'icône du programme l'est, sa copie aussi)."""
+    try:
+        os.chmod(chemin, stat.S_IWRITE)
+        fonction(chemin)
+    except OSError:
+        pass      # encore ouvert : _effacer_dossier réessaie
+
+
 def _effacer_dossier(dossier: Path) -> None:
-    """Plusieurs essais : Windows (antivirus, aperçu des icônes) garde parfois un fichier ouvert un instant."""
     for _ in range(20):
-        shutil.rmtree(dossier, ignore_errors=True)
+        if dossier.exists():
+            rappel = "onexc" if sys.version_info >= (3, 12) else "onerror"      # nom changé en Python 3.12
+            shutil.rmtree(dossier, **{rappel: _forcer_effacement})
         if not dossier.exists():
             return
         time.sleep(0.25)
