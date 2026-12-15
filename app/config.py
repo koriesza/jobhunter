@@ -1,6 +1,7 @@
 """Configuration centrale : variables d'environnement + fichiers YAML/JSON de config/."""
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 from typing import Any
@@ -128,21 +129,44 @@ def _clear_settings() -> None:
 get_settings.cache_clear = _clear_settings  # type: ignore[attr-defined]  (compatibilité avec l'ancien lru_cache)
 
 
+_yaml_cache: dict[str, tuple[tuple[int, int, int], Any]] = {}
+
+
+def _lire_yaml(path: Path) -> Any:
+    """Lit un YAML avec cache par empreinte (mtime, taille, ino) et copie profonde."""
+    cle = str(path)
+    try:
+        st = path.stat()
+    except OSError:
+        _yaml_cache.pop(cle, None)
+        raise
+    empreinte = (st.st_mtime_ns, st.st_size, st.st_ino)
+    entree = _yaml_cache.get(cle)
+    if entree is not None and entree[0] == empreinte:
+        return copy.deepcopy(entree[1])
+    try:
+        with path.open(encoding="utf-8") as f:
+            data = yaml.safe_load(f)
+    except Exception:
+        _yaml_cache.pop(cle, None)
+        raise
+    _yaml_cache[cle] = (empreinte, data)
+    return copy.deepcopy(data)
+
+
 def load_criteres() -> dict[str, Any]:
     path = get_settings().config_dir / "criteres.yaml"
     if not path.exists():
         from app import reglages
         reglages.creer_criteres_propre()      # premier lancement : fichier propre, rien de pré-rempli
-    with path.open(encoding="utf-8") as f:
-        return yaml.safe_load(f)
+    return _lire_yaml(path)
 
 
 def criteres_exemple() -> dict[str, Any]:
     """Le fichier d'exemple (config/criteres.example.yaml) : ses listes = pas encore choisies par l'utilisateur."""
     path = get_settings().config_dir / "criteres.example.yaml"
     try:
-        with path.open(encoding="utf-8") as f:
-            return yaml.safe_load(f) or {}
+        return _lire_yaml(path) or {}
     except (OSError, yaml.YAMLError):
         return {}
 
