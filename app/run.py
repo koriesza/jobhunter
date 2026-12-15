@@ -17,15 +17,57 @@ import os
 import socket
 import sys
 from logging.handlers import RotatingFileHandler
+from urllib.parse import quote
 
 HOST = "127.0.0.1"
 PORT = 8765
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s : %(message)s"
+_SECRET_SUFFIXES = ("_key", "_token", "_password", "_secret")
 
 
 def port_busy(port: int = PORT) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.settimeout(1)
         return s.connect_ex((HOST, port)) == 0
+
+
+def _secrets_actuels() -> list[str]:
+    """Secrets actuellement configurés dans get_settings() (bruts et encodés URL, les plus longs d'abord)."""
+    try:
+        from app import config as app_config
+        s = app_config.get_settings()
+        noms = type(s).model_fields if hasattr(type(s), "model_fields") else vars(s)
+        bruts: set[str] = set()
+        for nom in noms:
+            if nom == "discord_webhook_url" or nom.endswith(_SECRET_SUFFIXES):
+                val = getattr(s, nom, None)
+                if not val:
+                    continue
+                v = str(val)
+                if len(v) < 6:
+                    continue
+                bruts.add(v)
+                enc = quote(v, safe="")
+                if enc != v:
+                    bruts.add(enc)
+        return sorted(bruts, key=len, reverse=True)
+    except Exception:  # noqa: BLE001 — un souci de lecture des réglages ne doit jamais empêcher d'écrire le journal
+        return []
+
+
+class FormateurMasque(logging.Formatter):
+    """Formateur de journal : masque par « ••• » les clés, jetons et mots de passe (message et trace d'erreur)."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        texte = super().format(record)
+        secrets = _secrets_actuels()
+        if not secrets:
+            return texte
+        try:
+            from app.notify import sans_secrets
+            return sans_secrets(texte, *secrets)
+        except Exception:  # noqa: BLE001 — la ligne reste écrite quoi qu'il arrive
+            return texte
 
 
 def setup_logging(console: bool) -> None:
@@ -36,8 +78,10 @@ def setup_logging(console: bool) -> None:
                                                            encoding="utf-8")]
     if console and sys.stderr is not None:
         handlers.append(logging.StreamHandler())
-    logging.basicConfig(level=logging.INFO, handlers=handlers, force=True,
-                        format="%(asctime)s %(levelname)s %(name)s : %(message)s")
+    formateur = FormateurMasque(LOG_FORMAT)
+    for h in handlers:
+        h.setFormatter(formateur)
+    logging.basicConfig(level=logging.INFO, handlers=handlers, force=True)
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
 

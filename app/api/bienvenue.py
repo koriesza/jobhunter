@@ -20,6 +20,7 @@ from starlette.requests import Request
 
 from app import features as F
 from app import reglages as R
+from app import urls
 from app.config import enregistrer_choix_exemple, get_settings, load_criteres, valeur_ou_exemple
 
 log = logging.getLogger(__name__)
@@ -57,6 +58,7 @@ ALERT_SITES = [
      "how": "Pour les postes cadres. Crée un compte, puis enregistre la recherche en alerte."},
 ]
 ALERT_CHECK_DAYS = 14
+CV_MAX = 15 * 1024 * 1024
 
 # ───────────────────────── Premier lancement ─────────────────────────
 
@@ -543,15 +545,20 @@ async def verifier_alertes(request: Request):
 
 @router.post("/bienvenue/cv")
 async def import_cv(request: Request, fichier: Optional[UploadFile] = File(None), texte: str = Form("")):
+    from starlette.concurrency import run_in_threadpool
+
     from app import cv_import
     from app.llm import LLMError
     try:
         text = texte.strip()
         if fichier is not None and fichier.filename:
-            text = cv_import.text_from_upload(fichier.filename, await fichier.read())
+            data = await fichier.read(CV_MAX + 1)
+            if len(data) > CV_MAX:
+                raise ValueError("CV trop lourd (15 Mo maximum).")
+            text = await run_in_threadpool(cv_import.text_from_upload, fichier.filename, data)
         if not text:
             raise ValueError("Dépose ton CV en PDF ou colle son texte.")
-        extrait = cv_import.extract(text)
+        extrait = await run_in_threadpool(cv_import.extract, text)
         previous = R.load_profil_for_edit()
         R.save_profil(cv_import.to_profile(extrait, previous, keep_previous_extras=not profile_is_example(previous)))
     except LLMError as e:
@@ -648,7 +655,5 @@ async def terminer(request: Request):
             source_all.delay()
         except Exception as e:  # noqa: BLE001 — la recherche reste lançable depuis Réglages → Sources
             log.warning("Recherche non lancée : %s", e)
-    vers = str(form.get("vers") or "/")
-    if not vers.startswith("/") or vers.startswith("//"):      # jamais de redirection vers un autre site
-        vers = "/"
+    vers = urls.page_interne(str(form.get("vers") or ""), "/")
     return RedirectResponse(vers, status_code=303)

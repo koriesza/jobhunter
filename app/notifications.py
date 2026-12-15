@@ -11,9 +11,10 @@ from __future__ import annotations
 import logging
 import re
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Iterable, Iterator, Optional
 
 from app.config import get_settings
 
@@ -56,21 +57,32 @@ def _chemin() -> Path:
     return get_settings().data_dir / "notifications.sqlite"
 
 
-def _connect() -> sqlite3.Connection:
+@contextmanager
+def _connect() -> Iterator[sqlite3.Connection]:
     p = _chemin()
     p.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(p, timeout=10)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("""CREATE TABLE IF NOT EXISTS notifications (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        cree_le TEXT NOT NULL,          -- ISO 8601, UTC
-        type TEXT NOT NULL,
-        texte TEXT NOT NULL,
-        offre_id INTEGER,
-        lue_le TEXT)""")
-    conn.execute("CREATE INDEX IF NOT EXISTS i_notif_non_lues ON notifications (lue_le, type)")
-    return conn
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("""CREATE TABLE IF NOT EXISTS notifications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            cree_le TEXT NOT NULL,          -- ISO 8601, UTC
+            type TEXT NOT NULL,
+            texte TEXT NOT NULL,
+            offre_id INTEGER,
+            lue_le TEXT)""")
+        conn.execute("CREATE INDEX IF NOT EXISTS i_notif_non_lues ON notifications (lue_le, type)")
+        yield conn
+        conn.commit()
+    except BaseException:
+        try:
+            conn.rollback()
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
 
 
 def _now() -> str:
@@ -105,13 +117,14 @@ def lister(kind: Optional[str] = None, non_lues: bool = False, limite: int = 200
     try:
         with _connect() as conn:
             w, args = _filtre(kind, non_lues)
-            rows = conn.execute(f"SELECT * FROM notifications{w} ORDER BY id DESC LIMIT ?", (*args, limite)).fetchall()
+            rows = [dict(r) for r in conn.execute(
+                f"SELECT * FROM notifications{w} ORDER BY id DESC LIMIT ?", (*args, limite)
+            ).fetchall()]
     except sqlite3.Error as e:
         log.warning("Historique des notifications illisible : %s", e)
         return []
     out = []
-    for r in rows:
-        d = dict(r)
+    for d in rows:
         d["cree_le"] = datetime.fromisoformat(d["cree_le"])
         lignes = d["texte"].splitlines()
         d["titre"], d["details"] = (lignes[0] if lignes else ""), [x for x in lignes[1:] if x.strip()]
@@ -126,7 +139,9 @@ def compter_non_lues() -> dict[str, int]:
     """{type: nombre de non lues} et « total »."""
     try:
         with _connect() as conn:
-            rows = conn.execute("SELECT type, COUNT(*) FROM notifications WHERE lue_le IS NULL GROUP BY type").fetchall()
+            rows = [(r[0], r[1]) for r in conn.execute(
+                "SELECT type, COUNT(*) FROM notifications WHERE lue_le IS NULL GROUP BY type"
+            ).fetchall()]
     except sqlite3.Error:
         return {"total": 0}
     out = {t: n for t, n in rows}
@@ -142,9 +157,9 @@ def obtenir(notif_id: int) -> Optional[dict]:
     try:
         with _connect() as conn:
             r = conn.execute("SELECT * FROM notifications WHERE id = ?", (notif_id,)).fetchone()
+            return dict(r) if r else None
     except sqlite3.Error:
         return None
-    return dict(r) if r else None
 
 
 def marquer_lues(ids: Optional[Iterable[int]] = None, kind: Optional[str] = None) -> int:

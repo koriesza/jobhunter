@@ -690,9 +690,9 @@ def approuver(s: Session, o: Offer, message: str = "") -> None:
     """Validation humaine d'une candidature prête, puis envoi en arrière-plan (fiche de l'offre, onglet
     Candidatures spontanées)."""
     offer_id = o.id
-    if o.status == OfferStatus.APPROVED:          # double-clic ou page renvoyée : déjà fait
+    if o.status == OfferStatus.APPROVED or o.application is None:   # double-clic ou offre sans candidature
         return
-    if message.strip() and o.application:
+    if message.strip():
         o.application.short_message = message.strip()          # tes retouches du message court
     o.application.approved_at = datetime.now(timezone.utc)
     o.application.send_log = None
@@ -773,7 +773,9 @@ def regenerate(offer_id: int, s: Session = Depends(db)):
 def confirm_submit(offer_id: int, s: Session = Depends(db)):
     """Le clic « Envoyer » à distance : l'Agent 4, en attente, le lit et clique pour toi."""
     a = _get(s, offer_id).application
-    if not (a and a.filled_at):
+    if a is None:
+        return _back(offer_id)
+    if not a.filled_at:
         raise HTTPException(409, "Aucun formulaire pré-rempli en attente pour cette offre")
     a.submit_decision, a.submit_decision_at = "confirm", datetime.now(timezone.utc)
     return _back(offer_id)
@@ -782,6 +784,8 @@ def confirm_submit(offer_id: int, s: Session = Depends(db)):
 @app.post("/offers/{offer_id}/cancel-submit")
 def cancel_submit(offer_id: int, s: Session = Depends(db)):
     a = _get(s, offer_id).application
+    if a is None:
+        return _back(offer_id)
     a.submit_decision, a.submit_decision_at = "cancel", datetime.now(timezone.utc)
     return _back(offer_id)
 
@@ -790,6 +794,8 @@ def cancel_submit(offer_id: int, s: Session = Depends(db)):
 def cancel_auto(offer_id: int, s: Session = Depends(db)):
     """Annule l'envoi automatique programmé : l'offre reste approuvée, à envoyer à la main."""
     a = _get(s, offer_id).application
+    if a is None:
+        return _back(offer_id)
     a.auto_send_at = None
     a.send_log = "Envoi automatique annulé depuis le dashboard"
     return _back(offer_id)
@@ -870,7 +876,7 @@ def captcha_rafale_arreter():
 def mark_applied(offer_id: int, s: Session = Depends(db)):
     """Pour les candidatures envoyées hors Agent 4 (email, site qui demande un compte…)."""
     o = _get(s, offer_id)
-    if o.status == OfferStatus.APPLIED:           # double-clic : déjà marquée envoyée
+    if o.status == OfferStatus.APPLIED or o.application is None:   # double-clic ou offre sans candidature
         return _back(offer_id)
     o.application.applied_at = datetime.now(timezone.utc)
     o.set_status(OfferStatus.APPLIED, "marquée envoyée manuellement")
@@ -1093,9 +1099,13 @@ def import_offer(
     location: str = Form(""), description: str = Form(""), s: Session = Depends(db),
 ):
     """Import manuel : LinkedIn, WTTJ, Indeed… colle l'URL et le texte de l'annonce."""
+    from app import urls
     from app.agents import linkedin
     from app.agents.sourcer import fetch_page_text, upsert_offer
 
+    url = url.strip()
+    if not urls.web(url):
+        raise HTTPException(400, "Adresse invalide : colle l'adresse complète de l'annonce (https://…).")
     if not description.strip() and linkedin.job_id(url):
         # LinkedIn : page publique de l'offre (la page complète demande souvent une connexion)
         info = linkedin.PublicReader().read(url) or {}

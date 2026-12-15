@@ -144,8 +144,9 @@ AUTOUR_FT = ("Aide\nPostuler à l'offre CHARGE DE WEBMARKETING RENNES (H/F)\nAjo
              + "Découvrez d'autres services web\nRéussir son CV et sa lettre de motivation")
 
 
-def test_annonce_dans_un_composant_web_est_lue(tmp_path):
+def test_annonce_dans_un_composant_web_est_lue(tmp_path, monkeypatch):
     from playwright.sync_api import sync_playwright
+    monkeypatch.setattr(alerts.urls, "exiger_externe", lambda u: u)      # page de test locale (file://)
     html = tmp_path / "ft.html"
     html.write_text(
         "<html><body><main><pre>" + AUTOUR_FT.split("D'autres")[0] + "</pre><descriptif-offre></descriptif-offre>"

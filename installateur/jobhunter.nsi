@@ -12,6 +12,7 @@ Unicode true
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "Sections.nsh"
+!include "suppression.nsh"
 
 !define APP "JobHunter"
 !ifndef VERSION
@@ -164,42 +165,23 @@ FunctionEnd
 
 
 Section "Uninstall"
-  MessageBox MB_YESNO|MB_ICONQUESTION "Supprimer aussi tes réglages (clés, profil, critères) et tes candidatures ?$\r$\n$\r$\nNon = ils restent dans $INSTDIR et seront retrouvés si tu réinstalles." IDYES wipe
+  StrCpy $R9 "non"     ; pas $0 : StopJobHunter l'écrase
+  MessageBox MB_YESNO|MB_ICONQUESTION "Supprimer aussi tes réglages (clés, profil, critères) et tes candidatures ?$\r$\n$\r$\nNon = ils restent dans $INSTDIR et seront retrouvés si tu réinstalles." /SD IDNO IDNO garder_donnees
+    StrCpy $R9 "oui"
+  garder_donnees:
 
-  ; Garde .env, config\ et data\ : seul le programme part
   !insertmacro StopJobHunter
-  RMDir /r "$INSTDIR\app"
-  RMDir /r "$INSTDIR\scripts"
-  RMDir /r "$INSTDIR\tests"
-  RMDir /r "$INSTDIR\.venv"
-  RMDir /r "$INSTDIR\tools"
-  RMDir /r "$INSTDIR\lanceur"
-  RMDir /r "$INSTDIR\installateur"
-  Delete "$INSTDIR\JobHunter.exe"
-  Delete "$INSTDIR\*.bat"
-  Delete "$INSTDIR\*.ps1"
-  Delete "$INSTDIR\*.txt"
-  Delete "$INSTDIR\*.md"
-  Delete "$INSTDIR\Dockerfile"
-  Delete "$INSTDIR\docker-compose.yml"
-  Delete "$INSTDIR\setup.log"
-  Delete "$INSTDIR\.env.example"
-  Delete "$INSTDIR\.gitignore"
-  Delete "$INSTDIR\.gitattributes"
-  Delete "$INSTDIR\jobhunter.ico"
-  Delete "$INSTDIR\setup.log"
-  Goto shortcuts
+  SetOutPath "$TEMP"
+  !insertmacro SupprimerProgramme "$INSTDIR"
+  ${If} $R9 == "oui"
+    !insertmacro SupprimerDonnees "$INSTDIR"
+  ${EndIf}
+  RMDir "$INSTDIR"
 
-  wipe:
-  !insertmacro StopJobHunter
-  RMDir /r "$INSTDIR"
-
-  shortcuts:
   Delete "$DESKTOP\${APP}.lnk"
   Delete "$SMSTARTUP\${APP}.lnk"
   Delete "$SMPROGRAMS\${APP}.lnk"
   RMDir /r "$SMPROGRAMS\${APP}"
-  Delete "$INSTDIR\Desinstaller.exe"
   DeleteRegKey HKCU "${UNINST_KEY}"
   DeleteRegKey HKCU "Software\${APP}"
 SectionEnd

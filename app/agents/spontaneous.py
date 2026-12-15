@@ -127,8 +127,13 @@ class Site:
 def _http_get(url: str) -> tuple[int, str, str]:
     """(code, url finale, html). Une requête simple, comme un visiteur : pas de navigateur, pas de contournement."""
     import httpx
-    with httpx.Client(follow_redirects=True, timeout=12, headers={
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) JobHunter/1.0", "Accept-Language": "fr,en;q=0.8"}) as c:
+    with httpx.Client(
+        follow_redirects=True,
+        timeout=12,
+        event_hooks={"request": [urls.verifier_requete_httpx]},
+        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) JobHunter/1.0",
+                 "Accept-Language": "fr,en;q=0.8"},
+    ) as c:
         r = c.get(url)
         ctype = r.headers.get("content-type", "")
         return r.status_code, str(r.url), r.text if "html" in ctype or not ctype else ""

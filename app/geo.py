@@ -19,9 +19,10 @@ import re
 import sqlite3
 import time
 import unicodedata
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterable, Optional
+from typing import Callable, Iterable, Iterator, Optional
 
 import httpx
 
@@ -155,12 +156,23 @@ def _cache_path() -> Path:
     return get_settings().data_dir / "geo_cache.sqlite"
 
 
-def _connect() -> sqlite3.Connection:
+@contextmanager
+def _connect() -> Iterator[sqlite3.Connection]:
     path = _cache_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path, timeout=10)
-    conn.execute("CREATE TABLE IF NOT EXISTS geo (cle TEXT PRIMARY KEY, reponse TEXT NOT NULL, quand REAL NOT NULL)")
-    return conn
+    try:
+        conn.execute("CREATE TABLE IF NOT EXISTS geo (cle TEXT PRIMARY KEY, reponse TEXT NOT NULL, quand REAL NOT NULL)")
+        yield conn
+        conn.commit()
+    except BaseException:
+        try:
+            conn.rollback()
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
 
 
 _client: Optional[httpx.Client] = None
