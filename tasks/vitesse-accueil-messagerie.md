@@ -4,14 +4,14 @@ But : même page au caractère près, beaucoup moins de requêtes SQL et de rele
 accueil 2 855 requêtes et 750 ms, messagerie 922 requêtes et 270 ms.
 Style du projet : français, commentaires courts, pas de nouvelle dépendance, pas de migration de base, pas de refactoring autour.
 
-Fichiers à toucher : `app/api/main.py`, `app/messagerie.py`, `app/config.py`, `tests/test_vitesse.py` (nouveau). Aucun autre.
+Fichiers à toucher : `app/api/main.py`, `app/messagerie.py`, `app/config.py`, `app/api/bienvenue.py`, `tests/test_vitesse.py` (nouveau). Aucun autre.
 
 ## 1. Accueil : `app/api/main.py`
 - `_a_completer(s)` charge aujourd'hui toutes les offres rejetées du mois, puis leur candidature et leur historique une par
   une. Ajouter au `where` une condition SQL : il existe un `StatusHistory` de l'offre avec `to_status == REJECTED` et dont
   `note` contient `A_COMPLETER_TAG` (`Offer.history.any(and_(…))`, `note.contains(TAG, autoescape=True)`). Garder ensuite le
-  filtre Python `is_a_completer(o)`, qui reste le seul juge (il regarde le DERNIER rejet). Même ordre de résultat
-  qu'aujourd'hui.
+  filtre Python `is_a_completer(o)`, qui reste le seul juge (il regarde le DERNIER rejet). Trier explicitement par
+  `Offer.id` : c'est l'ordre d'aujourd'hui, et il départage les offres à égalité.
 - Chargement groupé par `selectinload` : `Offer.score`, `Offer.application`, `Offer.messages` pour la liste de `dashboard()`
   (tous les filtres : sans filtre, par statut, « à compléter », « à relancer ») et pour `_a_completer`, qui ajoute
   `Offer.history`. Définir ces options une seule fois (tuple au niveau du module).
@@ -20,6 +20,7 @@ Fichiers à toucher : `app/api/main.py`, `app/messagerie.py`, `app/config.py`, `
 ## 2. Messagerie : `app/messagerie.py`
 - `fils(db)` : charger en une fois les offres (avec `selectinload(Offer.application)`), tous les `SentEmail` et tous les
   `InboxMessage` de ces offres, puis les ranger par `offer_id`. Plus aucune requête par fil.
+  Offres et emails triés par `id` croissant (ordre d'aujourd'hui, il départage les dates égales).
 - `conversation`, `destinataire` et `fil` gardent leur signature actuelle utilisable telle quelle, avec deux paramètres
   facultatifs nommés (`envois=None`, `recus=None` : listes déjà chargées, triées par `id` croissant). Absents : requêtes
   comme aujourd'hui. Une liste vide fournie veut dire « aucun email », elle ne relance pas de requête.
@@ -39,6 +40,8 @@ une fois toutes les 20 s par le planning).
 - Utilisable par plusieurs threads : remplacer l'entrée du cache en une seule affectation, sans état à moitié écrit.
 - Erreur de lecture ou YAML invalide : même exception qu'aujourd'hui, rien n'est mis en cache, et l'ancienne valeur n'est
   jamais servie à la place.
+- `app/api/bienvenue.py`, `_example_criteres()` : relit le même fichier d'exemple avec son propre `yaml.safe_load` ; passer
+  par `_lire_yaml` en gardant son chemin et son résultat en cas d'erreur.
 - Comportement inchangé sinon : `load_criteres()` crée le fichier s'il manque et peut renvoyer `None` pour un fichier
   vide ; `criteres_exemple()` renvoie `{}` si le fichier est absent ou invalide. Ne pas toucher à `_stamp` ni à
   `get_settings`.
