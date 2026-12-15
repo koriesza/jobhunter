@@ -12,15 +12,15 @@ from urllib.parse import urlsplit
 from fastapi import Depends, FastAPI, Form, HTTPException
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from starlette.requests import Request
 
 from app import avancement
 from app.config import get_settings
 from app.db import SessionLocal, init_db
-from app.models import Application, Offer, OfferStatus, Score
+from app.models import Application, Offer, OfferStatus, Score, StatusHistory
 
 log = logging.getLogger(__name__)
 
@@ -373,14 +373,22 @@ templates.env.globals["theme"] = _theme.actuel      # thème d'affichage (Régla
 templates.env.globals["mode"] = _theme.mode_actuel   # mode clair / sombre (Réglages → Thème)
 A_COMPLETER = "A_COMPLETER"          # pseudo-statut du filtre : rejetée sur un extrait, en attente du texte complet
 A_COMPLETER_JOURS = 30
+_DASHBOARD_LOAD = (selectinload(Offer.score), selectinload(Offer.application), selectinload(Offer.messages))
 
 
 def _a_completer(s: Session) -> list[Offer]:
     """Offres d'alerte partielles mises de côté « à compléter » par le Scorer (récentes uniquement)."""
-    from app.agents.scorer import is_a_completer
+    from app.agents.scorer import A_COMPLETER_TAG, is_a_completer
     since = datetime.now(timezone.utc) - timedelta(days=A_COMPLETER_JOURS)
-    rejected = s.scalars(select(Offer).join(Score).where(
-        Offer.status == OfferStatus.REJECTED, Offer.scraped_at >= since)).all()
+    has_tag = Offer.history.any(and_(
+        StatusHistory.to_status == OfferStatus.REJECTED,
+        StatusHistory.note.contains(A_COMPLETER_TAG, autoescape=True),
+    ))
+    rejected = s.scalars(
+        select(Offer).join(Score).where(
+            Offer.status == OfferStatus.REJECTED, Offer.scraped_at >= since, has_tag,
+        ).options(*_DASHBOARD_LOAD, selectinload(Offer.history)).order_by(Offer.id)
+    ).all()
     return [o for o in rejected if is_a_completer(o)]
 
 from app.api.reglages_web import router as reglages_router  # noqa: E402  (onglet Réglages)
@@ -520,7 +528,7 @@ def dashboard(request: Request, status: Optional[str] = None, relance: bool = Fa
         return RedirectResponse("/bienvenue", status_code=303)
     counts = dict(s.execute(select(Offer.status, func.count()).group_by(Offer.status)).all())
     a_completer = _a_completer(s)
-    q = select(Offer).order_by(Offer.updated_at.desc()).limit(200)
+    q = select(Offer).options(*_DASHBOARD_LOAD).order_by(Offer.updated_at.desc()).limit(200)
     if status == A_COMPLETER:
         q = q.where(Offer.id.in_([o.id for o in a_completer] or [-1]))
     elif status:

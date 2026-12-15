@@ -145,9 +145,10 @@ def _templates():
 
 def _example_criteres() -> dict:
     import yaml
+    from app.config import _lire_yaml
     p = get_settings().config_dir / "criteres.example.yaml"
     try:
-        return yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+        return _lire_yaml(p) or {}
     except (OSError, yaml.YAMLError):
         return {}
 
