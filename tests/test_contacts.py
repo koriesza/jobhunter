@@ -8,10 +8,13 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.agents import contacts
+from app import mailer
+from app.agents import autopilot, contacts, decideurs
+from app.api import main as api_main
 from app.api.main import app
+from app.config import get_settings
 from app.db import SessionLocal, init_db
-from app.models import Offer, OfferStatus, utcnow
+from app.models import Application, Offer, OfferStatus, utcnow
 
 KERLAB_HOME = "<html><body><h1>Kerlab</h1><p>Kerlab accompagne les PME bretonnes dans leur croissance.</p></body></html>"
 KERLAB_CONTACT = "<html><body><p>Kerlab, 12 rue de Brest, Rennes.</p><p>Candidatures : recrutement@kerlab.fr</p></body></html>"
@@ -242,7 +245,7 @@ def test_monid_sft_filtre_trie_et_arrete():
     assert fake.monid_calls == [{
         "provider": "sft",
         "endpoint": "/free/linkedin/search",
-        "input": {"body": {"company": "Kerlab"}},
+        "input": {"body": {"company": "Kerlab", "title": "Talent Acquisition", "location": "France"}},
     }]
     assert fake.firecrawl_calls == []
 
@@ -273,9 +276,14 @@ def test_monid_sft_404_bascule_tinyfish():
     assert finder.skip == set()
     assert [(c["provider"], c["endpoint"]) for c in fake.monid_calls] == [
         ("sft", "/free/linkedin/search"),
+        ("sft", "/free/linkedin/search"),
         ("tinyfish", "/free/search"),
     ]
-    qp = fake.monid_calls[1]["input"]["queryParams"]
+    assert fake.monid_calls[0]["input"]["body"] == {
+        "company": "Kerlab", "title": "Talent Acquisition", "location": "France",
+    }
+    assert fake.monid_calls[1]["input"]["body"] == {"company": "Kerlab"}
+    qp = fake.monid_calls[2]["input"]["queryParams"]
     assert qp["include_domains"] == "linkedin.com"
     assert '"Kerlab"' in qp["query"]
     assert fake.firecrawl_calls == []
@@ -322,6 +330,7 @@ def test_monid_vide_secours_firecrawl_ou_vide():
     assert [(p["nom"], p["type"]) for p in found] == [("Marie Durand", "recrutement"), ("Paul Martin", "équipe")]
     assert [(c["provider"], c["endpoint"]) for c in fake_fc.monid_calls] == [
         ("sft", "/free/linkedin/search"),
+        ("sft", "/free/linkedin/search"),
         ("tinyfish", "/free/search"),
     ]
     assert len(fake_fc.firecrawl_calls) == 1
@@ -361,3 +370,334 @@ def test_monid_stop_coupe_monid_et_partage_dans_run_contacts(session, monkeypatc
     assert len(fake.firecrawl_calls) == 2
     assert [x["nom"] for x in o1.contact_info["pistes"]["linkedin"]] == ["Marie Durand", "Paul Martin"]
     assert [x["nom"] for x in o2.contact_info["pistes"]["linkedin"]] == ["Marie Durand", "Paul Martin"]
+
+
+# ───────────────────────── Recherche ciblée + email professionnel (Monid) ─────────────────────────
+
+_LI_URL = "https://fr.linkedin.com/in/marie-durand"
+
+
+def _offer_with_linkedin(session, site="https://kerlab.fr", company="Kerlab", emails=None, linkedin=None):
+    li = linkedin if linkedin is not None else [
+        {"nom": "Marie Durand", "poste": "Talent Acquisition", "url": _LI_URL, "type": "recrutement"},
+    ]
+    return _offer(
+        session,
+        company=company,
+        contact_info={"pistes": {"site": site, "emails": list(emails or []), "linkedin": li}},
+    )
+
+
+def test_monid_sft_cible_repli_et_429():
+    # 1. appel ciblé avec résultat -> un seul appel sft, au corps exact
+    fake_hit = FakeMonid(handlers={
+        ("sft", "/free/linkedin/search"): _monid_ok({"people": [
+            {"name": "Marie Durand", "headline": "Talent Acquisition", "title": "Talent Acquisition",
+             "company": "Kerlab", "linkedinUrl": _LI_URL},
+        ]}),
+    })
+    finder_hit = contacts.LinkedinFinder(monid_key="monid-test", firecrawl_key="", client=fake_hit.client(), sleep=lambda _: None)
+    found = finder_hit.profiles(Offer(title="Growth Manager", company="Kerlab"))
+    assert [p["nom"] for p in found] == ["Marie Durand"]
+    assert fake_hit.monid_calls == [{
+        "provider": "sft",
+        "endpoint": "/free/linkedin/search",
+        "input": {"body": {"company": "Kerlab", "title": "Talent Acquisition", "location": "France"}},
+    }]
+
+    # 2. appel ciblé en 404 -> 2e appel par entreprise seule
+    fake_fb = FakeMonid(handlers={
+        ("sft", "/free/linkedin/search"): [
+            (200, {"runId": "r-404", "status": "COMPLETED", "output": None, "providerResponse": {"httpStatus": 404}}),
+            _monid_ok({"people": [
+                {"name": "Paul Martin", "headline": "Head of Growth", "title": "Head of Growth",
+                 "company": "Kerlab", "linkedinUrl": "https://www.linkedin.com/in/paul-martin"},
+            ]}),
+        ],
+    })
+    finder_fb = contacts.LinkedinFinder(monid_key="monid-test", firecrawl_key="", client=fake_fb.client(), sleep=lambda _: None)
+    found_fb = finder_fb.profiles(Offer(title="Growth Manager", company="Kerlab"))
+    assert [p["nom"] for p in found_fb] == ["Paul Martin"]
+    assert fake_fb.monid_calls == [
+        {"provider": "sft", "endpoint": "/free/linkedin/search",
+         "input": {"body": {"company": "Kerlab", "title": "Talent Acquisition", "location": "France"}}},
+        {"provider": "sft", "endpoint": "/free/linkedin/search",
+         "input": {"body": {"company": "Kerlab"}}},
+    ]
+
+    # 3. 429 sur le ciblé -> pas de 2e appel sft, étape coupée
+    fake_429 = FakeMonid(handlers={
+        ("sft", "/free/linkedin/search"): (429, {"error": "Rate limit exceeded"}),
+        ("tinyfish", "/free/search"): _monid_ok({"results": []}),
+    })
+    finder_429 = contacts.LinkedinFinder(monid_key="monid-test", firecrawl_key="", client=fake_429.client(), sleep=lambda _: None)
+    assert finder_429.profiles(Offer(title="Growth Manager", company="Kerlab")) == []
+    assert "sft" in finder_429.skip
+    assert [(c["provider"], c["endpoint"]) for c in fake_429.monid_calls] == [
+        ("sft", "/free/linkedin/search"),
+        ("tinyfish", "/free/search"),
+    ]
+
+
+def test_find_work_email_trouvee_verifiee_ou_non(session, monkeypatch, tmp_path):
+    monkeypatch.setattr(contacts, "get_settings", lambda: type("S", (), {"monid_api_key": "monid-test"}))
+    monkeypatch.setattr(decideurs, "_opp_path", lambda: tmp_path / "oppositions.json")
+
+    o1 = _offer_with_linkedin(session)
+    fake1 = FakeMonid(handlers={
+        ("sft", "/free/people/enrich"): _monid_ok({
+            "email": "marie.durand@kerlab.fr", "verified": True,
+            "employer": {"name": None, "domain": "kerlab.fr"},
+        }),
+    })
+    assert contacts.find_work_email(session, o1, _LI_URL, client=fake1.client(), sleep=lambda _: None) == "trouvee"
+    assert o1.contact_email is None
+    assert o1.contact_info["pistes"]["linkedin"][0]["email_etat"] == "trouvee"
+    e1 = o1.contact_info["pistes"]["emails"][0]
+    assert e1["email"] == "marie.durand@kerlab.fr" and e1["nature"] == contacts.NATURE_MONID
+    assert e1["nom"] == "Marie Durand" and e1["role"] == "Talent Acquisition" and e1["page"] == _LI_URL
+    assert e1["verifiee"] is True and e1["trouve_le"]
+    assert fake1.monid_calls == [{
+        "provider": "sft", "endpoint": "/free/people/enrich", "input": {"body": {"url": _LI_URL}},
+    }]
+
+    o2 = _offer_with_linkedin(session)
+    fake2 = FakeMonid(handlers={
+        ("sft", "/free/people/enrich"): _monid_ok({
+            "email": "marie.durand@kerlab.fr", "verified": False,
+            "employer": {"name": None, "domain": "kerlab.fr"},
+        }),
+    })
+    assert contacts.find_work_email(session, o2, _LI_URL, client=fake2.client(), sleep=lambda _: None) == "trouvee"
+    assert o2.contact_email is None
+    assert o2.contact_info["pistes"]["emails"][0]["verifiee"] is False
+
+
+def test_find_work_email_regle_meme_entreprise(session, monkeypatch, tmp_path):
+    monkeypatch.setattr(contacts, "get_settings", lambda: type("S", (), {"monid_api_key": "monid-test"}))
+    monkeypatch.setattr(decideurs, "_opp_path", lambda: tmp_path / "oppositions.json")
+
+    o_other = _offer_with_linkedin(session, site="https://kerlab.fr")
+    fake_other = FakeMonid(handlers={
+        ("sft", "/free/people/enrich"): _monid_ok({
+            "email": "marie@autre-boite.fr", "verified": True,
+            "employer": {"name": None, "domain": "autre-boite.fr"},
+        }),
+    })
+    assert contacts.find_work_email(session, o_other, _LI_URL, client=fake_other.client(), sleep=lambda _: None) == "autre_entreprise"
+    assert o_other.contact_info["pistes"]["emails"] == []
+    assert o_other.contact_info["pistes"]["linkedin"][0]["email_etat"] == "autre_entreprise"
+
+    o_gmail = _offer_with_linkedin(session, site="https://kerlab.fr")
+    fake_gmail = FakeMonid(handlers={
+        ("sft", "/free/people/enrich"): _monid_ok({
+            "email": "marie.durand@gmail.com", "verified": True,
+            "employer": {"name": "Kerlab", "domain": "gmail.com"},
+        }),
+    })
+    assert contacts.find_work_email(session, o_gmail, _LI_URL, client=fake_gmail.client(), sleep=lambda _: None) == "autre_entreprise"
+    assert o_gmail.contact_info["pistes"]["emails"] == []
+
+    o_nosite = _offer_with_linkedin(session, site=None, company="Kerlab")
+    fake_nosite = FakeMonid(handlers={
+        ("sft", "/free/people/enrich"): _monid_ok({
+            "email": "marie@kerlab.io", "verified": True,
+            "employer": {"name": None, "domain": "kerlab.io"},
+        }),
+    })
+    assert contacts.find_work_email(session, o_nosite, _LI_URL, client=fake_nosite.client(), sleep=lambda _: None) == "trouvee"
+    assert [e["email"] for e in o_nosite.contact_info["pistes"]["emails"]] == ["marie@kerlab.io"]
+
+
+def test_find_work_email_erreurs_et_oppositions(session, monkeypatch, tmp_path):
+    monkeypatch.setattr(contacts, "get_settings", lambda: type("S", (), {"monid_api_key": "monid-test"}))
+    opp_file = tmp_path / "oppositions.json"
+    monkeypatch.setattr(decideurs, "_opp_path", lambda: opp_file)
+
+    cases = [
+        ((200, {"runId": "r404", "status": "COMPLETED", "output": None, "providerResponse": {"httpStatus": 404}}), "introuvable"),
+        ((429, {"error": "Rate limit"}), "quota"),
+        ((402, {"error": "Payment required"}), "erreur"),
+    ]
+    for resp, expected in cases:
+        o = _offer_with_linkedin(session)
+        fake = FakeMonid(handlers={("sft", "/free/people/enrich"): resp})
+        assert contacts.find_work_email(session, o, _LI_URL, client=fake.client(), sleep=lambda _: None) == expected
+        assert o.contact_info["pistes"]["linkedin"][0]["email_etat"] == expected
+        assert o.contact_info["pistes"]["emails"] == []
+
+    # adresse opposée
+    decideurs.record_opposition("marie.durand@kerlab.fr")
+    o_addr = _offer_with_linkedin(session)
+    fake_opp = FakeMonid(handlers={
+        ("sft", "/free/people/enrich"): _monid_ok({
+            "email": "marie.durand@kerlab.fr", "verified": True,
+            "employer": {"name": None, "domain": "kerlab.fr"},
+        }),
+    })
+    assert contacts.find_work_email(session, o_addr, _LI_URL, client=fake_opp.client(), sleep=lambda _: None) == "opposee"
+    assert o_addr.contact_info["pistes"]["emails"] == []
+
+    # personne opposée (sur domaine + prénom + nom)
+    opp_file2 = tmp_path / "oppositions2.json"
+    monkeypatch.setattr(decideurs, "_opp_path", lambda: opp_file2)
+    decideurs.record_opposition("", domain="kerlab.fr", prenom="Marie", nom="Durand")
+    o_pers = _offer_with_linkedin(session)
+    fake_pers = FakeMonid(handlers={
+        ("sft", "/free/people/enrich"): _monid_ok({
+            "email": "m.durand@kerlab.fr", "verified": True,
+            "employer": {"name": None, "domain": "kerlab.fr"},
+        }),
+    })
+    assert contacts.find_work_email(session, o_pers, _LI_URL, client=fake_pers.client(), sleep=lambda _: None) == "opposee"
+    assert o_pers.contact_info["pistes"]["emails"] == []
+
+
+def test_find_work_email_url_absente_sans_appel(session, monkeypatch):
+    monkeypatch.setattr(contacts, "get_settings", lambda: type("S", (), {"monid_api_key": "monid-test"}))
+    o = _offer_with_linkedin(session)
+    fake = FakeMonid(handlers={("sft", "/free/people/enrich"): _monid_ok({"email": "x@kerlab.fr", "verified": True})})
+    with pytest.raises(ValueError):
+        contacts.find_work_email(session, o, "https://www.linkedin.com/in/inconnu", client=fake.client(), sleep=lambda _: None)
+    assert fake.monid_calls == []
+
+
+def test_run_contacts_n_appelle_jamais_people_enrich(session, monkeypatch):
+    fake = FakeMonid(handlers={
+        ("sft", "/free/linkedin/search"): _monid_ok({"people": [
+            {"name": "Marie Durand", "headline": "Talent Acquisition", "title": "Talent Acquisition",
+             "company": "Kerlab", "linkedinUrl": _LI_URL},
+        ]}),
+    })
+    monkeypatch.setattr(contacts, "config", lambda: contacts.DEFAULTS | {"linkedin_auto": True})
+    monkeypatch.setattr(contacts, "get_settings", lambda: type("S", (), {"monid_api_key": "monid-test", "firecrawl_api_key": ""}))
+    o = _offer(session)
+    contacts.run_contacts(session, llm=FakeSite(), get=SITE, client=fake.client())
+    assert [p["nom"] for p in o.contact_info["pistes"]["linkedin"]] == ["Marie Durand"]
+    assert all(c["endpoint"] != "/free/people/enrich" for c in fake.monid_calls)
+
+
+def test_chercher_a_nouveau_garde_monid_et_purge_inutilisees(session):
+    old_iso = (utcnow() - timedelta(days=40)).isoformat(timespec="seconds")
+    recent_iso = (utcnow() - timedelta(days=5)).isoformat(timespec="seconds")
+    monid_entry = {
+        "email": "marie.durand@kerlab.fr", "nature": contacts.NATURE_MONID,
+        "nom": "Marie Durand", "role": "Talent Acquisition", "page": _LI_URL,
+        "verifiee": True, "trouve_le": recent_iso,
+    }
+    o_keep = _offer_with_linkedin(session, emails=[monid_entry])
+    pistes = contacts.search_offer(session, o_keep, llm=FakeSite(), get=SITE, c=contacts.DEFAULTS)
+    assert [e["email"] for e in pistes["emails"]] == ["recrutement@kerlab.fr", "marie.durand@kerlab.fr"]
+
+    old_unused = dict(monid_entry, email="old@kerlab.fr", trouve_le=old_iso)
+    old_used = dict(monid_entry, email="used@kerlab.fr", trouve_le=old_iso)
+    o_unused = _offer_with_linkedin(session, emails=[
+        {"email": "recrutement@kerlab.fr", "nature": "generique", "page": "https://kerlab.fr/contact"},
+        old_unused,
+    ], linkedin=[{"nom": "Marie Durand", "poste": "Talent Acquisition", "url": _LI_URL, "type": "recrutement",
+                  "email_etat": "trouvee", "email_le": old_iso}])
+    o_used = _offer_with_linkedin(session, emails=[old_used])
+    o_used.contact_email = "used@kerlab.fr"
+    session.flush()
+
+    assert contacts.purge_unused_work_emails(session, 30) == 1
+    assert [e["email"] for e in o_unused.contact_info["pistes"]["emails"]] == ["recrutement@kerlab.fr"]
+    assert "email_etat" not in o_unused.contact_info["pistes"]["linkedin"][0]      # de nouveau cherchable
+    assert [e["email"] for e in o_used.contact_info["pistes"]["emails"]] == ["used@kerlab.fr"]
+    assert [e["email"] for e in o_keep.contact_info["pistes"]["emails"]] == ["recrutement@kerlab.fr", "marie.durand@kerlab.fr"]
+
+    # Offre abandonnée : purge_old_profiles efface aussi les emails monid
+    o_closed = _offer(
+        session, status=OfferStatus.REJECTED,
+        contact_info={"pistes": {"emails": [
+            {"email": "recrutement@kerlab.fr", "nature": "generique", "page": "https://kerlab.fr/contact"},
+            dict(monid_entry),
+        ], "linkedin": []}},
+    )
+    o_closed.updated_at = utcnow() - timedelta(days=40)
+    session.flush()
+    assert contacts.purge_old_profiles(session, 30) == 1
+    assert [e["email"] for e in o_closed.contact_info["pistes"]["emails"]] == ["recrutement@kerlab.fr"]
+
+
+def test_transparency_ps_et_envoi_email(session, monkeypatch):
+    o = _offer_with_linkedin(session, emails=[
+        {"email": "recrutement@kerlab.fr", "nature": "generique", "page": "https://kerlab.fr/contact"},
+        {"email": "marie.durand@kerlab.fr", "nature": contacts.NATURE_MONID,
+         "nom": "Marie Durand", "role": "Talent Acquisition", "page": _LI_URL,
+         "verifiee": True, "trouve_le": utcnow().isoformat(timespec="seconds")},
+    ])
+    o.contact_email = "recrutement@kerlab.fr"
+    assert contacts.transparency_ps(o, "fr") == ""
+
+    o.contact_email = "marie.durand@kerlab.fr"
+    ps_fr = contacts.transparency_ps(o, "fr")
+    ps_en = contacts.transparency_ps(o, "en")
+    assert ps_fr.startswith("PS : j'ai trouvé votre adresse professionnelle") and "Monid" in ps_fr and "« stop »" in ps_fr
+    assert ps_en.startswith("PS: I found your work email address") and "Monid" in ps_en and '"stop"' in ps_en
+
+    body = mailer.candidature_body("Je postule au poste.", "Camille Exemple", complete=False, ps=ps_fr)
+    assert body.endswith("\n\n" + ps_fr)
+
+    o.application = Application(
+        offer=o, cv_json={}, letter_json={}, short_message="Je postule au poste.",
+        email_subject="Candidature Growth Manager", langue="fr",
+    )
+    session.flush()
+    sent = []
+    monkeypatch.setattr(mailer, "send", lambda msg: (sent.append(msg), "<mid-1>")[1])
+    assert autopilot.send_by_email(o) == "<mid-1>"
+    assert len(sent) == 1
+    assert sent[0].get_content().strip().endswith(ps_fr)
+
+
+def test_pages_chercher_son_email_et_opposition(monkeypatch, tmp_path):
+    init_db()
+    monkeypatch.setattr(decideurs, "_opp_path", lambda: tmp_path / "oppositions.json")
+    s = SessionLocal()
+    o = Offer(
+        source="jooble", external_id=uuid.uuid4().hex, url="https://fr.jooble.org/desc/88",
+        title="Growth Manager", company="Kerlab", location="Rennes", description="Annonce. " * 50,
+        content_hash=uuid.uuid4().hex, status=OfferStatus.SCORED,
+        contact_info={"pistes": {
+            "site": "https://kerlab.fr",
+            "linkedin": [{"nom": "Marie Durand", "poste": "Talent Acquisition", "url": _LI_URL, "type": "recrutement"}],
+            "emails": [{"email": "marie.durand@kerlab.fr", "nature": contacts.NATURE_MONID,
+                        "nom": "Marie Durand", "role": "Talent Acquisition", "page": _LI_URL,
+                        "verifiee": True, "trouve_le": utcnow().isoformat(timespec="seconds")}],
+        }},
+    )
+    s.add(o)
+    s.commit()
+    oid = o.id
+    s.close()
+
+    base_settings = get_settings()
+    c = TestClient(app)
+
+    monkeypatch.setattr(api_main, "get_settings", lambda: base_settings.model_copy(update={"monid_api_key": ""}))
+    html_sans_cle = c.get(f"/offers/{oid}").text
+    assert "Chercher son email" not in html_sans_cle
+    assert "trouvée via Monid, vérifiée" in html_sans_cle
+
+    monkeypatch.setattr(api_main, "get_settings", lambda: base_settings.model_copy(update={"monid_api_key": "monid-test"}))
+    html_avec_cle = c.get(f"/offers/{oid}").text
+    assert "Chercher son email" in html_avec_cle
+
+    r_bad = c.post(f"/offers/{oid}/email-contact", data={"url": "https://www.linkedin.com/in/inconnu"}, follow_redirects=False)
+    assert r_bad.status_code >= 400
+
+    r_ok = c.post(f"/offers/{oid}/email-contact", data={"url": _LI_URL}, follow_redirects=False)
+    assert r_ok.status_code == 303
+    s = SessionLocal()
+    prof = s.get(Offer, oid).contact_info["pistes"]["linkedin"][0]
+    assert prof["email_etat"] == "en_cours" and prof.get("email_le")
+    s.close()
+
+    decideurs.record_opposition("marie.durand@kerlab.fr")
+    r_opp = c.post(f"/offers/{oid}/utiliser-adresse", data={"email": "marie.durand@kerlab.fr"}, follow_redirects=False)
+    assert r_opp.status_code >= 400
+    assert "Cette personne a demandé à ne plus être contactée." in r_opp.text
+    s = SessionLocal()
+    assert s.get(Offer, oid).contact_email is None
+    s.close()

@@ -241,6 +241,29 @@ def _linkedin_links(o: Offer) -> list:
 templates.env.globals["linkedin_links"] = _linkedin_links
 
 
+def _monid_ready() -> bool:
+    return bool((get_settings().monid_api_key or "").strip())
+
+
+templates.env.globals["monid_ready"] = _monid_ready
+
+
+def _transparency_ps(o: Offer) -> str:
+    from app.agents.contacts import transparency_ps
+    return transparency_ps(o, o.application.langue if o.application else "fr")
+
+
+templates.env.globals["transparency_ps"] = _transparency_ps
+
+
+def _email_search_stale(p) -> bool:
+    from app.agents.contacts import email_search_stale
+    return email_search_stale(p)
+
+
+templates.env.globals["email_search_stale"] = _email_search_stale
+
+
 def _last_reply(o: Offer):
     """Dernière réponse de l'employeur reconnue dans ta boîte mail (hors rebonds et messages ignorés)."""
     msgs = [m for m in (o.messages or []) if m.category not in ("ignore", "rebond")]
@@ -996,9 +1019,32 @@ def search_contacts(offer_id: int, s: Session = Depends(db)):
     return _back(offer_id)
 
 
+@app.post("/offers/{offer_id}/email-contact")
+def search_contact_email(offer_id: int, url: str = Form(...), s: Session = Depends(db)):
+    """Bouton « Chercher son email » d'un profil LinkedIn : recherche Monid en arrière-plan."""
+    from app.agents.contacts import mark_email_search, set_email_state
+    o = _get(s, offer_id)
+    if not (get_settings().monid_api_key or "").strip():
+        raise ValueError("Clé Monid absente : renseigne-la dans Réglages → Connexions.")
+    if o.status not in (OfferStatus.SCORED, OfferStatus.DRAFT_READY, OfferStatus.APPROVED) or (
+            o.application is not None and o.application.applied_at):
+        raise ValueError("Candidature déjà envoyée : la recherche d'email n'est plus disponible.")
+    mark_email_search(o, url)
+    s.commit()
+    try:
+        from app.worker.tasks import work_email_for_contact
+        work_email_for_contact.delay(offer_id, url)
+    except Exception:  # noqa: BLE001
+        log.exception("Recherche de l'email pour l'offre %s impossible", offer_id)
+        set_email_state(o, url, "erreur")
+        s.commit()
+    return _back(offer_id)
+
+
 @app.post("/offers/{offer_id}/utiliser-adresse")
 def use_found_address(offer_id: int, email: str = Form(...), s: Session = Depends(db)):
     """« Utiliser cette adresse » : une adresse trouvée par JobHunter devient le canal de candidature."""
+    from app.agents import decideurs
     o = _get(s, offer_id)
     found = [e.get("email") for e in (((o.contact_info or {}).get("pistes") or {}).get("emails") or [])]
     if email not in found:
@@ -1006,6 +1052,8 @@ def use_found_address(offer_id: int, email: str = Form(...), s: Session = Depend
     if o.status not in (OfferStatus.SCORED, OfferStatus.DRAFT_READY, OfferStatus.APPROVED) or (
             o.application is not None and o.application.applied_at):
         raise ValueError("Candidature déjà envoyée : l'adresse ne peut plus changer.")
+    if decideurs.is_opposed(email):
+        raise ValueError("Cette personne a demandé à ne plus être contactée.")
     o.contact_email = email
     o.contact_info = dict(o.contact_info or {}) | {"adresse_choisie": email}
     s.commit()

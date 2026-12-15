@@ -1043,7 +1043,8 @@ def run_for_offer(offer_id: int, mode: str = "dashboard", headless: bool = False
         letter = s.data_dir / app.letter_pdf_path if app.letter_pdf_path else None
         message, subject = app.short_message or "", app.email_subject or f"Candidature : {offer.title}"
         lang, spontaneous = app.langue, (app.letter_json or {}).get("kind") == "spontane"
-        ps = (app.letter_json or {}).get("ps") or ""
+        from app.agents.contacts import transparency_ps
+        ps = (app.letter_json or {}).get("ps") or transparency_ps(offer, lang)
 
     from app.profile import current_employer
 

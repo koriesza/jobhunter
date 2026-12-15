@@ -144,8 +144,12 @@ Indeed interdit la lecture automatique de ses pages dans ses conditions d'utilis
 Réglages : section `alertes_email` de `criteres.yaml`.
 
 **Pistes de contact** (`app/agents/contacts.py`, section `contacts`) : pour chaque offre qualifiée, l'adresse publiée
-sur le site de l'entreprise, deux recherches LinkedIn prêtes à ouvrir et, en option (`linkedin_auto`, Firecrawl),
-1 à 3 profils publics qui nomment l'entreprise. Une adresse trouvée ne sert qu'après ton clic « Utiliser cette adresse ».
+sur le site de l'entreprise, deux recherches LinkedIn prêtes à ouvrir et, en option (`linkedin_auto`), 1 à 3 profils
+publics qui nomment l'entreprise via Monid (gratuit : recruteur en France cherché d'abord, puis entreprise seule),
+Firecrawl en secours. Sur chaque profil, « Chercher son email » lance au clic (jamais automatiquement) une recherche
+d'email professionnel via Monid (gratuit, 30 par jour), écartée si elle n'est pas celle de l'entreprise ou en cas
+d'opposition. Une adresse trouvée ne sert qu'après ton clic « Utiliser cette adresse » : l'email envoyé dit d'où vient
+l'adresse et propose « stop », et toute adresse inutilisée est effacée au bout de 30 jours.
 
 **Pilote automatique** (`app/agents/autopilot.py`), section `envoi_automatique` de `criteres.yaml` :
 - approuve seul les brouillons ≥ `score_min`, sans signal d'alerte, dans la limite de `max_par_jour` ;
