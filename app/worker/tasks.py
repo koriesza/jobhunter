@@ -303,6 +303,19 @@ def contacts_for_offer(offer_id: int) -> int:
 
 
 @task
+def work_email_for_contact(offer_id: int, url: str) -> str:
+    """Bouton « Chercher son email » d'un profil LinkedIn sur une fiche."""
+    from app.agents.contacts import find_work_email
+    with session_scope() as db:
+        o = db.get(Offer, offer_id)
+        if o is None:
+            return "introuvable"
+        etat = find_work_email(db, o, url)
+        db.commit()
+        return etat
+
+
+@task
 def spontaneous_tick() -> int:
     """Candidatures spontanées : nouvelles cibles qualifiées, puis rédaction comme pour une offre."""
     from app.agents import decideurs

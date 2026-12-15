@@ -245,7 +245,8 @@
       <form method="post" action="/offers/{{ o.id }}/approve" class="message-edit" style="margin-block-start: var(--s-5)">
         <label for="msg-{{ o.id }}">Message court <span class="muted">(modifiable avant validation)</span></label>
         <textarea id="msg-{{ o.id }}" name="message">{{ a.short_message }}</textarea>
-        {% if (a.letter_json or {}).get('ps') %}<p class="hint">Ajouté après ta signature : « {{ a.letter_json.ps }} »</p>{% endif %}
+        {% set ps_text = (a.letter_json or {}).get('ps') or transparency_ps(o) %}
+        {% if ps_text %}<p class="hint">Ajouté après ta signature : « {{ ps_text }} »</p>{% endif %}
         <div class="actionbar">
           <button class="btn btn-primary" onclick="this.disabled=true;this.textContent='Envoi en cours…';this.form.submit()">{{ ui.icon('check') }}Approuver et envoyer</button>
           <button class="btn" formaction="/offers/{{ o.id }}/regenerate">{{ ui.icon('refresh') }}Régénérer</button>
@@ -358,7 +359,7 @@
           <ul class="stack">
             {% for e in pistes.emails %}
             <li><b>{{ e.email }}</b>
-              <span class="muted">· {% if e.nature == 'generique' %}adresse publiée par {{ o.company }}{% elif e.nature == 'publiee' %}{{ e.nom }} ({{ e.role }}), adresse publiée{% else %}{{ e.nom }} ({{ e.role }}), adresse déduite (format {{ e.format }}, prouvé par {{ e.preuve_format }}){% endif %} · <a href="{{ e.page }}" target="_blank" rel="noopener">source</a></span>
+              <span class="muted">· {% if e.nature == 'generique' %}adresse publiée par {{ o.company }}{% elif e.nature == 'publiee' %}{{ e.nom }} ({{ e.role }}), adresse publiée{% elif e.nature == 'monid' %}{{ e.nom }} ({{ e.role }}), trouvée via Monid, {{ 'vérifiée' if e.verifiee else 'non vérifiée : elle peut revenir en erreur' }}{% else %}{{ e.nom }} ({{ e.role }}), adresse déduite (format {{ e.format }}, prouvé par {{ e.preuve_format }}){% endif %} · <a href="{{ e.page }}" target="_blank" rel="noopener">source</a></span>
               {% if o.contact_email == e.email %}<span class="muted">· utilisée pour postuler</span>
               {% elif o.status.value in ('SCORED', 'DRAFT_READY', 'APPROVED') and not (a and a.applied_at) %}
               <form method="post" action="/offers/{{ o.id }}/utiliser-adresse" style="display:inline"><input type="hidden" name="email" value="{{ e.email }}"><button class="btn btn-sm btn-quiet">{{ ui.icon('send') }}Utiliser cette adresse pour postuler</button></form>
@@ -371,9 +372,10 @@
           {% endif %}
           {% if pistes.linkedin %}
           <p><b>Sur LinkedIn</b></p>
+          {% set can_search_email = monid_ready() and o.status.value in ('SCORED', 'DRAFT_READY', 'APPROVED') and not (a and a.applied_at) %}
           <ul class="stack">
             {% for p in pistes.linkedin %}
-            <li><a href="{{ p.url }}" target="_blank" rel="noopener">{{ p.nom }}</a> <span class="muted">· {{ p.poste }}{% if p.type == 'recrutement' %} · recrutement{% elif p.type == 'équipe' %} · équipe du poste{% endif %}</span></li>
+            <li><a href="{{ p.url }}" target="_blank" rel="noopener">{{ p.nom }}</a> <span class="muted">· {{ p.poste }}{% if p.type == 'recrutement' %} · recrutement{% elif p.type == 'équipe' %} · équipe du poste{% endif %}</span>{% if can_search_email %}{% set st = p.get('email_etat') %}{% if not st or st in ('quota', 'erreur') %}{% if st == 'quota' %} <span class="muted">· limite gratuite atteinte, réessaie demain</span>{% elif st == 'erreur' %} <span class="muted">· recherche impossible, réessaie</span>{% endif %} <form method="post" action="/offers/{{ o.id }}/email-contact" style="display:inline"><input type="hidden" name="url" value="{{ p.url }}"><button class="btn btn-sm btn-quiet" aria-label="Chercher l'email de {{ p.nom }}">Chercher son email</button></form>{% elif st == 'en_cours' %} <span class="muted">· recherche de l'email en cours (jusqu'à 2 minutes) : recharge la page</span>{% if email_search_stale(p) %} <form method="post" action="/offers/{{ o.id }}/email-contact" style="display:inline"><input type="hidden" name="url" value="{{ p.url }}"><button class="btn btn-sm btn-quiet" aria-label="Relancer la recherche de l'email de {{ p.nom }}">Relancer</button></form>{% endif %}{% elif st == 'trouvee' %} <span class="muted">· email trouvé</span>{% elif st == 'introuvable' %} <span class="muted">· aucun email trouvé</span>{% elif st == 'autre_entreprise' %} <span class="muted">· email trouvé chez une autre entreprise, écarté</span>{% elif st == 'opposee' %} <span class="muted">· a demandé à ne plus être contacté</span>{% endif %}{% endif %}</li>
             {% endfor %}
           </ul>
           <p class="hint">Profils publics trouvés par une recherche web : vérifie qu’ils sont toujours en poste avant d’écrire.</p>

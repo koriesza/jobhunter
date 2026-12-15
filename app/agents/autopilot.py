@@ -213,12 +213,14 @@ _derniers_corps: dict[int, str] = {}
 
 def send_by_email(offer: Offer) -> str:
     from app import mailer
+    from app.agents.contacts import transparency_ps
 
     d = _applicant(offer)
     a = offer.application
     spontaneous = (a.letter_json or {}).get("kind") == "spontane"
+    ps = (a.letter_json or {}).get("ps") or transparency_ps(offer, a.langue)
     body = mailer.candidature_body(a.short_message or "", d.full_name, d.phone, d.linkedin, a.langue, complete=spontaneous,
-                                   ps=(a.letter_json or {}).get("ps") or "")
+                                   ps=ps)
     msg = mailer.build_message(
         offer.contact_email, a.email_subject or f"Candidature : {offer.title}", body,
         [p for p in (d.cv_path, d.letter_path) if p and Path(p).exists()],
