@@ -600,7 +600,9 @@ def run_contacts(db: Session, llm=None, get: Optional[Callable] = None, client: 
             llm = None
     finder = LinkedinFinder(client=client)
     for o in todo:
+        db.refresh(o)
         search_offer(db, o, llm, get, client, c, finder=finder)
+        db.commit()
     days = int(c.get("conservation_jours", 30))
     purged = purge_old_profiles(db, days) + purge_unused_work_emails(db, days)
     db.commit()

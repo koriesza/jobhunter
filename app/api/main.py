@@ -122,7 +122,7 @@ templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
 def send_stalled(a) -> bool:
     """Offre approuvée depuis plus de 5 min sans résultat d'envoi : l'envoi n'est jamais parti."""
-    if a is None or a.send_log or a.approved_at is None:
+    if a is None or a.send_log or a.send_started_at or a.approved_at is None:
         return False
     at = a.approved_at if a.approved_at.tzinfo else a.approved_at.replace(tzinfo=timezone.utc)
     return (datetime.now(timezone.utc) - at).total_seconds() > 300
@@ -799,7 +799,7 @@ def cancel_auto(offer_id: int, s: Session = Depends(db)):
 def send_now(offer_id: int, s: Session = Depends(db)):
     """Bouton « Envoyer maintenant » : relance l'envoi d'une offre validée (envoi bloqué ou raté)."""
     o = _get(s, offer_id)
-    if o.status != OfferStatus.APPROVED or not o.application:
+    if o.status != OfferStatus.APPROVED or not o.application or o.application.send_started_at:
         return _back(offer_id)
     o.application.approved_at = datetime.now(timezone.utc)
     o.application.send_log = None

@@ -533,9 +533,10 @@ def run_spontaneous(db: Session, llm=None, get: Optional[Callable] = None, now: 
             continue
         o = create_target(db, t.nom, site, a, c, poste, t.ville or (villes[0] if villes else None), llm.label,
                           reg=reg, mx=mx)
+        db.commit()
         if o.status == OfferStatus.SCORED:
             ready.append(o.id)
-    db.flush()
+    db.commit()
     log.info("Candidatures spontanées : %d cibles évaluées, %d prêtes", tried, len(ready))
     return ready
 

@@ -18,7 +18,7 @@ import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Optional
 from zoneinfo import ZoneInfo
 
@@ -239,12 +239,15 @@ def start(workers: int = 3, schedule: bool = True) -> None:
     global _executor, _scheduler
     if os.environ.get("JOBHUNTER_RUNTIME") == "off":
         return
+    heure = datetime.now(timezone.utc)
     with _lock:
         if _executor is not None:
             return
         _stop.clear()
         _executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="jobhunter")
     if schedule:
+        from app.worker import tasks
+        submit(tasks.reprise_envois, heure)
         _scheduler = threading.Thread(target=_loop, args=(jobs(),), name="planning", daemon=True)
         _scheduler.start()
         try:

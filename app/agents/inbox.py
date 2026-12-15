@@ -522,6 +522,7 @@ def run_inbox(db: Session, mails: Optional[Iterable[Mail]] = None, llm=None, not
         if is_bounce(m):
             apply_bounce(db, m, notify)
             rep.rebonds += 1
+            db.commit()
             continue
         offer, how = match_offer(db, m, alert_senders)
         if offer is None:
@@ -529,6 +530,7 @@ def run_inbox(db: Session, mails: Optional[Iterable[Mail]] = None, llm=None, not
         apply_reply(db, offer, m, classify(m, offer, llm), how, notify)
         rep.reponses += 1
         apply_stop(offer, m, notify)
-    db.flush()
+        db.commit()
+    db.commit()
     log.info("Boîte mail : %d emails reliés, %d réponses, %d rebonds", rep.lus, rep.reponses, rep.rebonds)
     return rep

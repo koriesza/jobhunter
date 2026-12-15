@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app import urls
@@ -249,10 +249,42 @@ def send_by_form(offer: Offer, c: dict, headless: bool = True) -> tuple[str, dic
     return outcome, report.as_dict(), shot
 
 
-def send_one(db: Session, offer: Offer, c: dict, notify=None) -> str:
-    from app.notify import notify as default_notify, offer_link
+ENVOI_INTERROMPU = (
+    "Envoi interrompu : JobHunter s'est arrêté pendant l'envoi. La candidature est peut-être partie : "
+    "vérifie tes emails envoyés ou l'accusé de réception. Si elle est partie, clique « Marquer comme envoyée » ; "
+    "sinon, relance l'envoi."
+)
 
-    from app import suivi
+
+def _reserver(db: Session, offer: Offer, programme: bool) -> bool:
+    """Réserve l'envoi en base (UPDATE conditionnel + commit) : empêche tout double envoi."""
+    a = offer.application
+    if a is None:
+        return False
+    db.flush()
+    conds = [
+        Application.id == a.id,
+        Application.send_started_at.is_(None),
+        Application.applied_at.is_(None),
+        Application.offer_id.in_(select(Offer.id).where(Offer.id == offer.id, Offer.status == OfferStatus.APPROVED)),
+    ]
+    if programme:
+        conds.append(Application.auto_send_at.is_not(None))
+    res = db.execute(
+        update(Application)
+        .where(*conds)
+        .values(send_started_at=utcnow())
+        .execution_options(synchronize_session=False)
+    )
+    db.commit()
+    db.refresh(offer)
+    db.refresh(offer.application)
+    return res.rowcount == 1
+
+
+def send_one(db: Session, offer: Offer, c: dict, notify=None, programme: bool = False) -> str:
+    from app import envoi, suivi
+    from app.notify import notify as default_notify, offer_link
 
     notify = notify or default_notify
     a = offer.application
@@ -260,67 +292,109 @@ def send_one(db: Session, offer: Offer, c: dict, notify=None) -> str:
     if suivi.deadline_passed(offer):
         a.auto_send_at = None
         a.send_log = "Non envoyée : la date limite de candidature est dépassée."
-        db.flush()
+        db.commit()
         return "date_limite"
-    from app import envoi
+    if not _reserver(db, offer, programme):
+        log.info("Envoi ignoré pour l'offre %s : déjà en cours, envoyée, annulée ou rejetée", offer.id)
+        return "deja_en_cours"
+    a = offer.application
     try:
+        mid: Optional[str] = None
+        try:
+            if a.channel == "email":
+                envoi.etape(offer.id, f"Envoi de l'email à {offer.contact_email}")
+                if suivi.address_bounced(db, offer.contact_email):
+                    raise RuntimeError(f"l'adresse {offer.contact_email} a déjà renvoyé un email en erreur (rebond)")
+                if _opposed(offer.contact_email):
+                    raise RuntimeError(f"{offer.contact_email} a demandé à ne plus être contacté (« stop »)")
+                mid = send_by_email(offer)
+                outcome, shot, report = "submitted", None, {}
+            else:
+                outcome, report, shot = send_by_form(offer, c)
+        except Exception as e:  # noqa: BLE001 — un envoi raté ne doit pas bloquer les suivants
+            log.exception("Envoi automatique en échec (offre %s)", offer.id)
+            a.send_started_at = None
+            a.auto_send_at = None
+            a.send_log = f"Erreur : {e}"[:2000]
+            msg = f"⛔ Envoi automatique impossible : {label}\n{e}\nÀ faire toi-même : {offer_link(offer.id)}"
+            db.commit()
+            notify(msg)
+            return "error"
+
         if a.channel == "email":
-            envoi.etape(offer.id, f"Envoi de l'email à {offer.contact_email}")
-            if suivi.address_bounced(db, offer.contact_email):
-                raise RuntimeError(f"l'adresse {offer.contact_email} a déjà renvoyé un email en erreur (rebond)")
-            if _opposed(offer.contact_email):
-                raise RuntimeError(f"{offer.contact_email} a demandé à ne plus être contacté (« stop »)")
-            mid = send_by_email(offer)
             suivi.record_sent(db, offer.id, offer.contact_email, a.email_subject or f"Candidature : {offer.title}", mid,
                               body=_derniers_corps.pop(offer.id, None))
             a.send_log = f"Email envoyé à {offer.contact_email} ({mid})"
-            outcome, shot, report = "submitted", None, {}
         else:
-            outcome, report, shot = send_by_form(offer, c)
             a.fill_report = report
-    except Exception as e:  # noqa: BLE001 — un envoi raté ne doit pas bloquer les suivants
-        log.exception("Envoi automatique en échec (offre %s)", offer.id)
-        a.auto_send_at = None
-        a.send_log = f"Erreur : {e}"[:2000]
-        notify(f"⛔ Envoi automatique impossible : {label}\n{e}\nÀ faire toi-même : {offer_link(offer.id)}")
-        envoi.fin(offer.id)
-        return "error"
 
-    if outcome == "contrat_refuse":
-        # La page de l'offre indique un contrat refusé (stage, alternance…) : rien n'a été rempli, l'offre part en Rejetées
-        a.auto_send_at = None
-        reasons = report.get("blocked") or [outcome]
-        a.send_log = "Non envoyée : " + " ; ".join(reasons)
-        offer.set_status(OfferStatus.REJECTED,
-                         f"Contrat refusé d'après la page de candidature ({report.get('contrat_detecte')})", force=True)
-        notify(f"⛔ Candidature arrêtée : {label}\nLa page de l'offre indique un contrat que tu refuses "
-               f"({report.get('contrat_detecte')}). L'offre est passée en Rejetées.\n{offer_link(offer.id)}")
-    elif outcome == "submitted":
-        a.applied_at = utcnow()
-        a.auto_send_at = None
-        if shot:
-            a.submission_screenshot = shot.relative_to(get_settings().data_dir).as_posix()
-        offer.set_status(OfferStatus.APPLIED, f"envoyée automatiquement ({a.channel})")
-        doubt = "" if report.get("confirmed") in (True, None) else \
-            "\n⚠️ Pas de page de confirmation détectée : jette un œil à la capture."
-        consents = report.get("consents_checked") or []
-        cons = f"\nCases cochées pour toi : {', '.join(consents)}" if consents else ""
-        notify(f"✅ Candidature envoyée ({a.channel}) : {label}{doubt}{cons}\n{offer_link(offer.id)}")
-    else:
-        a.auto_send_at = None
-        reasons = report.get("blocked") or [outcome]
-        a.send_log = "Non envoyée : " + " ; ".join(reasons)
-        if report.get("captcha_bloque"):
-            notify(f"🧩 En file CAPTCHA : {label}\nTout est prêt, il ne manque que le CAPTCHA. Valide-les toutes d'un coup : "
-                   f"tableau de bord → « Valider mes CAPTCHA ».\n{offer_link(offer.id)}")
+        a.send_started_at = None
+        if outcome == "contrat_refuse":
+            # La page de l'offre indique un contrat refusé (stage, alternance…) : rien n'a été rempli, l'offre part en Rejetées
+            a.auto_send_at = None
+            reasons = report.get("blocked") or [outcome]
+            a.send_log = "Non envoyée : " + " ; ".join(reasons)
+            offer.set_status(OfferStatus.REJECTED,
+                             f"Contrat refusé d'après la page de candidature ({report.get('contrat_detecte')})", force=True)
+            msg = (f"⛔ Candidature arrêtée : {label}\nLa page de l'offre indique un contrat que tu refuses "
+                   f"({report.get('contrat_detecte')}). L'offre est passée en Rejetées.\n{offer_link(offer.id)}")
+        elif outcome == "submitted":
+            a.applied_at = utcnow()
+            a.auto_send_at = None
+            if shot:
+                a.submission_screenshot = shot.relative_to(get_settings().data_dir).as_posix()
+            offer.set_status(OfferStatus.APPLIED, f"envoyée automatiquement ({a.channel})")
+            doubt = "" if report.get("confirmed") in (True, None) else \
+                "\n⚠️ Pas de page de confirmation détectée : jette un œil à la capture."
+            consents = report.get("consents_checked") or []
+            cons = f"\nCases cochées pour toi : {', '.join(consents)}" if consents else ""
+            msg = f"✅ Candidature envoyée ({a.channel}) : {label}{doubt}{cons}\n{offer_link(offer.id)}"
         else:
-            notify(f"✋ Pas envoyée automatiquement : {label}\nRaison : {'; '.join(reasons)}\n"
-                   f"Pour finir : sur la fiche, clique « Remplir le formulaire pour moi » (il remplit le formulaire, "
-                   f"tu cliques Envoyer)\n"
-                   f"{offer_link(offer.id)}")
-    db.flush()
-    envoi.fin(offer.id)
-    return outcome
+            a.auto_send_at = None
+            reasons = report.get("blocked") or [outcome]
+            a.send_log = "Non envoyée : " + " ; ".join(reasons)
+            if report.get("captcha_bloque"):
+                msg = (f"🧩 En file CAPTCHA : {label}\nTout est prêt, il ne manque que le CAPTCHA. Valide-les toutes d'un coup : "
+                       f"tableau de bord → « Valider mes CAPTCHA ».\n{offer_link(offer.id)}")
+            else:
+                msg = (f"✋ Pas envoyée automatiquement : {label}\nRaison : {'; '.join(reasons)}\n"
+                       f"Pour finir : sur la fiche, clique « Remplir le formulaire pour moi » (il remplit le formulaire, "
+                       f"tu cliques Envoyer)\n"
+                       f"{offer_link(offer.id)}")
+        db.commit()
+        notify(msg)
+        return outcome
+    finally:
+        envoi.fin(offer.id)
+
+
+def reprendre_interrompus(db: Session, avant: datetime, notify=None) -> int:
+    """Candidatures dont l'envoi a été interrompu avant `avant` : libère le verrou, coupe l'envoi auto et prévient."""
+    from app.notify import notify as default_notify, offer_link
+
+    notify = notify or default_notify
+    avant = _aware(avant)
+    rows = db.scalars(
+        select(Offer).join(Offer.application).where(
+            Application.send_started_at.is_not(None),
+            Application.send_started_at < avant,
+        )
+    ).all()
+    count = 0
+    for offer in rows:
+        a = offer.application
+        a.send_started_at = None
+        a.auto_send_at = None
+        msg: Optional[str] = None
+        if a.applied_at is None and offer.status == OfferStatus.APPROVED:
+            a.send_log = ENVOI_INTERROMPU
+            msg = (f"⚠️ Envoi interrompu : {offer.title} — {offer.company}\n"
+                   f"Elle est peut-être partie : vérifie avant de la renvoyer.\n{offer_link(offer.id)}")
+        db.commit()
+        if msg:
+            notify(msg)
+        count += 1
+    return count
 
 
 def consider(db: Session, offer: Offer, c: Optional[dict] = None, now: Optional[datetime] = None, notify=None) -> str:
@@ -329,15 +403,17 @@ def consider(db: Session, offer: Offer, c: Optional[dict] = None, now: Optional[
 
     notify, c = notify or default_notify, c or config()
     res = maybe_auto_approve(db, offer, c, now)
+    db.commit()
+    msg: Optional[str] = None
     if res in ("email", "formulaire"):
         when = _aware(offer.application.auto_send_at).astimezone(PARIS)
         window = "" if in_send_window(c, when) else " (parti au prochain créneau ouvré)"
-        notify(f"🤖 Envoi automatique programmé ({res}, {offer.score.total}/100) vers {when:%H:%M}{window} : "
+        msg = (f"🤖 Envoi automatique programmé ({res}, {offer.score.total}/100) vers {when:%H:%M}{window} : "
                f"{offer.title} — {offer.company}\nPour annuler : {offer_link(offer.id)}")
     elif res == "ats":
         r = offer.application.ats_report or {}
         offer.application.send_log = f"Contrôle ATS insuffisant pour un envoi automatique ({r.get('score')}/100, tri IA : {r.get('ai_decision')})"
-        notify(f"🔎 CV sous le seuil ATS ({r.get('score')}/100, tri IA : {r.get('ai_decision') or 'n/a'}) : "
+        msg = (f"🔎 CV sous le seuil ATS ({r.get('score')}/100, tri IA : {r.get('ai_decision') or 'n/a'}) : "
                f"{offer.title} — {offer.company}\nÀ relire avant envoi : {offer_link(offer.id)}")
     elif res == "meme_entreprise":
         from app import suivi
@@ -345,21 +421,23 @@ def consider(db: Session, offer: Offer, c: Optional[dict] = None, now: Optional[
         names = ", ".join(f"« {o.title} »" for o in others[:3])
         offer.application.send_log = (f"Déjà une candidature récente chez {offer.company} ({names}) : pas d'envoi "
                                       "automatique. Approuve-la toi-même si tu veux vraiment postuler une seconde fois.")
-        notify(f"🔁 Déjà candidat chez {offer.company} ({names}) : {offer.title} reste en attente de ta décision\n"
+        msg = (f"🔁 Déjà candidat chez {offer.company} ({names}) : {offer.title} reste en attente de ta décision\n"
                f"{offer_link(offer.id)}")
     elif res == "date_limite":
         offer.application.send_log = "Date limite de candidature dépassée : pas d'envoi automatique."
     elif res == "rebond":
         offer.application.send_log = (f"L'adresse {offer.contact_email} a déjà renvoyé un email en erreur : "
                                       "trouve une autre façon de postuler.")
-        notify(f"📭 Adresse invalide pour {offer.title} — {offer.company} (rebond déjà reçu)\n{offer_link(offer.id)}")
+        msg = f"📭 Adresse invalide pour {offer.title} — {offer.company} (rebond déjà reçu)\n{offer_link(offer.id)}"
     elif res == "opposition":
         offer.application.send_log = f"{offer.contact_email} a demandé à ne plus être contacté : pas d'envoi."
     elif res == "manuel":
         offer.application.send_log = "Plateforme à compte candidat : à envoyer toi-même"
-        notify(f"🖐️ À envoyer toi-même ({offer.score.total}/100) : {offer.title} — {offer.company}\n"
+        msg = (f"🖐️ À envoyer toi-même ({offer.score.total}/100) : {offer.title} — {offer.company}\n"
                f"CV et lettre prêts : {offer_link(offer.id)}\nPostuler : {offer.apply_url or offer.url}")
-    db.flush()
+    db.commit()
+    if msg:
+        notify(msg)
     return res
 
 
@@ -377,6 +455,9 @@ def tick(db: Session, now: Optional[datetime] = None, notify=None) -> dict:
         Offer.status == OfferStatus.DRAFT_READY, Application.channel.is_(None), Application.send_log.is_(None)
     )).all()
     for offer in sorted(drafts, key=lambda o: -(o.score.total if o.score else 0)):
+        db.refresh(offer)
+        if offer.application is not None:
+            db.refresh(offer.application)
         res = consider(db, offer, c, now, notify)
         if res in ("email", "formulaire"):
             stats["approuvees"] += 1
@@ -384,7 +465,7 @@ def tick(db: Session, now: Optional[datetime] = None, notify=None) -> dict:
             break
 
     if not in_send_window(c, now):
-        db.flush()
+        db.commit()
         return stats
     from app import suivi
     due = db.scalars(select(Offer).join(Offer.application).where(
@@ -392,15 +473,19 @@ def tick(db: Session, now: Optional[datetime] = None, notify=None) -> dict:
     ).order_by(Application.auto_send_at)).all()
     emails_this_tick = 0
     for offer in due:
-        if offer.application.channel == "email":
+        is_email = offer.application.channel == "email"
+        if is_email:
             # étalement : un email par passage au plus, et un écart minimum entre deux emails
             spread = int(c.get("espacement_minutes") or 0) > 0
             if (spread and emails_this_tick) or not suivi.spacing_ok(db, c, now):
                 continue
+        out = send_one(db, offer, c, notify, programme=True)
+        if out == "deja_en_cours":
+            continue
+        if is_email:
             emails_this_tick += 1
-        out = send_one(db, offer, c, notify)
         stats["envoyees" if out == "submitted" else "bloquees"] += 1
-    db.flush()
+    db.commit()
     return stats
 
 
@@ -418,16 +503,17 @@ def send_after_approval(db: Session, offer: Offer, notify=None) -> str:
     ident = (load_profil_raw().get("identite") or {})
     if ident.get("email", "").endswith("exemple@mail.fr") or ident.get("nom", "") == "Exemple":
         a.send_log = "Non envoyée : le profil est encore celui de l'exemple (config/profil_maitre.json)."
-        db.flush()
+        db.commit()
         return "profil_exemple"
     both = c | {"canaux": ["email", "formulaire"]}
     ch = channel_for(offer, both) or (channel_for(offer, both) if use_direct_form(offer, both) else None)
     if ch is None:
         a.send_log = ("À envoyer toi-même : ce site demande ton compte candidat (LinkedIn, Indeed, WTTJ…). "
                       "Clique « Postuler sur le site », joins le CV et la lettre, puis « Marquer comme envoyée ».")
-        notify(f"🖐️ À envoyer toi-même : {offer.title} — {offer.company}\n"
+        msg = (f"🖐️ À envoyer toi-même : {offer.title} — {offer.company}\n"
                f"Postuler : {offer.apply_url or offer.url}\nCV et lettre : {offer_link(offer.id)}")
-        db.flush()
+        db.commit()
+        notify(msg)
         return "manuel"
     a.channel = ch
     a.send_log = None

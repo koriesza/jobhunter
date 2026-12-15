@@ -165,13 +165,18 @@ def link_employer_drafts(db: Session, limit: int = 20, now=None) -> dict:
 
     cache = ats_boards.Cache() if todo else None
     trouvees = 0
+    examinees = 0
     for offer in todo:
-        offer.enrich_tried_at = now
+        db.refresh(offer)
+        if offer.status not in (OfferStatus.DRAFT_READY, OfferStatus.APPROVED):
+            continue
+        examinees += 1
         try:
             found = direct_apply(offer, cache)
         except Exception as e:  # noqa: BLE001
             log.info("Formulaire employeur introuvable pour l'offre %s (%s) : %s", offer.id, offer.company, e)
             found = None
+        offer.enrich_tried_at = now
         if isinstance(found, dict) and found.get("apply_url"):
             offer.apply_url = found["apply_url"]
             offer.ats_type = found["ats_type"]
@@ -183,9 +188,9 @@ def link_employer_drafts(db: Session, limit: int = 20, now=None) -> dict:
             log.info("Offre %s (%s) : %s (%s) : %s",
                      offer.id, offer.company, EMPLOYER_FOUND_NOTE, found["ats_type"], found["apply_url"])
             trouvees += 1
+        db.commit()
 
-    db.flush()
-    return {"examinees": len(todo), "trouvees": trouvees}
+    return {"examinees": examinees, "trouvees": trouvees}
 
 
 def _from_employer(db: Session, offer: Offer, cache: Optional[ats_boards.Cache] = None) -> str:

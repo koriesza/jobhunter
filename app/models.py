@@ -218,6 +218,7 @@ class Application(Base):
     channel: Mapped[Optional[str]] = mapped_column(String(20))            # email | formulaire | None (manuel)
     auto_send_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
     send_log: Mapped[Optional[str]] = mapped_column(Text)
+    send_started_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())  # envoi réservé, pas encore terminé
     applied_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
     # Suivi après envoi (saisi dans le dashboard) ; colonnes ajoutées automatiquement par init_db()
     response_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())   # 1re réponse de l'employeur

@@ -150,6 +150,7 @@ def _write_draft(offer_id: int, force: bool) -> Optional[int]:
             log.info("Pas d'IA branchée : pas de CV ni de lettre pour l'offre %s", offer_id)
             return None
         app = WriterAgent().run(db, offer)
+        db.commit()
         res = autopilot.consider(db, offer)          # envoi auto programmé, ou signalé « à faire toi-même »
         if res in ("off", "profil_exemple", "score", "red_flags", "plafond", "date_limite",
                    "spontanee_manuelle"):  # les autres notifient déjà
@@ -177,7 +178,15 @@ def source_alerts() -> int:
 @task
 def autopilot_tick() -> dict:
     with session_scope() as db:
+        autopilot.reprendre_interrompus(db, avant=datetime.now(timezone.utc) - timedelta(hours=1))
         return autopilot.tick(db)
+
+
+@task
+def reprise_envois(avant: datetime) -> int:
+    """Au démarrage : libère les envois restés ouverts après un arrêt brutal et prévient l'utilisateur."""
+    with session_scope() as db:
+        return autopilot.reprendre_interrompus(db, avant=avant)
 
 
 @task
@@ -224,15 +233,18 @@ def process_pending() -> int:
 def send_approved(offer_id: int) -> str:
     """Lancée par le bouton « Approuver » : envoie la candidature tout de suite."""
     from app import envoi
+    res: Optional[str] = None
     try:
         with session_scope() as db:
             offer = db.get(Offer, offer_id)
             if offer is None or offer.status != OfferStatus.APPROVED or not offer.application:
                 return "ignoree"
             envoi.etape(offer_id, "Préparation : choix entre email et formulaire du site")
-            return autopilot.send_after_approval(db, offer)
+            res = autopilot.send_after_approval(db, offer)
+            return res
     finally:
-        envoi.fin(offer_id)       # après l'enregistrement en base : la fiche lit alors le résultat
+        if res != "deja_en_cours":
+            envoi.fin(offer_id)       # après l'enregistrement en base : la fiche lit alors le résultat
 
 
 
