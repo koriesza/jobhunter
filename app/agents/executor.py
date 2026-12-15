@@ -1059,7 +1059,9 @@ def run_for_offer(offer_id: int, mode: str = "dashboard", headless: bool = False
     if ats == "email" or (email_to and not url):
         from app.mailer import candidature_body
         body = candidature_body(message, data.full_name, data.phone, lang=lang, complete=spontaneous, ps=ps)
-        eml = build_eml(email_to, subject, body, data.email, [p for p in (cv, letter) if p], cv.parent / "candidature.eml")
+        dossier = cv.parent if cv else s.output_dir
+        dossier.mkdir(parents=True, exist_ok=True)
+        eml = build_eml(email_to, subject, body, data.email, [p for p in (cv, letter) if p], dossier / "candidature.eml")
         notify(f"✉️ Brouillon email prêt : {title} — {company}\n{eml}\nOuvre-le, relis, envoie, puis marque « envoyée » : {offer_link(offer_id)}")
         print(f"Brouillon créé : {eml}  (double-clic pour l'ouvrir dans ton client mail)")
         return "email_draft"

@@ -8,7 +8,7 @@ from fastapi import APIRouter
 from fastapi.responses import RedirectResponse
 from starlette.requests import Request
 
-from app import oauth_ms
+from app import oauth_ms, urls
 from app import reglages as R
 from app.config import get_settings
 
@@ -17,7 +17,7 @@ router = APIRouter()
 
 
 def _retour_sur(page: str, **params: str) -> RedirectResponse:
-    page = page if page.startswith("/") and not page.startswith("//") else "/reglages"
+    page = urls.page_interne(page, "/reglages")
     base, _, ancre = page.partition("#")
     q = "&".join(f"{k}={quote(v)}" for k, v in params.items())
     sep = "&" if "?" in base else "?"

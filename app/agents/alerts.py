@@ -133,9 +133,16 @@ def extract_job_links(html: str, resolve: bool = True, max_resolve: int = 25) ->
             unresolved.append((href, text))
 
     # Liens de suivi opaques : on suit la redirection (comme un clic), sans charger la page finale
-    if resolve:
-        with httpx.Client(follow_redirects=True, timeout=10, headers={"User-Agent": "Mozilla/5.0"}) as client:
+    if resolve and unresolved:
+        with httpx.Client(
+            follow_redirects=True,
+            timeout=10,
+            event_hooks={"request": [urls.verifier_requete_httpx]},
+            headers={"User-Agent": "Mozilla/5.0"},
+        ) as client:
             for href, text in unresolved[:max_resolve]:
+                if not urls.externe(href):
+                    continue
                 try:
                     final = str(client.head(href).url)
                 except httpx.HTTPError:
@@ -448,7 +455,9 @@ _SHADOW_TEXT_JS = """(sel) => {
 def fetch_job_page(url: str, page=None) -> tuple[str, str]:
     """(html, texte visible) d'une page d'offre, rendue par Chromium (certaines sont générées en JavaScript).
     Le texte des composants web (shadow DOM) passe en premier : c'est là que certains sites mettent l'annonce."""
+    urls.exiger_externe(url)
     page.goto(url, wait_until="domcontentloaded", timeout=30000)
+    urls.exiger_externe(page.url)               # redirection vers une adresse locale
     try:
         page.wait_for_load_state("networkidle", timeout=8000)
     except Exception:  # noqa: BLE001

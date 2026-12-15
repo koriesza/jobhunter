@@ -197,6 +197,9 @@ def suivre_candidatures(db, page: Callable[[str], str] = _http_page,
     # L'API répond-elle ? Sinon une panne passerait pour des offres retirées.
     post(f"{base}/search", {"skip": 0, "limit": 1, "query": "", "sort": 0}, cle)
     for o in offres:
+        db.refresh(o)
+        if o.status not in (OfferStatus.APPLIED, OfferStatus.INTERVIEW):
+            continue
         s = dict(o.suivi_vie or {})
         s["verifie_le"] = now.isoformat()
         raison = None
@@ -221,20 +224,22 @@ def suivre_candidatures(db, page: Callable[[str], str] = _http_page,
         s["etat"] = raison or ("retirée du site" if d is None else "en ligne")
         o.suivi_vie = s
         rep["verifiees"] += 1
-        if raison is None:
-            continue
-        if o.status == OfferStatus.APPLIED:
-            o.set_status(OfferStatus.EMPLOYER_REJECTED, f"VIE : {raison}"[:500])
-            rep["fermees"] += 1
-            notify(f"📪 VIE terminé : {o.title} — {o.company}\n{raison[0].upper() + raison[1:]}. Business France ne "
-                   f"publie pas les refus : c'est une déduction. Si l'entreprise te répond quand même, remets la "
-                   f"candidature en « Envoyée ». {offer_link(o.id)}", offer_id=o.id)
-        elif not s.get("signale"):
-            o.suivi_vie = {**s, "signale": True}
-            rep["signalees"] += 1
-            notify(f"📬 VIE en entretien : {o.title} — {o.company}\n{raison[0].upper() + raison[1:]}. Si ce n'est pas "
-                   f"pour toi, l'entreprise devrait te le dire. {offer_link(o.id)}", offer_id=o.id)
-    db.flush()
+        msg: Optional[str] = None
+        if raison is not None:
+            if o.status == OfferStatus.APPLIED:
+                o.set_status(OfferStatus.EMPLOYER_REJECTED, f"VIE : {raison}"[:500])
+                rep["fermees"] += 1
+                msg = (f"📪 VIE terminé : {o.title} — {o.company}\n{raison[0].upper() + raison[1:]}. Business France ne "
+                       f"publie pas les refus : c'est une déduction. Si l'entreprise te répond quand même, remets la "
+                       f"candidature en « Envoyée ». {offer_link(o.id)}")
+            elif not s.get("signale"):
+                o.suivi_vie = {**s, "signale": True}
+                rep["signalees"] += 1
+                msg = (f"📬 VIE en entretien : {o.title} — {o.company}\n{raison[0].upper() + raison[1:]}. Si ce n'est pas "
+                       f"pour toi, l'entreprise devrait te le dire. {offer_link(o.id)}")
+        db.commit()
+        if msg:
+            notify(msg, offer_id=o.id)
     log.info("Suivi VIE : %s", rep)
     return rep
 

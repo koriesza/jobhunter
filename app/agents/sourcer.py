@@ -588,16 +588,33 @@ def from_arbeitnow(c: dict) -> Iterable[dict]:
              ", ".join(f"{k} {v}" for k, v in sorted(rejets.items(), key=lambda x: -x[1])) or "aucune")
 
 
+def _filtrer_requete_page(route) -> None:
+    """Abandonne toute sous-requête locale/privée ou file:// lors de la lecture d'une page externe."""
+    from app import urls
+    req_url = str(route.request.url or "")
+    low = req_url.strip().lower()
+    if low.startswith("file:") or (low.startswith(("http://", "https://")) and not urls.web(req_url)):
+        route.abort()
+    else:
+        route.continue_()
+
+
 def fetch_page_text(url: str) -> str:
     """Texte d'une page carrière précise (pages rendues en JavaScript). Navigateur normal, sans maquillage."""
+    from app import urls
+    urls.exiger_externe(url)
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as p:
         b = p.chromium.launch()
-        page = b.new_page(locale="fr-FR")
-        page.goto(url, wait_until="networkidle", timeout=45000)
-        text = page.inner_text("main") if page.locator("main").count() else page.inner_text("body")
-        b.close()
+        try:
+            page = b.new_page(locale="fr-FR")
+            page.route("**/*", _filtrer_requete_page)
+            page.goto(url, wait_until="networkidle", timeout=45000)
+            urls.exiger_externe(page.url)       # page.route ne voit pas les redirections
+            text = page.inner_text("main") if page.locator("main").count() else page.inner_text("body")
+        finally:
+            b.close()
     return text.strip()
 
 

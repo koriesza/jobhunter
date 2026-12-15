@@ -18,13 +18,17 @@ import base64
 import hashlib
 import json
 import logging
+import os
 import secrets
+import tempfile
+import threading
 import time
 from typing import Any, Callable, Optional
 from urllib.parse import urlencode
 
 import httpx
 
+from app import urls
 from app.config import get_settings
 
 log = logging.getLogger(__name__)
@@ -36,6 +40,8 @@ SCOPES = ("https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.offi
           "offline_access openid email")
 CHEMIN_RETOUR = "/mail/microsoft/retour"
 _EN_COURS: dict[str, dict[str, Any]] = {}       # connexions commencées : state -> vérificateur PKCE, retour
+_verrou = threading.RLock()        # un seul renouvellement à la fois
+_fichier = threading.Lock()        # Windows refuse de remplacer un fichier en cours de lecture
 
 
 class OAuthError(RuntimeError):
@@ -56,7 +62,8 @@ def _chemin():
 
 def jetons() -> dict:
     try:
-        return json.loads(_chemin().read_text(encoding="utf-8"))
+        with _fichier:
+            return json.loads(_chemin().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
@@ -64,14 +71,26 @@ def jetons() -> dict:
 def _enregistrer(data: dict) -> None:
     p = _chemin()
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    fd, tmp = tempfile.mkstemp(prefix=f".{p.name}.", suffix=".tmp", dir=str(p.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+        with _fichier:
+            os.replace(tmp, p)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def deconnecter() -> None:
-    try:
-        _chemin().unlink()
-    except OSError:
-        pass
+    with _verrou, _fichier:
+        try:
+            _chemin().unlink()
+        except OSError:
+            pass
 
 
 def connecte() -> bool:
@@ -104,7 +123,7 @@ def url_connexion(redirect_uri: str, retour: str = "/", login_hint: str = "") ->
     state = secrets.token_urlsafe(24)
     verifier = secrets.token_urlsafe(64)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
-    _EN_COURS[state] = {"verifier": verifier, "retour": retour if retour.startswith("/") else "/",
+    _EN_COURS[state] = {"verifier": verifier, "retour": urls.page_interne(retour, "/"),
                         "redirect_uri": redirect_uri, "quand": now}
     params = {"client_id": client_id(), "response_type": "code", "redirect_uri": redirect_uri, "scope": SCOPES,
               "response_mode": "query", "state": state, "code_challenge": challenge, "code_challenge_method": "S256",
@@ -147,7 +166,8 @@ def terminer(state: str, code: str) -> tuple[dict, str]:
     body = post(f"{AUTORITE}/token", {
         "client_id": client_id(), "grant_type": "authorization_code", "code": code, "scope": SCOPES,
         "redirect_uri": en_cours["redirect_uri"], "code_verifier": en_cours["verifier"]})
-    return _sauver_reponse(body), en_cours["retour"]
+    with _verrou:
+        return _sauver_reponse(body), en_cours["retour"]
 
 
 def access_token() -> str:
@@ -157,12 +177,18 @@ def access_token() -> str:
         raise OAuthError("Boîte Outlook pas encore connectée : clique « Se connecter avec Microsoft »")
     if t.get("access_token") and float(t.get("expires_at", 0)) - 120 > time.time():
         return t["access_token"]
-    try:
-        body = post(f"{AUTORITE}/token", {"client_id": client_id(), "grant_type": "refresh_token",
-                                          "refresh_token": t["refresh_token"], "scope": SCOPES})
-    except (OAuthError, httpx.HTTPError) as e:
-        raise OAuthError(f"Connexion Microsoft expirée ({e}) : reconnecte-toi dans Réglages → Connexions") from e
-    return _sauver_reponse(body, t.get("address", ""))["access_token"]
+    with _verrou:
+        t = jetons()
+        if not t.get("refresh_token"):
+            raise OAuthError("Boîte Outlook pas encore connectée : clique « Se connecter avec Microsoft »")
+        if t.get("access_token") and float(t.get("expires_at", 0)) - 120 > time.time():
+            return t["access_token"]
+        try:
+            body = post(f"{AUTORITE}/token", {"client_id": client_id(), "grant_type": "refresh_token",
+                                              "refresh_token": t["refresh_token"], "scope": SCOPES})
+        except (OAuthError, httpx.HTTPError) as e:
+            raise OAuthError(f"Connexion Microsoft expirée ({e}) : reconnecte-toi dans Réglages → Connexions") from e
+        return _sauver_reponse(body, t.get("address", ""))["access_token"]
 
 
 def xoauth2(address: str, token: str) -> str:

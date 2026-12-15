@@ -99,10 +99,16 @@ def send_followup(db: Session, offer: Offer, original: SentEmail, now: Optional[
     msg = mailer.build_message(original.to_addr, subject, body, sender_name=full_name)
     msg["In-Reply-To"] = original.message_id
     msg["References"] = original.message_id
-    mid = mailer.send(msg)
-    suivi.record_sent(db, offer.id, original.to_addr, subject, mid, kind="relance", when=now, body=body)
     a.followup_at = now or datetime.now(timezone.utc)
-    db.flush()
+    db.commit()
+    try:
+        mid = mailer.send(msg)
+    except Exception:
+        a.followup_at = None
+        db.commit()
+        raise
+    suivi.record_sent(db, offer.id, original.to_addr, subject, mid, kind="relance", when=now, body=body)
+    db.commit()
     return mid
 
 
@@ -126,6 +132,7 @@ def tick(db: Session, now: Optional[datetime] = None, notify=None,
         a, original = offer.application, _original(db, offer)
         if (reply := known_reply(db, offer)) is not None:
             a.followup_note = f"Pas de relance : réponse reçue ({reply.category})"
+            db.commit()
             stats["annulees"] += 1
             continue
         domain = original.to_addr.rsplit("@", 1)[-1]
@@ -133,6 +140,7 @@ def tick(db: Session, now: Optional[datetime] = None, notify=None,
             try:
                 if has_mail_from(domain, _aware(original.sent_at)):
                     a.followup_note = f"Pas de relance : un email de @{domain} est arrivé depuis ta candidature"
+                    db.commit()
                     notify(f"👀 Email reçu de @{domain} depuis ta candidature {offer.title} — {offer.company} : "
                            f"pas de relance. Vérifie ta boîte mail.\n{offer_link(offer.id)}")
                     stats["annulees"] += 1
@@ -142,10 +150,12 @@ def tick(db: Session, now: Optional[datetime] = None, notify=None,
                 return stats
         if suivi.address_bounced(db, original.to_addr):
             a.followup_note = "Pas de relance : l'adresse a renvoyé un email en erreur"
+            db.commit()
             continue
         from app.agents.decideurs import is_opposed
         if is_opposed(original.to_addr):
             a.followup_note = "Pas de relance : le destinataire a demandé à ne plus être contacté"
+            db.commit()
             continue
         if suivi.email_budget_left(db, env, now) <= 0 or not suivi.spacing_ok(db, env, now):
             break
@@ -158,5 +168,5 @@ def tick(db: Session, now: Optional[datetime] = None, notify=None,
         stats["relancees"] += 1
         notify(f"↩️ Relance envoyée (unique) : {offer.title} — {offer.company} → {original.to_addr}\n{offer_link(offer.id)}")
         break                                     # une relance par passage : pas de rafale
-    db.flush()
+    db.commit()
     return stats

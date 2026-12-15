@@ -1,0 +1,45 @@
+; Fichiers et dossiers propres à JobHunter, supprimés à la désinstallation.
+; Liste explicite sans joker : tout fichier étranger dans le dossier choisi reste intact.
+
+!macro SupprimerProgramme DOSSIER
+  RMDir /r "${DOSSIER}\app"
+  RMDir /r "${DOSSIER}\scripts"
+  RMDir /r "${DOSSIER}\tests"
+  RMDir /r "${DOSSIER}\docs"
+  RMDir /r "${DOSSIER}\tasks"
+  RMDir /r "${DOSSIER}\.venv"
+  RMDir /r "${DOSSIER}\tools"
+  RMDir /r "${DOSSIER}\lanceur"
+  RMDir /r "${DOSSIER}\installateur"
+  RMDir /r "${DOSSIER}\.pytest_cache"
+  RMDir /r "${DOSSIER}\__pycache__"
+  Delete "${DOSSIER}\JobHunter.exe"
+  Delete "${DOSSIER}\agent4_offres_approuvees.bat"
+  Delete "${DOSSIER}\arreter.bat"
+  Delete "${DOSSIER}\demarrer.bat"
+  Delete "${DOSSIER}\demo_agent4.bat"
+  Delete "${DOSSIER}\installer.bat"
+  Delete "${DOSSIER}\mettre_a_jour.bat"
+  Delete "${DOSSIER}\redemarrer.bat"
+  Delete "${DOSSIER}\setup.ps1"
+  Delete "${DOSSIER}\requirements.txt"
+  Delete "${DOSSIER}\requirements-host.txt"
+  Delete "${DOSSIER}\pytest.ini"
+  Delete "${DOSSIER}\README.md"
+  Delete "${DOSSIER}\CLAUDE.md"
+  Delete "${DOSSIER}\Dockerfile"
+  Delete "${DOSSIER}\docker-compose.yml"
+  Delete "${DOSSIER}\setup.log"
+  Delete "${DOSSIER}\.env.example"
+  Delete "${DOSSIER}\.gitignore"
+  Delete "${DOSSIER}\.gitattributes"
+  Delete "${DOSSIER}\jobhunter.ico"
+  Delete "${DOSSIER}\Desinstaller.exe"
+!macroend
+
+!macro SupprimerDonnees DOSSIER
+  Delete "${DOSSIER}\.env"
+  RMDir /r "${DOSSIER}\config"
+  RMDir /r "${DOSSIER}\data"
+  RMDir /r "${DOSSIER}\logs"
+!macroend
