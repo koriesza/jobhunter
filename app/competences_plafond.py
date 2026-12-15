@@ -6,7 +6,7 @@ repassées au-dessus du seuil sont proposées à part avant toute rédaction.
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import lru_cache
 import json
@@ -18,7 +18,7 @@ from types import SimpleNamespace
 from typing import Any, Iterable, Optional
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app import reglages, suivi
 from app.agents import dedup
@@ -121,6 +121,7 @@ _LIEU_IGNORE = STOP | {"arrondissement", "arrondissements"}
 _NUM_ORD_RE = re.compile(r"^\d+(?:er|ere|e|eme|ieme)?$")
 
 
+@lru_cache(maxsize=50000)
 def cle(terme: str) -> str:
     """Clé qui regroupe les écritures d'une même compétence (« KPI » = « KPIs », « AI » = « IA »…)."""
     t = _norm(terme or "")
@@ -171,6 +172,7 @@ def nom_de_l_entreprise(terme: str, entreprise: Optional[str]) -> bool:
     return bool(kt) and kt == company_key(entreprise)
 
 
+@lru_cache(maxsize=50000)
 def hors_competence(terme: str) -> bool:
     """Vrai si le terme n'est pas une compétence vérifiable (langue, diplôme, poste, salaire, lieu, contrat…)."""
     brut = (terme or "").strip()
@@ -191,6 +193,12 @@ class Profil:
     corpus: str
     competences: set[str]
     cles: set[str]
+    memo: dict[str, bool] = field(default_factory=dict, compare=False, repr=False)
+
+
+@lru_cache(maxsize=4)
+def _memo_du_profil(corpus: str, competences: frozenset[str], cles: frozenset[str]) -> dict[str, bool]:
+    return {}
 
 
 def profil_actuel(en_plus: Iterable[str] = ()) -> Profil:
@@ -202,14 +210,11 @@ def profil_actuel(en_plus: Iterable[str] = ()) -> Profil:
         corpus = _norm(f"{corpus} {' '.join(ajouts)}")
     competences = profile_skills(p) | {n for t in ajouts if (n := _norm(t))}
     cles = {c for x in (*p.all_skills(), *ajouts) if (c := cle(x))}
-    return Profil(corpus=corpus, competences=competences, cles=cles)
+    memo = _memo_du_profil(corpus, frozenset(competences), frozenset(cles))
+    return Profil(corpus=corpus, competences=competences, cles=cles, memo=memo)
 
 
-_compose = lru_cache(maxsize=20000)(proven_composite)      # mêmes termes et même profil d'une page à l'autre
-
-
-def prouve(terme: str, profil: Profil) -> bool:
-    """Vrai si le terme est une compétence prouvée par le profil (clé directe ou compétence composée)."""
+def _prouve(terme: str, profil: Profil) -> bool:
     if hors_competence(terme):
         return False
     if cle(terme) in profil.cles:
@@ -219,7 +224,16 @@ def prouve(terme: str, profil: Profil) -> bool:
     if len(_equivalents(" ".join(mots))) < 2 and len(parties(terme)) < 2 and not all(
             any(e in profil.competences for e in _equivalents(m)) for m in mots):
         return False
-    return _compose(terme, profil.corpus, frozenset(profil.competences))
+    return proven_composite(terme, profil.corpus, profil.competences)
+
+
+def prouve(terme: str, profil: Profil) -> bool:
+    """Vrai si le terme est une compétence prouvée par le profil (clé directe ou compétence composée)."""
+    res = profil.memo.get(terme)
+    if res is None:
+        res = _prouve(terme, profil)
+        profil.memo[terme] = res
+    return res
 
 
 def _criteres() -> dict[str, Any]:
@@ -520,6 +534,7 @@ def a_rediger(s: Session) -> list[Offer]:
     offres = s.scalars(
         select(Offer)
         .join(Score, Score.offer_id == Offer.id)
+        .options(selectinload(Offer.score), selectinload(Offer.application), selectinload(Offer.history))
         .where(
             Offer.status == OfferStatus.REJECTED,
             Score.total >= seuil,

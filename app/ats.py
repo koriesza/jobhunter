@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from bisect import bisect_left
 from dataclasses import asdict, dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -52,10 +53,65 @@ def _stem(tok: str) -> str:
     return tok
 
 
+_ALNUM_ASCII = frozenset("abcdefghijklmnopqrstuvwxyz0123456789")
+
+
+class _Index:
+    """Index des racines d'un texte normalisé : positions croissantes par racine et cache par token."""
+
+    __slots__ = ("positions", "memo")
+
+    def __init__(self, text_norm: str) -> None:
+        pos: dict[str, list[int]] = {}
+        for i, w in enumerate(text_norm.split()):
+            r = _stem(w)
+            lst = pos.get(r)
+            if lst is None:
+                pos[r] = [i]
+            else:
+                lst.append(i)
+        self.positions: dict[str, tuple[int, ...]] = {r: tuple(lst) for r, lst in pos.items()}
+        self.memo: dict[str, tuple[int, ...]] = {}
+
+    def trouver(self, tk: str) -> tuple[int, ...]:
+        """Positions croissantes des mots du texte tels que `same(x, tk)` est vrai."""
+        # mots courts (SQL, API, IA…) : égalité stricte, sinon « SQL » serait trouvé dans « SQLite »
+        if len(tk) < 5:
+            return self.positions.get(tk, ())
+        res = self.memo.get(tk)
+        if res is not None:
+            return res
+        trouvees: list[int] = []
+        for x, idxs in self.positions.items():
+            if x.startswith(tk) or (len(x) > 3 and tk.startswith(x)):
+                trouvees.extend(idxs)
+        trouvees.sort()
+        res = tuple(trouvees)
+        self.memo[tk] = res
+        return res
+
+
 @lru_cache(maxsize=16)
-def _racines(text_norm: str) -> list[str]:
-    """Mots du texte à la racine : le même profil est comparé à des milliers de termes."""
-    return [_stem(w) for w in text_norm.split()]
+def _index(text_norm: str) -> _Index:
+    """Index du texte à la racine : le même profil est comparé à des milliers de termes."""
+    return _Index(text_norm)
+
+
+def _ecrit_tel_quel(t: str, text_norm: str) -> bool:
+    """Vrai si `t` (non vide) apparaît dans `text_norm` sans caractère `[a-z0-9]` ASCII collé avant ou après."""
+    n = len(text_norm)
+    lt = len(t)
+    debut = 0
+    while True:
+        pos = text_norm.find(t, debut)
+        if pos < 0:
+            return False
+        fin = pos + lt
+        if (pos == 0 or text_norm[pos - 1] not in _ALNUM_ASCII) and (
+            fin == n or text_norm[fin] not in _ALNUM_ASCII
+        ):
+            return True
+        debut = pos + 1
 
 
 def keyword_in(term: str, text_norm: str) -> bool:
@@ -63,24 +119,33 @@ def keyword_in(term: str, text_norm: str) -> bool:
     t = _norm(term)
     if not t:
         return True
-    if re.search(rf"(?<![a-z0-9]){re.escape(t)}(?![a-z0-9])", text_norm):
+    if _ecrit_tel_quel(t, text_norm):
         return True
     toks = [_stem(x) for x in t.split() if len(x) > 1 and x not in STOP]
     if not toks:
         return False
-    words = _racines(text_norm)
-
-    def same(x: str, tk: str) -> bool:
-        # mots courts (SQL, API, IA…) : égalité stricte, sinon « SQL » serait trouvé dans « SQLite »
-        if len(tk) < 5:
-            return x == tk
-        return x.startswith(tk) or (tk.startswith(x) and len(x) > 3)
-
-    for i, w in enumerate(words):
-        if same(w, toks[0]):
-            window = words[max(0, i - 4) : i + len(toks) + 4]   # « agents IA » = « IA agents »
-            if all(any(same(x, tk) for x in window) for tk in toks):
-                return True
+    idx = _index(text_norm)
+    listes: list[tuple[int, ...]] = []
+    for tk in toks:
+        pos = idx.trouver(tk)
+        if not pos:
+            return False
+        listes.append(pos)
+    if len(listes) == 1:
+        return True
+    autres = listes[1:]
+    marge_fin = len(toks) + 4
+    for i in listes[0]:
+        lo = i - 4 if i > 4 else 0
+        hi = i + marge_fin                                      # « agents IA » = « IA agents »
+        ok = True
+        for pos in autres:
+            k = bisect_left(pos, lo)
+            if k == len(pos) or pos[k] >= hi:
+                ok = False
+                break
+        if ok:
+            return True
     return False
 
 
@@ -149,6 +214,9 @@ def _prouve_simple(term: str, corpus_norm: str) -> bool:
 LANG_NAMES_EN = {"francais": "French", "anglais": "English", "allemand": "German", "espagnol": "Spanish",
                  "italien": "Italian", "portugais": "Portuguese", "neerlandais": "Dutch", "chinois": "Chinese",
                  "arabe": "Arabic", "russe": "Russian", "japonais": "Japanese"}
+_NOMS_LANGUES: frozenset[str] = frozenset(
+    set(LANG_NAMES_EN) | {_norm(v) for v in LANG_NAMES_EN.values()} | {"francais", "anglais"}
+)
 # rang -> mots qui décrivent ce niveau (et tous les niveaux en dessous à partir de « courant »)
 LEVEL_WORDS = {
     1: ["notions", "basic", "elementaire", "elementary"],
@@ -164,9 +232,7 @@ CEFR = {"a1": 1, "a2": 1, "b1": 2, "b2": 3, "c1": 4, "c2": 5}
 
 def is_language_term(term: str) -> bool:
     """« English », « anglais courant », « German »… : une langue s'ajoute avec son niveau, pas comme compétence."""
-    toks = set(_norm(term).split())
-    names = set(LANG_NAMES_EN) | {_norm(v) for v in LANG_NAMES_EN.values()} | {"francais", "anglais"}
-    return bool(toks & names)
+    return not _NOMS_LANGUES.isdisjoint(_norm(term).split())
 
 
 def language_name(name: str, lang: str = "fr") -> str:
