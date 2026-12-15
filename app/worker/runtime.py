@@ -124,13 +124,16 @@ def every(n: int, start: int = 0) -> set[int]:
     return set(range(start, 60, n))
 
 
+COLLECTE = "collecte quotidienne"
+
+
 def jobs() -> list[Job]:
     """Le planning (heure de Paris). Les tâches elles-mêmes vérifient leurs interrupteurs dans Réglages."""
     from app import quotas
     from app.worker import tasks as T
     heures = set(quotas.collecte_heures())
     return [
-        Job("collecte quotidienne", T.source_all, {40}, heures,
+        Job(COLLECTE, T.source_all, {40}, heures,
             catch_up=len(heures) == 1, catch_up_slot=len(heures) > 1),
         Job("rattrapage des offres bloquées", T.process_pending, {15}),
         Job("alertes email", T.source_alerts, {5}, set(range(7, 22, 2))),
@@ -184,6 +187,26 @@ def missed_slot(job: Job, local: datetime, state: dict) -> bool:
     return state.get(job.name, "") < f"{local:%Y-%m-%d} {h:02d}:{m:02d}"
 
 
+def actualiser_collecte(job_list: Iterable[Job], local: datetime, state: dict) -> None:
+    """Relit les heures de collecte pour appliquer un changement de criteres.yaml sans redémarrer."""
+    from app import quotas
+    job = next((j for j in job_list if j.name == COLLECTE), None)
+    if job is None:
+        return
+    heures = set(quotas.collecte_heures())
+    if heures == job.hours:
+        return
+    job.hours = heures
+    job.catch_up = len(heures) == 1
+    job.catch_up_slot = len(heures) > 1
+    log.info("Planning : heures de collecte mises à jour (%s)", ", ".join(f"{h} h" for h in sorted(heures)))
+    # Aligne le format du repère du jour pour éviter une relance immédiate après un changement de réglage
+    today = local.strftime("%Y-%m-%d")
+    if str(state.get(COLLECTE) or "")[:10] == today:
+        state[COLLECTE] = today if job.catch_up else local.strftime("%Y-%m-%d %H:%M")
+        _save_state(state)
+
+
 def tick(job_list: Iterable[Job], local: datetime, state: dict, run: Callable[[Job], None]) -> None:
     """Une vérification du planning (appelée toutes les 20 s) : lance chaque tâche au plus une fois par minute."""
     key = local.strftime("%Y-%m-%d %H:%M")
@@ -203,7 +226,9 @@ def _loop(job_list: list[Job]) -> None:
     state = _load_state()
     while not _stop.is_set():
         try:
-            tick(job_list, datetime.now(PARIS), state, lambda j: submit(j.fn))
+            local = datetime.now(PARIS)
+            actualiser_collecte(job_list, local, state)
+            tick(job_list, local, state, lambda j: submit(j.fn))
         except Exception:  # noqa: BLE001
             log.exception("Planning : erreur")
         _stop.wait(20)

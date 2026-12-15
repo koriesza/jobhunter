@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from app.agents.answerer import AnswerContext, Answerer, Memory, build_facts, read_values
+from app.agents.answerer import AnswerContext, Answerer, Memory, Question, build_facts, read_values
 from app.agents.executor import ApplicantData, AshbyAdapter, fill_and_wait, pick_adapter
 from app.llm import LLMClient, LLMError
 from app.schemas import MasterProfile
@@ -232,3 +232,31 @@ def test_envoi_auto_de_bout_en_bout(tmp_path):
     assert report.remembered >= 7
     mem = json.loads((tmp_path / "memoire.json").read_text(encoding="utf-8"))["entrees"]
     assert {e["origine"] for e in mem} == {"auto"}      # envoyé sans relecture : jamais repris tel quel ensuite
+
+
+def test_case_unique_coche_et_decoche(page, tmp_path):
+    page.set_content("""
+      <form>
+        <label><input id="c1" type="checkbox" data-jhq="q1" checked> Pré-cochée Non</label>
+        <label><input id="c2" type="checkbox" data-jhq="q2"> Décochée Non</label>
+        <label><input id="c3" type="checkbox" data-jhq="q3"> Décochée Oui</label>
+        <label><input id="c4" type="checkbox" data-jhq="q4" checked> Pré-cochée Oui</label>
+      </form>
+      <script>
+        window.__clicks = {c1: 0, c2: 0, c3: 0, c4: 0};
+        for (const id of Object.keys(window.__clicks)) {
+          document.getElementById(id).addEventListener('click', () => { window.__clicks[id] += 1; });
+        }
+      </script>
+    """)
+    a = answerer(tmp_path, ScriptedLLM({}))
+    assert a._apply(page, Question(qid="q1", kind="checkbox", label="Pré-cochée Non"), "Non") is True
+    assert a._apply(page, Question(qid="q2", kind="checkbox", label="Décochée Non"), "Non") is True
+    assert a._apply(page, Question(qid="q3", kind="checkbox", label="Décochée Oui"), "Oui") is True
+    assert a._apply(page, Question(qid="q4", kind="checkbox", label="Pré-cochée Oui"), "Oui") is True
+
+    assert not page.is_checked("#c1")
+    assert not page.is_checked("#c2")
+    assert page.is_checked("#c3")
+    assert page.is_checked("#c4")
+    assert page.evaluate("() => window.__clicks") == {"c1": 1, "c2": 0, "c3": 1, "c4": 0}

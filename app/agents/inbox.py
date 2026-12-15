@@ -18,6 +18,7 @@ data/oppositions.json : JobHunter ne leur écrit plus jamais (ni relance, ni nou
 from __future__ import annotations
 
 import email
+import hashlib
 import logging
 import re
 from dataclasses import dataclass, field
@@ -103,6 +104,12 @@ def _bounce_text(msg: email.message.EmailMessage) -> str:
     return "\n".join(out)[:8000]
 
 
+def _fallback_message_id(msg: email.message.EmailMessage) -> str:
+    # Empreinte stable entre redémarrages, sur les seuls en-têtes (identique avec ou sans corps)
+    raw = "\n".join(str(msg.get(h, "")) for h in ("From", "Date", "Subject")).encode("utf-8", errors="replace")
+    return f"<sans-id-{hashlib.sha256(raw).hexdigest()[:32]}>"
+
+
 def mail_from_message(msg: email.message.EmailMessage, with_body: bool = True) -> Mail:
     name, addr = parseaddr(str(msg.get("From", "")))
     try:
@@ -111,7 +118,7 @@ def mail_from_message(msg: email.message.EmailMessage, with_body: bool = True) -
         date = None
     refs = re.findall(r"<[^>]+>", str(msg.get("References", "")))
     failed = [a.lower() for _, a in getaddresses([str(msg.get("X-Failed-Recipients", ""))]) if "@" in a]
-    m = Mail(message_id=str(msg.get("Message-ID", "")).strip() or f"<sans-id-{hash(str(msg.get('Subject')))}>",
+    m = Mail(message_id=str(msg.get("Message-ID", "")).strip() or _fallback_message_id(msg),
              sender=addr.lower(), sender_name=name, subject=str(msg.get("Subject", "")), date=date,
              in_reply_to=str(msg.get("In-Reply-To", "")).strip(), references=refs, failed_recipients=failed)
     if with_body:

@@ -92,6 +92,18 @@ def root_domain(host_or_url: str) -> str:
     return ".".join(parts[-2:]) if len(parts) >= 2 else host
 
 
+_SITE_RE = re.compile(
+    r"(?:https?://|www\.)\S+|[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}(?:[/?#]\S*)?",
+    re.I,
+)
+
+
+def _est_un_site(x: str) -> bool:
+    if not x or any(c.isspace() for c in x):
+        return False
+    return bool(_SITE_RE.fullmatch(x))
+
+
 # ───────────────────────── Lecture du site ─────────────────────────
 
 @dataclass
@@ -438,7 +450,7 @@ def run_spontaneous(db: Session, llm=None, get: Optional[Callable] = None, now: 
     # 1. Cibles : ta liste d'abord, puis La Bonne Boîte, puis l'annuaire, puis la découverte par l'IA
     targets: list[Cible] = []
     explicit = [str(x).strip() for x in c.get("entreprises") or [] if str(x).strip()]
-    sites = [x for x in explicit if re.match(r"^(https?://|www\.)|\.[a-z]{2,}(/|$)", x, re.I)]
+    sites = [x for x in explicit if _est_un_site(x)]
     plain = [x for x in explicit if x not in sites]
     targets += [Cible(nom=(urls.host(u if "//" in u else "https://" + u).removeprefix("www.").split(".")[0] or u).capitalize(),
                       site=u if "//" in u else "https://" + u) for u in sites]
