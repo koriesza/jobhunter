@@ -118,3 +118,59 @@ def test_modele_de_secours_si_le_principal_ne_repond_pas(monkeypatch):
         return "{}"
     monkeypatch.setattr(c, "_call", call)
     assert c._call_with_backoff("s", [], None, 0) == "{}" and used[-1] == "petit"
+
+
+def test_actualiser_collecte_sans_redemarrer(monkeypatch, tmp_path):
+    from app import quotas
+
+    state_file = tmp_path / "planning.json"
+    monkeypatch.setattr(runtime, "_state_path", lambda: state_file)
+    heures_cfg = [7]
+    monkeypatch.setattr(quotas, "collecte_heures", lambda c=None: list(heures_cfg))
+
+    t_1405 = datetime(2026, 12, 1, 14, 5, tzinfo=PARIS)
+    t_1940 = datetime(2026, 12, 1, 19, 40, tzinfo=PARIS)
+
+    # 1. [7] -> [7, 13, 19] à 14 h 05, collecte faite le matin : rien à 14 h 05, part à 19 h 40
+    job = Job(runtime.COLLECTE, lambda: None, {40}, {7}, catch_up=True, catch_up_slot=False, last="2026-12-01 07:40")
+    state = {runtime.COLLECTE: "2026-12-01"}
+    runs: list[str] = []
+    heures_cfg[:] = [7, 13, 19]
+    runtime.actualiser_collecte([job], t_1405, state)
+    assert job.hours == {7, 13, 19} and job.catch_up is False and job.catch_up_slot is True
+    assert job.last == "2026-12-01 07:40"
+    assert state[runtime.COLLECTE] == "2026-12-01 14:05"
+    tick([job], t_1405, state, lambda j: runs.append("14:05"))
+    assert runs == []
+    tick([job], t_1940, state, lambda j: runs.append("19:40"))
+    assert runs == ["19:40"]
+
+    # 2. [7, 13] -> [7] à 14 h 05, collecte faite : rien ne part
+    job2 = Job(runtime.COLLECTE, lambda: None, {40}, {7, 13}, catch_up=False, catch_up_slot=True)
+    state2 = {runtime.COLLECTE: "2026-12-01 13:40"}
+    runs2: list[str] = []
+    heures_cfg[:] = [7]
+    runtime.actualiser_collecte([job2], t_1405, state2)
+    assert job2.hours == {7} and job2.catch_up is True and job2.catch_up_slot is False
+    assert state2[runtime.COLLECTE] == "2026-12-01"
+    tick([job2], t_1405, state2, lambda j: runs2.append("14:05"))
+    assert runs2 == []
+
+    # 3. [18] -> [9] à 14 h 05, pas de collecte aujourd'hui : rattrapage normal
+    job3 = Job(runtime.COLLECTE, lambda: None, {40}, {18}, catch_up=True, catch_up_slot=False)
+    state3 = {runtime.COLLECTE: "2026-11-30"}
+    runs3: list[str] = []
+    heures_cfg[:] = [9]
+    runtime.actualiser_collecte([job3], t_1405, state3)
+    assert state3[runtime.COLLECTE] == "2026-11-30"
+    tick([job3], t_1405, state3, lambda j: runs3.append("rattrapage"))
+    assert runs3 == ["rattrapage"]
+
+    # 4. Heures inchangées : state et tâche intacts
+    job4 = Job(runtime.COLLECTE, lambda: None, {40}, {9}, catch_up=True, catch_up_slot=False, last="2026-12-01 09:40")
+    state4 = {runtime.COLLECTE: "2026-12-01"}
+    state_file.unlink(missing_ok=True)
+    runtime.actualiser_collecte([job4], t_1405, state4)
+    assert job4.hours == {9} and job4.catch_up is True and job4.catch_up_slot is False
+    assert job4.last == "2026-12-01 09:40" and state4 == {runtime.COLLECTE: "2026-12-01"}
+    assert not state_file.exists()

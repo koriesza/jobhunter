@@ -722,6 +722,8 @@ class Answerer:
             if q.kind == "checkbox":
                 if value == "Oui":
                     loc.first.evaluate("e => { if (!e.checked) e.click(); }")
+                elif value == "Non":
+                    loc.first.evaluate("e => { if (e.checked) e.click(); }")
                 return True
             if q.kind in ("radio", "checkboxes"):
                 wanted = [p.strip() for p in value.split("|")]

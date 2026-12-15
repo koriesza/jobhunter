@@ -153,3 +153,18 @@ def test_analyse_coupe_les_textes_libres_trop_longs():
     a = Analyse(structure_active=True, metier="m " * 200, equipe_visee="e " * 100, note=4, justification="mot " * 150)
     assert len(a.justification) <= 350 and a.justification.endswith("…")
     assert len(a.metier) <= 250 and len(a.equipe_visee) <= 120
+
+
+def test_est_un_site_et_domaine_nu_sans_appel_ia(session, monkeypatch):
+    for bon in ("https://kerlab.fr", "http://kerlab.fr", "HTTPS://KERLAB.FR", "www.kerlab.fr", "WWW.Kerlab.FR",
+                "kerlab.fr", "KERLAB.FR", "jobs.kerlab.co.uk", "kerlab.fr/equipe"):
+        assert sp._est_un_site(bon), bon
+    for mauvais in ("Kerlab", "Dr. Martens", "S.A.S", "Kerlab S.A.", "kerlab.fr equipe", "https://kerlab.fr x", ""):
+        assert not sp._est_un_site(mauvais), mauvais
+
+    monkeypatch.setattr(sp, "config", lambda: sp.DEFAULTS | {"actif": True, "entreprises": ["kerlab.fr"],
+                                                             "decouverte_ia": False, "max_par_jour": 3})
+    llm = FakeLLM([analyse()])
+    ids = sp.run_spontaneous(session, llm=llm, get=fake_get({"https://kerlab.fr": ACCUEIL}), pause=(0, 0))
+    assert len(ids) == 1 and len(llm.calls) == 1
+    assert session.get(Offer, ids[0]).status == OfferStatus.SCORED

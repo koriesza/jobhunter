@@ -151,10 +151,11 @@ EQUIPE = "Notre équipe : Jean-Marc Dupont, fondateur. Marie Durand, responsable
 
 @pytest.fixture(autouse=True)
 def oppositions_vides():
-    p = decideurs._opp_path()
-    if p.exists():
-        p.unlink()
+    for p in (decideurs._opp_path(), decideurs._opp_secours()):
+        p.unlink(missing_ok=True)
     yield
+    for p in (decideurs._opp_path(), decideurs._opp_secours()):
+        p.unlink(missing_ok=True)
 
 
 def test_adresse_deduite_seulement_avec_format_prouve():
@@ -208,6 +209,77 @@ def test_mentions_legales_et_opposition():
     assert decideurs.is_stop("Re: Candidature", "STOP merci\n> Bonjour, je vous écris…")
     assert decideurs.is_stop("Re: Candidature", "Merci de ne plus me contacter.")
     assert not decideurs.is_stop("Re: Candidature", "Bonjour, pouvez-vous m'appeler ?\n> Si vous préférez, répondez stop")
+
+
+def test_oppositions_secours_atomique_et_concurrence(tmp_path, monkeypatch):
+    import os
+    import threading
+
+    main = tmp_path / "oppositions.json"
+    bak = tmp_path / "oppositions.bak.json"
+    monkeypatch.setattr(decideurs, "_opp_path", lambda: main)
+
+    # Aucun fichier : installation neuve
+    assert decideurs.is_opposed("x@y.fr") is False
+
+    # Principal tronqué avec copie de secours : l'adresse reste opposée et un nouveau stop garde les anciens
+    decideurs.record_opposition("ancien@kerlab.fr", "kerlab.fr", "Paul", "Martin")
+    assert main.exists() and bak.exists()
+    main.write_text('{"adresses": ["ancien', encoding="utf-8")
+    assert decideurs.is_opposed("ancien@kerlab.fr") is True
+    decideurs.record_opposition("nouveau@kerlab.fr")
+    assert decideurs.is_opposed("ancien@kerlab.fr") is True
+    assert decideurs.is_opposed("nouveau@kerlab.fr") is True
+    assert decideurs.is_opposed(domain="kerlab.fr", prenom="Paul", nom="Martin") is True
+
+    # Principal supprimé avec copie de secours : toujours opposée
+    main.unlink()
+    assert decideurs.is_opposed("ancien@kerlab.fr") is True
+
+    # Les deux abîmés : blocage préventif, record_opposition lève sans toucher aux fichiers
+    main.write_text("{json cassé", encoding="utf-8")
+    bak.write_text("[]", encoding="utf-8")
+    assert decideurs.is_opposed("x@y.fr") is True
+    site = site_of({"https://kerlab.fr/equipe": EQUIPE}, {"marie.durand@kerlab.fr": "https://kerlab.fr/equipe"})
+    assert decideurs.find_contact(site, DIR, mx=lambda d: True) is None
+    with pytest.raises(decideurs.OppositionsIllisibles, match="oppositions"):
+        decideurs.record_opposition("autre@kerlab.fr")
+    assert main.read_text(encoding="utf-8") == "{json cassé"
+    assert bak.read_text(encoding="utf-8") == "[]"
+
+    # Échec de os.replace : ancien fichier intact et aucun fichier temporaire laissé
+    main.unlink()
+    bak.unlink()
+    decideurs.record_opposition("garde@kerlab.fr")
+    avant = main.read_text(encoding="utf-8")
+    with monkeypatch.context() as mp:
+        mp.setattr(os, "replace", lambda src, dst: (_ for _ in ()).throw(OSError("disque plein")))
+        with pytest.raises(OSError):
+            decideurs.record_opposition("echec@kerlab.fr")
+    assert main.read_text(encoding="utf-8") == avant
+    assert list(tmp_path.glob("*.tmp")) == []
+
+    # 20 enregistrements simultanés : aucune adresse perdue
+    main.unlink()
+    bak.unlink()
+    barriere = threading.Barrier(20)
+    erreurs: list[Exception] = []
+
+    def ajouter(i: int) -> None:
+        try:
+            barriere.wait(timeout=5)
+            decideurs.record_opposition(f"u{i}@kerlab.fr")
+        except Exception as e:  # noqa: BLE001
+            erreurs.append(e)
+
+    threads = [threading.Thread(target=ajouter, args=(i,)) for i in range(20)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10)
+    assert not erreurs
+    enregistrees = decideurs.load_oppositions()["adresses"]
+    assert len(enregistrees) == 20 and set(enregistrees) == {f"u{i}@kerlab.fr" for i in range(20)}
 
 
 def test_spontanee_vers_le_dirigeant_avec_ps_et_effacement(session, monkeypatch):

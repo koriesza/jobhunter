@@ -191,6 +191,41 @@ def test_connexions_env(client, env_file):
     assert get_settings().mistral_api_key == ""
 
 
+class _FormNames(HTMLParser):
+    """Tous les noms de champs présents dans <form action=…>, cases décochées comprises."""
+
+    def __init__(self, action):
+        super().__init__()
+        self.action, self.inside, self.names = action, False, set()
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "form":
+            self.inside = a.get("action") == self.action
+        elif self.inside and tag in ("input", "select", "textarea") and a.get("name") and not a.get("form"):
+            self.names.add(a["name"])
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self.inside = False
+
+
+def test_connexions_tous_les_champs_env_et_firecrawl(client, env_file):
+    from app.reglages import ENV_FIELDS
+
+    parser = _FormNames("/reglages/connexions")
+    parser.feed(client.get("/reglages").text)
+    attendues = {k for k, *_ in ENV_FIELDS} - {"TELEGRAM_BOT_TOKEN"}
+    assert attendues <= parser.names
+    assert "TELEGRAM_BOT_TOKEN" not in parser.names
+
+    fields = _set(form_of(client, "/reglages/connexions"), "FIRECRAWL_API_KEY", "fc-test-123")
+    r = client.post("/reglages/connexions", data=_data(fields), follow_redirects=False)
+    assert r.status_code == 303
+    assert "FIRECRAWL_API_KEY=fc-test-123" in env_file.read_text(encoding="utf-8")
+    assert get_settings().firecrawl_api_key == "fc-test-123"
+
+
 def test_profil_modifie_ajout_experience(client, cfg_files):
     fields = form_of(client, "/reglages/profil")
     fields = _set(fields, "titre", "Growth & automatisation")

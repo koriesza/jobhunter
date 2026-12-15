@@ -23,10 +23,14 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
+import tempfile
+import threading
 import unicodedata
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
 from sqlalchemy import select
@@ -118,16 +122,71 @@ def build(fmt: str, p: str, n: str) -> str:
 
 # ───────────────────────── Oppositions (« stop ») ─────────────────────────
 
+class OppositionsIllisibles(RuntimeError):
+    """La liste d'opposition RGPD existe mais aucun exemplaire n'est lisible."""
+
+
+_opp_lock = threading.RLock()
+
+
 def _opp_path():
     return get_settings().data_dir / "oppositions.json"
 
 
-def load_oppositions() -> dict[str, list[str]]:
+def _opp_secours():
+    return _opp_path().with_suffix(".bak.json")
+
+
+def _lire_opp(path: Path) -> tuple[str, Optional[dict[str, list[str]]], str]:
     try:
-        data = json.loads(_opp_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        data = {}
-    return {"adresses": list(data.get("adresses") or []), "personnes": list(data.get("personnes") or [])}
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return "absent", None, ""
+    except (OSError, ValueError) as e:
+        return "illisible", None, str(e)
+    if not isinstance(data, dict):
+        return "illisible", None, "objet JSON attendu"
+    adresses, personnes = data.get("adresses"), data.get("personnes")
+    if (adresses is not None and not isinstance(adresses, list)) or (
+        personnes is not None and not isinstance(personnes, list)
+    ):
+        return "illisible", None, "listes adresses/personnes invalides"
+    return "ok", {"adresses": list(adresses or []), "personnes": list(personnes or [])}, ""
+
+
+def _ecrire_opp(path: Path, data: dict[str, list[str]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".oppositions_", suffix=".tmp", dir=path.parent)
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=1, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def load_oppositions() -> dict[str, list[str]]:
+    with _opp_lock:
+        main, bak = _opp_path(), _opp_secours()
+        st_main, data_main, err_main = _lire_opp(main)
+        if st_main == "ok":
+            return data_main  # type: ignore[return-value]
+        st_bak, data_bak, err_bak = _lire_opp(bak)
+        if st_bak == "ok":
+            if st_main == "illisible":
+                log.error("Liste d'opposition %s illisible (%s) : lecture de la copie de secours %s", main, err_main, bak)
+            else:
+                log.warning("Liste d'opposition %s absente : lecture de la copie de secours %s", main, bak)
+            return data_bak  # type: ignore[return-value]
+        if st_main == "absent" and st_bak == "absent":
+            return {"adresses": [], "personnes": []}
+        cible = main if st_main == "illisible" else bak
+        raison = err_main if st_main == "illisible" else err_bak
+        raise OppositionsIllisibles(f"Liste d'opposition illisible ({cible}) : {raison}")
 
 
 def person_key(domain: str, prenom: str, nom: str) -> str:
@@ -135,20 +194,30 @@ def person_key(domain: str, prenom: str, nom: str) -> str:
 
 
 def record_opposition(address: str, domain: str = "", prenom: str = "", nom: str = "") -> None:
-    data = load_oppositions()
-    if address and address.lower() not in data["adresses"]:
-        data["adresses"].append(address.lower())
-    if domain and nom:
-        k = person_key(domain, prenom, nom)
-        if k not in data["personnes"]:
-            data["personnes"].append(k)
-    _opp_path().parent.mkdir(parents=True, exist_ok=True)
-    _opp_path().write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
+    with _opp_lock:
+        data = load_oppositions()
+        if address and address.lower() not in data["adresses"]:
+            data["adresses"].append(address.lower())
+        if domain and nom:
+            k = person_key(domain, prenom, nom)
+            if k not in data["personnes"]:
+                data["personnes"].append(k)
+        main, bak = _opp_path(), _opp_secours()
+        _ecrire_opp(main, data)
+        try:
+            _ecrire_opp(bak, data)
+        except OSError as e:
+            log.warning("Copie de secours %s non écrite : %s", bak, e)
 
 
 def is_opposed(address: str = "", domain: str = "", prenom: str = "", nom: str = "",
                opp: Optional[dict[str, list[str]]] = None) -> bool:
-    opp = opp or load_oppositions()
+    if opp is None:
+        try:
+            opp = load_oppositions()
+        except OppositionsIllisibles as e:
+            log.error("%s : blocage préventif", e)
+            return True
     if address and address.lower() in opp["adresses"]:
         return True
     return bool(domain and nom and person_key(domain, prenom, nom) in opp["personnes"])
@@ -275,7 +344,11 @@ def has_mx(domain: str, get: Optional[Callable[[str], dict]] = None) -> bool:
 def find_contact(site, dirigeants: Iterable = (), opposition_registre: bool = False,
                  mx: Optional[Callable[[str], bool]] = None, now: Optional[datetime] = None) -> Optional[Contact]:
     """Meilleur contact nominatif pour cette structure, ou None (on garde alors l'adresse générique)."""
-    opp = load_oppositions()
+    try:
+        opp = load_oppositions()
+    except OppositionsIllisibles as e:
+        log.error("%s : aucun contact nominatif retenu", e)
+        return None
     people = [x for x in people_on_site(site, [] if opposition_registre else dirigeants)
               if not is_opposed(domain=site.domain, prenom=x.prenom, nom=x.nom, opp=opp)]
     if not people:

@@ -196,3 +196,39 @@ def test_classify_keywords_accuse_conditionnel_vs_refus():
     )
     r_refus = classify_keywords(refus)
     assert r_refus.categorie == "refus"
+
+
+# ───────────────────────── 8. Email sans Message-ID ─────────────────────────
+
+def test_email_sans_message_id_stable():
+    import hashlib
+
+    msg = EmailMessage()
+    msg["From"] = "Recrutement <rh@exemple.fr>"
+    msg["Date"] = "Tue, 15 Dec 2026 10:00:00 +0100"
+    msg["Subject"] = "Suite à votre candidature"
+    msg.set_content("Bonjour, nous avons bien reçu votre candidature.")
+
+    brut = "Recrutement <rh@exemple.fr>\nTue, 15 Dec 2026 10:00:00 +0100\nSuite à votre candidature"
+    attendu = f"<sans-id-{hashlib.sha256(brut.encode('utf-8', errors='replace')).hexdigest()[:32]}>"
+    avec_corps = mail_from_message(msg, with_body=True)
+    sans_corps = mail_from_message(msg, with_body=False)
+    assert avec_corps.message_id == attendu
+    assert sans_corps.message_id == attendu
+
+    # Même objet, date ou expéditeur différent -> identifiant différent
+    autre_date = EmailMessage()
+    autre_date["From"] = msg["From"]
+    autre_date["Date"] = "Wed, 16 Dec 2026 10:00:00 +0100"
+    autre_date["Subject"] = msg["Subject"]
+    assert mail_from_message(autre_date, with_body=False).message_id != attendu
+
+    autre_exp = EmailMessage()
+    autre_exp["From"] = "Autre <autre@exemple.fr>"
+    autre_exp["Date"] = msg["Date"]
+    autre_exp["Subject"] = msg["Subject"]
+    assert mail_from_message(autre_exp, with_body=False).message_id != attendu
+
+    # Un vrai Message-ID est gardé tel quel
+    msg["Message-ID"] = "<vrai-id@exemple.fr>"
+    assert mail_from_message(msg).message_id == "<vrai-id@exemple.fr>"
